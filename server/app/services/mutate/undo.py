@@ -52,6 +52,11 @@ def _git(top: Path, *args: str) -> bytes:
     return p.stdout
 
 
+def _blob(top: Path, ref: str, rel: str) -> bytes:
+    """A file at ``ref`` as a checkout writes it: with its line endings (``core.autocrlf``, ``eol=crlf``) and filters."""
+    return _git(top, "cat-file", "--filters", f"{ref}:{rel}")
+
+
 def select(top: Path, cwd: Path, commit: str | None, base: str | None) -> tuple[edits.Change, dict]:
     """
     The change's edits under ``cwd``, and what they are: the uncommitted change, the change since the merge base with
@@ -63,7 +68,9 @@ def select(top: Path, cwd: Path, commit: str | None, base: str | None) -> tuple[
         raise SystemExit("srcly mutate: --undo <commit> and --base each name a change; give one")
     if commit:
         sha = _git(top, "rev-parse", "--verify", "--end-of-options", f"{commit}^{{commit}}").decode().strip()
-        old = _git(top, "rev-parse", "--verify", "--end-of-options", f"{sha}^").decode().strip()
+        if not _git(top, "rev-list", "--parents", "-n1", sha).split()[1:]:
+            raise SystemExit(f"srcly mutate: --undo {commit}: the first commit has no older text to put back")
+        old = _git(top, "rev-parse", "--verify", f"{sha}^").decode().strip()
         refs, what = [old, sha], f"commit {sha[:8]}"
     elif base:
         old = mutate._merge_base(top, base)
@@ -97,10 +104,10 @@ def select(top: Path, cwd: Path, commit: str | None, base: str | None) -> tuple[
             skipped[reason] += 1
             continue
         src = path.read_bytes()
-        if commit and _git(top, "show", f"{refs[1]}:{rel}") != src:
+        if commit and _blob(top, refs[1], rel) != src:
             moved.append(rel)
             continue
-        before = _git(top, "show", f"{old}:{was}") if was else None
+        before = _blob(top, old, was) if was else None
         try:
             src.decode()
             (before or b"").decode()
@@ -120,7 +127,8 @@ def select(top: Path, cwd: Path, commit: str | None, base: str | None) -> tuple[
         raise SystemExit(f"srcly mutate: --undo {commit}: {mutate._some(moved)} changed after that commit, so its edits cannot be put "
                          "back in this checkout; check out the commit (a worktree) and run it there")
     return edits.Change(files), {"change": what, "base_sha": _git(top, "rev-parse", old).decode().strip(),
-                                 "changed_tests": tests, "skipped_files": dict(skipped)}
+                                 "changed_tests": tests, "skipped_files": dict(skipped),
+                                 "gone_files": sorted({was or rel for s, was, rel in found if s in "RD"})}
 
 
 # --- one run of the tests ---------------------------------------------------------------------
@@ -243,11 +251,13 @@ class Verdict:
     grow: set = field(default_factory=set)  # edits that share the name the code failed to find
 
 
-def verdict(base: Tests, got: Tests, unit, others) -> Verdict:
+def verdict(base: Tests, got: Tests, unit, others, gone=()) -> Verdict:
     """
     What a run with ``unit`` undone says against the baseline. A failure that says only that a name is gone is not a
-    test's opinion: it names the edits to undo too (``grow``), or the unit does not load.
+    test's opinion: it names the edits to undo too (``grow``), or the unit does not load. ``gone`` are the files the
+    change deleted or renamed, which no undo brings back: old text that imports one cannot run.
     """
+    modules = {Path(f).stem for f in gone}
     if got.outcome == "timeout":
         return Verdict("timeout", got.why)
     new = {k: v for k, v in got.failed.items() if k not in base.failed}
@@ -275,7 +285,9 @@ def verdict(base: Tests, got: Tests, unit, others) -> Verdict:
                 grow |= more
                 broken = broken or f"{name}: {mutate._one_line(text, 140)}"
                 continue
-            if name.endswith("(did not load)") or (m.group(1) not in ("NameError", "ReferenceError") and _names(text) & _added(unit)):
+            kind = "" if name.endswith("(did not load)") else m.group(1)
+            if (not kind or kind not in ("NameError", "ReferenceError") and _names(text) & _added(unit)
+                    or kind in ("ModuleNotFoundError", "ImportError") and modules & set(re.findall(r"\w+", first))):
                 broken = broken or f"{name}: {mutate._one_line(text, 140)}"
                 continue
         return Verdict("protected", mutate._one_line(text, 140), name)
@@ -300,7 +312,7 @@ def _calls(unit, e) -> bool:
 
 def _added(unit) -> set[str]:
     """Names that the unit's edits declare and their old text does not."""
-    return {n.text for e in unit for n in e.new if n.how not in ("use", "kwarg")} - {n.text for e in unit for n in e.old}
+    return {n.text for e in unit for n in e.new if n.how not in edits.USES} - {n.text for e in unit for n in e.old}
 
 
 # --- the tests to run -------------------------------------------------------------------------
@@ -330,11 +342,64 @@ def related(top: Path, run_dir: Path, rels: list[str], kind: str) -> list[str]:
     return list(out)
 
 
+def nearest(top: Path, tests: list[str], some) -> list[str]:
+    """
+    ``tests`` with those first that name what ``some`` edits change: the function or class around each edit, and what it
+    declares. A name that few files hold counts for more; files with none keep their order.
+    """
+    names: set[str] = set()
+    for n in (n for e in some for n in (*e.old, *e.new)):
+        if n.scope:
+            names.add(n.scope[-1][2:])
+        if n.how == "declare" and not (n.scope and n.scope[-1].startswith("f:")):
+            names.add(n.text)
+    names.discard("")
+    held = {t: names & set(re.findall(r"[\w$]+", (top / t).read_text(errors="replace"))) for t in tests}
+    files = collections.Counter(n for has in held.values() for n in has)
+    return sorted(tests, key=lambda t: -sum(1 / files[n] for n in held[t]))
+
+
 @dataclass
 class Step:
     tests: list[str]
     base: Tests | None = None
     limit: float = 0.0
+
+
+def open_box(top: Path, run_dir: Path, cmd: list[str], life, files: list[edits.CodeFile], notes: list[str]) -> mutate.Box:
+    """
+    The run's copy, where a package of this repository that the tests import by name is the copy's own too, not the
+    checkout's: through ``node_modules`` (with its build folders), or through an editable install in the venv. An edit
+    undone in the copy would else change nothing that such a test loads.
+    """
+    from app.services.findings.verify import copy_ignored
+
+    box = mutate.open_copy(top, run_dir, cmd, life, {f.rel: f.new for f in files}, workspace_in_copy=True)
+    packages: set[Path] = set()
+    paths: list[str] = []
+    for d in box.guard.dirs:
+        if d.name == "node_modules":
+            real = [Path(os.path.realpath(p)) for g in ("*", "@*/*") for p in d.glob(g) if p.is_symlink()]
+            packages |= {p for p in real if p.is_relative_to(top) and "node_modules" not in p.relative_to(top).parts}
+        for f in d.glob("lib/python*/site-packages/*.pth"):
+            paths += [ln for ln in f.read_text(errors="replace").splitlines() if os.path.isabs(ln)]
+        for f in d.glob("lib/python*/site-packages/__editable__*.py"):  # setuptools: 'name': '/path/to/name'
+            paths += [os.path.dirname(p) for p in re.findall(r"""['"](/[^'"]+)['"]""", f.read_text(errors="replace"))]
+    for p in sorted(packages):
+        rel, manifest = p.relative_to(top).as_posix(), p / "package.json"
+        if not manifest.is_file() or not any(f.path.is_relative_to(p) for f in files):
+            continue
+        entries = re.findall(r"""["'](?:\./)?([\w./-]+\.[cm]?jsx?)["']""", manifest.read_text())
+        if any((p / e).is_file() and not (box.copy / rel / e).exists() for e in entries):
+            notes.append(f"other packages load {rel} as it was last built, and --undo does not build it: only its own tests can notice "
+                         "an edit in it")
+    if packages:
+        copy_ignored(box.copy, top, {p.relative_to(top).as_posix() for p in packages})
+    here = [p for p in dict.fromkeys(paths) if runners.Checkout(top).place(p) is not None]
+    if here:
+        moved = map(runners.to_copy(top, box.copy), here)
+        box.env["PYTHONPATH"] = os.pathsep.join([*moved, *filter(None, [box.env.get("PYTHONPATH")])])
+    return box
 
 
 # --- the run ----------------------------------------------------------------------------------
@@ -380,7 +445,7 @@ def run(result: dict, commit: str | None, base: str | None, cmd: list[str], test
     else:
         own = [t for t in which["changed_tests"] if is_test_file(kind, t)]
         first = callers.in_folder(own, top, run_dir)[0]
-    wide = [t for t in wide if t not in first]
+    wide = nearest(top, [t for t in wide if t not in first], change.live)
     if not first:
         first, wide = wide[:CHUNK], wide[CHUNK:]
     if not first:
@@ -391,7 +456,7 @@ def run(result: dict, commit: str | None, base: str | None, cmd: list[str], test
     ran: list[Step] = []  # the steps that judged the edits
     life.planned = lambda: [r | {"tests": [os.path.relpath(top / t, cwd) for s in ran for t in s.tests]}
                             for r in records.values()]
-    box = mutate.open_copy(top, run_dir, cmd, life, {f.rel: f.new for f in change.files})
+    box = open_box(top, run_dir, cmd, life, change.files, notes)
     result["copy_s"] = box.secs
     bench = Bench(box, change.files, top, run_dir)
     life.own("runner", bench.close)
@@ -433,7 +498,7 @@ def run(result: dict, commit: str | None, base: str | None, cmd: list[str], test
         if k not in done:
             with bench.undone(unit):
                 got = bench.run(s.tests, s.limit)
-            done[k] = verdict(s.base, got, unit, [e for e in change.live if e not in unit])
+            done[k] = verdict(s.base, got, unit, [e for e in change.live if e not in unit], which["gone_files"])
         return done[k]
 
     def settle(e, over: list[Step]) -> None:
@@ -495,7 +560,8 @@ def run(result: dict, commit: str | None, base: str | None, cmd: list[str], test
     ran.append(main)
     alive = lambda: {units[e] for e in units if status[e].status == "survived"}  # noqa: E731
     skipped_steps: list[str] = []
-    queue = collections.deque(steps[found + 1 :])
+    rest = nearest(top, [t for s in steps[found + 1 :] for t in s.tests], [e for e in units if status[e].status == "survived"])
+    queue = collections.deque(Step(rest[i : i + CHUNK]) for i in range(0, len(rest), CHUNK))
     while queue and alive():
         s = queue.popleft()
         if left() <= 0:
@@ -521,7 +587,7 @@ def run(result: dict, commit: str | None, base: str | None, cmd: list[str], test
         spent += time.perf_counter() - t0
     for u in alive():
         r = _record(u, top, cwd, result.get("command") or cmd)
-        records[r["id"]] = r
+        records[r["id"]] = r | {"gone_files": which["gone_files"]}
     # A larger group that survives says all that its parts do.
     top_units = [u for u in alive() if not any(u < v for v in alive())]
     result["survivors"] = [{"id": _uid(u), "edits": sorted(e.n for e in u if not e.inert), "place": i}
@@ -599,13 +665,17 @@ def replay(result: dict, record: dict, cmd: list[str], tests: list[str], timeout
         if x["added"]:
             if not same:
                 raise SystemExit(f"srcly mutate: --replay {record['id']}: {x['file']} changed since the run; run --undo again")
-            f.edits.append(edits.UndoEdit(0, f, (1, 0), (1, 1), None))
+            f.edits.append(edits.UndoEdit(0, f, (1, 0), (1, len(edits.lines_of(src))), None))
         for h in x["edits"]:
             at = edits.place(src, h["find"].encode(), h["put"].encode(), h["at_line"], h["around"], f"--replay {record['id']}")
             if at.by_line and not same:
                 raise SystemExit(f"srcly mutate: --replay {record['id']}: {x['file']} changed and its text occurs more than once; "
                                  "run --undo again")
-            f.edits.append(edits.UndoEdit(0, f, (1, 0), (at.line, at.line + at.old.count("\n") - 1), at))
+            f.edits.append(edits.UndoEdit(0, f, (1, 0), (at.line, at.line + at.old.count("\n") - 1), at,
+                                          old=edits.read(path, at.new.encode()).names))
+        f.new_facts = edits.read(path, src)
+        for e in f.edits:
+            e.new = [n for n in f.new_facts.names if e.new_lines[0] <= n.line <= e.new_lines[1]]
         files.append(f)
     unit = [e for f in files for e in f.edits]
     for n, e in enumerate(unit, 1):
@@ -618,7 +688,7 @@ def replay(result: dict, record: dict, cmd: list[str], tests: list[str], timeout
     if gone := [t for t, f in zip(tests, listed) if not f.exists()]:
         raise SystemExit(f"srcly mutate: --tests: {', '.join(gone)} not found")
     rels = [f.relative_to(top).as_posix() for f in listed]
-    box = mutate.open_copy(top, run_dir, cmd, life, {f.rel: f.new for f in files})
+    box = open_box(top, run_dir, cmd, life, files, notes)
     bench = Bench(box, files, top, run_dir)
     life.own("runner", bench.close)
     life.to("baseline")
@@ -627,7 +697,7 @@ def replay(result: dict, record: dict, cmd: list[str], tests: list[str], timeout
     if base.outcome == "timeout" or base.outcome == "not-a-kill":
         return _na(result, f"the tests did not run on the change as it is ({mutate._one_line(base.why, 160)})")
     with bench.undone(unit):
-        v = verdict(base, bench.run(rels, timeout or max(mutate.MIN_LIMIT, 10 * base.secs)), unit, ())
+        v = verdict(base, bench.run(rels, timeout or max(mutate.MIN_LIMIT, 10 * base.secs)), unit, (), record["gone_files"])
     for row in result["edits"]:
         row.update(status=v.status, why=v.why, test=v.test)
     result["survivors"] = [{"id": record["id"], "edits": [e.n for e in unit], "place": 0}] if v.status == "survived" else []

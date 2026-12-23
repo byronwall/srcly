@@ -2665,13 +2665,26 @@ def test_undo_groups_an_added_name_with_its_uses_and_skips_what_changes_nothing_
     assert unit(imp) == {imp, fee, use}
 
 
-@pytest.mark.parametrize("param, call_alone", [("root", False), ("root=None", True)])
-def test_undo_keeps_a_changed_parameter_list_with_the_calls_that_pass_it(repo, param, call_alone):
+JOB = "def job(path):\n    return path\n"
+JOB_CLASS = "@dataclass\nclass job:\n    path: str\n"
+
+
+@pytest.mark.parametrize("old, new, removed, call_alone", [
+    (JOB, JOB.replace("path):", "path, root):"), False, False),
+    (JOB, JOB.replace("path):", "path, root=None):"), False, True),
+    (JOB, JOB.replace("path):", "path, root):"), True, False),
+    ("class job:\n    def __init__(self, path):\n        pass\n", "class job:\n    def __init__(self, path, root):\n        pass\n", False, False),
+    (JOB_CLASS, JOB_CLASS + "    root: str\n", False, False),
+    (JOB_CLASS, JOB_CLASS + "    root: str = ''\n", False, True),
+])
+def test_undo_keeps_a_changed_parameter_list_with_the_calls_that_pass_it(repo, old, new, removed, call_alone):
     # A route turns the TypeError of one half alone into a 500, which reads as a test that needs the edit.
-    old = "def job(path):\n    return path\n\n\ndef route(path, root):\n    return job(path)\n"
+    route = "\n\ndef route(path, root):\n    return job(path)\n"
+    old, new = old + route, new + route.replace("job(path)", "job(path, root)")
+    old, new = (new, old) if removed else (old, new)
     (repo / "api.py").write_text(old)
     _commit(repo, "old")
-    (repo / "api.py").write_text(old.replace("job(path):", f"job(path, {param}):").replace("job(path)\n", "job(path, root)\n"))
+    (repo / "api.py").write_text(new)
     change, _ = undo.select(repo, repo, None, None)
     sig, call = change.edits
     assert change.unit([sig]) == {sig, call}
@@ -2685,6 +2698,8 @@ def test_undo_keeps_a_changed_parameter_list_with_the_calls_that_pass_it(repo, p
     ("a.py", "CACHE_VERSION = 3\n", "CACHE_VERSION = 4\n", True),
     ("a.py", 'DATE_FORMAT = "%Y"\n', 'DATE_FORMAT = "%d"\n', False),
     ("a.py", "LIMIT = 3\n", "LIMIT = 4\n", False),
+    ("a.py", "S = f'{x:.1f}'\n", "S = f'{x:.2f}'\n", False),
+    ("a.ts", "class A { constructor(n: number) {} }\n", "class A { constructor(private n: number) {} }\n", False),  # sets this.n
     ("a.py", "Q = 'x'\n", "from typing import Any\nQ: Any = 'x'\n", True),
     ("a.py", "import a\n", "import a\nimport plugins\n", False),  # an unused import can be there for what it runs
     ("a.ts", "export const f = (x) => x;\n", "import type { T } from './t';\nexport interface P { a: T }\nexport const f = (x: T) => (x as T)\n", True),
@@ -2736,6 +2751,58 @@ def test_undo_runs_wider_tests_before_it_reports_and_counts_a_failing_test_by_na
     assert command.run(None, PYTEST, undo=True, base="HEAD~1", tests=["test_shop.py"], budget=0) == 0
     text = capsys.readouterr().out
     assert "1 more related test file did not run" in text and "1 already failing" in text
+
+
+def test_undo_links_a_name_only_to_the_files_that_import_it(repo):
+    # Joined to an unrelated edit that a test needs, the untested helper read as protected without a run.
+    old = {"util.py": "A = 1\n", "page.py": "def page(p):\n    return p.limit\n", "use.py": "import util\n\n\ndef go():\n    return 1\n"}
+    new = {"util.py": "A = 1\n\n\ndef limit(x):\n    return x\n", "page.py": "def page(p):\n    return p.limit + 1\n",
+           "use.py": "import util\n\n\ndef go():\n    return util.limit(1)\n"}
+    for name, text in old.items():
+        (repo / name).write_text(text)
+    _commit(repo, "old")
+    for name, text in new.items():
+        (repo / name).write_text(text)
+    change, _ = undo.select(repo, repo, None, None)
+    by = {e.file.rel: e for e in change.edits}
+    assert change.unit([by["util.py"]]) == {by["util.py"], by["use.py"]}
+
+
+def test_undo_reaches_a_package_that_an_editable_install_takes_from_the_checkout(repo, capsys):
+    core, app = "def fmt(x):\n    return str(x)\n", "from core.fmt import fmt\n\n\ndef page(x):\n    return fmt(x)\n"
+    test = "from page import page\n\n\ndef test_page():\n    assert page(1) == '{}'\n"
+    for path, text in {"packages/core/core/fmt.py": core, "page.py": app, "test_page.py": test.format("1"), ".gitignore": ".venv\n",
+                       ".venv/pyvenv.cfg": "", ".venv/lib/python3.14/site-packages/_core.pth": f"{repo}/packages/core\n"}.items():
+        (repo / path).parent.mkdir(parents=True, exist_ok=True)
+        (repo / path).write_text(text)
+    _commit(repo, "old")
+    (repo / "packages/core/core/fmt.py").write_text(core.replace("str(x)", "str(x) + '!'"))
+    (repo / "page.py").write_text(app.replace("return fmt(x)", "return fmt(x) + '?'"))
+    (repo / "test_page.py").write_text(test.format("1!?"))
+    code, res = _undo(capsys)
+    assert code == 0 and [r["status"] for r in res["edits"]] == ["protected", "protected"], res
+
+
+def test_undo_does_not_count_a_missing_renamed_module_as_a_test_that_needs_the_edit(repo, capsys):
+    (repo / "labels.py").write_text("def a(x):\n    return x\n")
+    go = "def go(x):\n    from labels import a\n    return a(x)\n\n\ndef up(x):\n    return x\n"
+    (repo / "go.py").write_text(go)
+    _commit(repo, "old")
+    (repo / "labels.py").rename(repo / "words.py")
+    (repo / "go.py").write_text(go.replace("labels", "words").replace("return x\n", "return x + 1\n"))
+    (repo / "test_go.py").write_text("from go import go, up\n\n\ndef test_go():\n    assert go(1) == 1\n\n\ndef test_up():\n    assert up(1) == 2\n")
+    subprocess.run(["git", "add", "-A"], cwd=repo, check=True)
+    code, res = _undo(capsys)
+    assert code == 0 and [r["status"] for r in res["edits"]] == ["load", "protected"], res
+
+
+def test_undo_runs_the_wider_tests_that_name_the_edited_code_first(shop):
+    texts = {"test_a.py": "import shop\n", "test_b.py": "from shop import tax\n", "test_c.py": "from shop import label\n"}
+    for name, text in texts.items():
+        (shop / name).write_text(text)
+    change, _ = undo.select(shop, shop, None, None)
+    strip = [e for e in change.edits if e.at and "strip" in e.at.old]
+    assert undo.nearest(shop, list(texts), strip) == ["test_c.py", "test_a.py", "test_b.py"]
 
 
 def test_undo_stops_when_the_failure_count_and_the_names_disagree(tmp_path):

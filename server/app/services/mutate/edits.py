@@ -43,6 +43,8 @@ MOVED = 20  # the least characters of code that count as moved, not as two equal
 FORMAT = frozenset({",", ";", ":", "(", ")", "?", "->"})  # punctuation whose meaning the tree's node types already carry
 SAME = {"optional_parameter": "required_parameter", "typed_default_parameter": "default_parameter"}  # one but for its type
 UNWRAP = frozenset({"as_expression", "satisfies_expression", "non_null_expression"})
+USES = frozenset({"use", "member", "kwarg", "source"})  # every ``Name.how`` that does not bind the name
+INERT = "comments, types, formatting, styles, a version number, log or message text"
 VERSION = re.compile(r"(?:^|_|[a-z])(?:VERSION|SCHEMA|REVISION|FORMAT|Version|Revision)$")
 VERSION_TEXT = re.compile(r"""["']?v?\d+(?:[.-]\w+)*["']?""")  # 7, "v2", "1.4.0", and not "%Y-%m-%d" or SQL
 LOOKS = frozenset({"class", "className", "classList"})  # a JSX attribute that only styles
@@ -53,7 +55,9 @@ class Name:
     text: str
     line: int
     scope: tuple[str, ...]  # "f:name" for each function around it, "c:name" for each class
-    how: str  # use, kwarg, declare, import or attr (``self.x = ...``)
+    # use, member (``a.x``, a key, a JSX attribute), kwarg, source (what an import or re-export takes), declare, import or
+    # attr (``self.x = ...``)
+    how: str
 
     @property
     def binds(self) -> bool:
@@ -65,8 +69,10 @@ class Name:
 
 
 class Params(NamedTuple):
+    """What a call can pass: a Python function's parameters, or a class's (its ``__init__``'s, else its typed fields)."""
     lines: tuple[int, int]
     text: str
+    names: frozenset[str]
     required: frozenset[str]
 
 
@@ -74,7 +80,7 @@ class Params(NamedTuple):
 class Facts:
     tokens: list[str] = field(default_factory=list)
     names: list[Name] = field(default_factory=list)
-    params: dict[tuple, Params] = field(default_factory=dict)  # (scope, function) of a Python function
+    params: dict[tuple, Params] = field(default_factory=dict)  # (scope, name) of a Python function or class
     calls: list[tuple[str, str, int, int]] = field(default_factory=list)  # Python: the callee's last name, arguments, lines
 
     def declared(self) -> set[tuple]:
@@ -94,9 +100,11 @@ def _how(n) -> str:
     if p is None:
         return "use"
     if p.type == "attribute" and _field(p, n) == "attribute":
-        return "attr" if p.parent is not None and p.parent.type == "assignment" and _field(p.parent, p) == "left" else "use"
+        return "attr" if p.parent is not None and p.parent.type == "assignment" and _field(p.parent, p) == "left" else "member"
     if p.type == "member_expression" and _field(p, n) == "property":
-        return "attr" if p.parent is not None and p.parent.type == "assignment_expression" and _field(p.parent, p) == "left" else "use"
+        return "attr" if p.parent is not None and p.parent.type == "assignment_expression" and _field(p.parent, p) == "left" else "member"
+    if p.type == "jsx_attribute" or p.type == "pair" and n.type == "property_identifier":
+        return "member"
     if p.type == "keyword_argument":
         return "kwarg" if _field(p, n) == "name" else "use"
     if (p.type in gen.FN or p.type in gen.CONTAINERS) and _field(p, n) == "name":
@@ -111,10 +119,12 @@ def _how(n) -> str:
     if p is None:
         return "use"
     if p.type in ("import_statement", "import_from_statement"):
-        return "import" if _field(p, c) == "name" else "use"
+        return "import" if _field(p, c) == "name" else "source"
     if p.type in ("aliased_import", "import_specifier"):
         alias = p.child_by_field_name("alias")
-        return "import" if alias is None or gen._same(alias, c) else "use"
+        return "import" if alias is None or gen._same(alias, c) else "source"
+    if p.type == "export_specifier" and p.parent.parent.child_by_field_name("source") is not None:
+        return "source"
     if p.type in ("import_clause", "namespace_import"):
         return "import"
     return "declare" if p.type in WHOLE or (p.type, _field(p, c)) in DECLARES else "use"
@@ -136,6 +146,8 @@ def _erased(n, py: bool) -> bool:
         if t in ("import_statement", "export_statement", "import_specifier", "export_specifier"):
             inner = n.child_by_field_name("declaration")
             return any(c.type == "type" for c in n.children) or (inner is not None and inner.type in TS_TYPES)
+        if t in ("accessibility_modifier", "readonly") and n.parent.type in ("required_parameter", "optional_parameter"):
+            return False  # ``constructor(private x)`` sets this.x
         return t in TS_TYPES or t in ("readonly", "abstract")
     p = n.parent
     if t == "type" and p is not None:
@@ -169,6 +181,31 @@ def _code(text: str) -> str:
     """``text`` with no comment line and no space, so a formatter's line breaks do not hide a move."""
     code = "".join(ln for ln in text.splitlines() if not ln.strip().startswith(("#", "//", "/*", "*")))
     return re.sub(r"\s|,(?=\s*[)\]}])", "", code)
+
+
+def _params(node, scope: tuple[str, ...]) -> tuple[tuple, Params] | None:
+    """What a call of the Python function or class ``node`` can pass, under its (scope, name)."""
+    name, body, made = gen._own_name(node), node.child_by_field_name("body"), node
+    if node.type == "class_definition":
+        inner = [c.child_by_field_name("definition") or c for c in body.named_children] if body is not None else []
+        made = next((c for c in inner if c.type == "function_definition" and gen._own_name(c) == "__init__"), None)
+        if made is None:  # a dataclass or a model: its typed fields
+            rows = [c.named_children[0] for c in inner if c.type == "expression_statement" and c.named_child_count]
+            rows = [a for a in rows if a.type == "assignment" and a.child_by_field_name("type") is not None]
+            if not rows:
+                return None
+            names = {a: gen._text(a.child_by_field_name("left")) for a in rows}
+            need = {names[a] for a in rows if (v := a.child_by_field_name("right")) is None
+                    or re.match(r"(?:\w+\.)?[Ff]ield\((?:\.\.\.|\w+=|\))", gen._text(v)) and "default" not in gen._text(v)}
+            return (scope, name), Params((rows[0].start_point.row + 1, rows[-1].end_point.row + 1),
+                                         " ".join(gen._text(a) for a in rows), frozenset(names.values()), frozenset(need))
+    params = made.child_by_field_name("parameters")
+    if params is None:
+        return None
+    first = {p: gen._text(next(_leaves(p))) for p in params.named_children if p.type != "comment"}
+    need = {x for p, x in first.items() if p.type in ("identifier", "typed_parameter")}
+    return (scope, name), Params((params.start_point.row + 1, params.end_point.row + 1), " ".join(gen._text(params).split()),
+                                 frozenset(first.values()), frozenset(need))
 
 
 def _leaves(n):
@@ -248,10 +285,10 @@ def read(path: Path, src: bytes) -> Facts:
         if py and t == "call" and (args := n.child_by_field_name("arguments")) is not None:
             text = " ".join(gen._text(args).split())
             out.calls.append((gen._callee_parts(n)[1], text, n.start_point.row + 1, n.end_point.row + 1))
-        if py and t == "function_definition" and (params := n.child_by_field_name("parameters")) is not None:
-            need = frozenset(gen._text(next(_leaves(p))) for p in params.named_children if p.type in ("identifier", "typed_parameter"))
-            out.params[scope, gen._own_name(n)] = Params((params.start_point.row + 1, params.end_point.row + 1),
-                                                         " ".join(gen._text(params).split()), need)
+        if py and t in ("function_definition", "class_definition") and (params := _params(n, scope)):
+            out.params[params[0]] = params[1]
+        if t == "format_specifier" and live:
+            raw.append(gen._text(n))  # ``:.2f`` has no node of its own
         inner = scope
         if t in gen.FN or t in gen.CONTAINERS:
             inner = (*scope, f"{'c' if t in gen.CONTAINERS else 'f'}:{gen._own_name(n) or ''}")
@@ -427,7 +464,7 @@ class Change:
             e.n = n
         for e in self.edits:
             if e.at is not None and read(e.file.path, e.file.undone([e])).tokens == e.file.new_facts.tokens:
-                e.inert = "comments, types, formatting, log or message text"
+                e.inert = INERT
         self.needs = {e: self._needs(e) for e in self.edits}
         for e in self.edits:
             if not e.inert and self._restores_unused(e):
@@ -439,15 +476,20 @@ class Change:
         return [e for e in self.edits if not e.inert]
 
     def _uses(self, d: UndoEdit, decl: Name, home: CodeFile, old: bool) -> bool:
+        """``d``'s names use what ``decl`` declares in ``home``: a plain name in reach of it, or a name ``d``'s file imports."""
         facts, names = (d.file.old_facts, d.old) if old else (d.file.new_facts, d.new)
-        local = bool(decl.scope)
-        own = d.file is not home and any(n.text == decl.text and n.how == "declare" and not n.scope for n in facts.names)
-        for n in names:
-            if n.text != decl.text or own:
-                continue
-            if n.how == "kwarg" or not local or (d.file is home and n.scope[: len(decl.scope)] == decl.scope):
-                return True
-        return False
+        inner = [m.scope for m in facts.names if m.text == decl.text and m.how == "declare" and len(m.scope) > len(decl.scope)
+                 and not m.scope[-1].startswith("c:")]  # a function's own name of the same text hides it
+        same = [n for n in names if n.text == decl.text and not any(n.scope[: len(s)] == s for s in inner)]
+        if d.file is home:
+            return any(n.how == "use" and n.scope[: len(decl.scope)] == decl.scope for n in same)
+        if decl.scope or not same:
+            return False
+        imported = {n.text for n in facts.names if n.how == "import"}
+        module = home.path.stem if home.path.stem not in ("__init__", "index") else home.path.parent.name
+        # An import statement and a re-export name it and are no ``use`` of an imported name.
+        return any(n.how == "import" or n.how == "source" or n.how == "use" and decl.text in imported
+                   or n.how == "member" and module in imported for n in same)
 
     def _needs(self, e: UndoEdit) -> set[UndoEdit]:
         out: set[UndoEdit] = set()
@@ -463,7 +505,7 @@ class Change:
             gone = {n for n in d.old if n.binds and (n.scope, n.text) in dwas - dnow}
             if any(self._uses(e, n, d.file, old=True) for n in gone):
                 out.add(d)  # e's old text uses a name d removed
-            elif _calls_new(e, d) or any(new.required - old.required for old, new in _calls_new(d, e)):
+            elif _calls_new(e, d) or any(new.required - old.required or old.names - new.names for old, new in _calls_new(d, e)):
                 out.add(d)  # a call and the parameters it passes: one without the other is a TypeError, which a route can hide
         return out
 
@@ -507,7 +549,7 @@ class Change:
         whole = {f for f in self.files if all(e in seen for e in f.edits if not e.inert)}
 
         def adds(u) -> set[str]:
-            return {n.text for e in u for n in e.new if n.how != "use" and n.how != "kwarg"
+            return {n.text for e in u for n in e.new if n.how not in USES
                     and (n.scope, n.text) not in e.file.old_facts.declared() and (n.how != "declare" or not n.scope or n.scope[-1].startswith("c:"))}
 
         def linked(u, v) -> bool:

@@ -1328,7 +1328,7 @@ class Box:
     secs: float
 
 
-def open_copy(top: Path, run_dir: Path, cmd: list[str], life, files: dict[str, bytes]) -> Box:
+def open_copy(top: Path, run_dir: Path, cmd: list[str], life, files: dict[str, bytes], workspace_in_copy: bool = False) -> Box:
     """
     Copy the checkout for one run. ``files`` (Git-root-relative path to the bytes srcly planned from) must hold those
     bytes in the checkout and in the copy, where each is a plain file.
@@ -1337,7 +1337,7 @@ def open_copy(top: Path, run_dir: Path, cmd: list[str], life, files: dict[str, b
     t0 = time.perf_counter()
     scratch = life.scratch()
     copy = scratch / "repo"
-    linked = copy_checkout(top, copy)
+    linked = copy_checkout(top, copy, workspace_in_copy)
     named = {**os.environ, **{f"the test command's env word {k}": v for k, v in runners.env_pairs(cmd)}}
     guard = Integrity()
     guard.watch(top, linked + link_named_venvs(top, copy, named))
