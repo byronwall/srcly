@@ -1,5 +1,62 @@
 # Changelog
 
+## [1.29.0](https://github.com/byronwall/srcly/compare/v1.28.0...v1.29.0) (2026-12-23)
+
+
+### Features
+
+* **colors:** rank colors against the whole repo, or this view ([#1140](https://github.com/byronwall/srcly/issues/1140)) ([e077d40](https://github.com/byronwall/srcly/commit/e077d402b3b6bcd6ed9258fb8292e0f2f9b011b4))
+* find writes where an older answer replaces a newer one ([#1156](https://github.com/byronwall/srcly/issues/1156)) ([9779750](https://github.com/byronwall/srcly/commit/97797501912d107002715e1f9b9bbb727f4ed3a9))
+* **findings:** clear the folder, click its path, step up with Escape ([#1141](https://github.com/byronwall/srcly/issues/1141)) ([d7425ba](https://github.com/byronwall/srcly/commit/d7425ba72212325502d454139329501b68e7ca52))
+* **findings:** list data-flow findings by type ([#1142](https://github.com/byronwall/srcly/issues/1142)) ([c2a3ef7](https://github.com/byronwall/srcly/commit/c2a3ef78e4b5a6cdb761774f74fd89856aa404c6))
+* **findings:** turn any rule off with srcly rules, and add three UI rules ([#1191](https://github.com/byronwall/srcly/issues/1191)) ([4330678](https://github.com/byronwall/srcly/commit/4330678d1239a7a523c192bf34c95ae25eef0ad5))
+* **journeys:** compare a power user's walk apart ([#1180](https://github.com/byronwall/srcly/issues/1180)) ([0a2a5ef](https://github.com/byronwall/srcly/commit/0a2a5ef96eb2845acf687fa31a0a4483819b9682))
+* **journeys:** draw every state of a dense app ([#1181](https://github.com/byronwall/srcly/issues/1181)) ([ef4717b](https://github.com/byronwall/srcly/commit/ef4717bee2dac28e567f255ee95fa1039fcce2b5))
+* **journeys:** find where the panes of a dense app disagree ([#1179](https://github.com/byronwall/srcly/issues/1179)) ([e164d57](https://github.com/byronwall/srcly/commit/e164d57d11cf8e5fb484d7815687495f3e752a01))
+* **journeys:** lay every gesture on a board, one letter a result ([#1198](https://github.com/byronwall/srcly/issues/1198)) ([571aea1](https://github.com/byronwall/srcly/commit/571aea1d0fa3468fa75e0de798665bb358198057))
+* **journeys:** lay out every gesture pane by pane ([#1183](https://github.com/byronwall/srcly/issues/1183)) ([0430a70](https://github.com/byronwall/srcly/commit/0430a70a15ba2b7a39bbad52207889a61dfa5cea))
+* **journeys:** name a gesture that changes its meaning from pane to pane ([#1193](https://github.com/byronwall/srcly/issues/1193)) ([da3747e](https://github.com/byronwall/srcly/commit/da3747e239098cca7760f59ce606195ed86f6130))
+* **journeys:** show a regular and a power user on one scale ([#1196](https://github.com/byronwall/srcly/issues/1196)) ([45a4142](https://github.com/byronwall/srcly/commit/45a4142cbb86620fc275a5a07ce1179e70b588c2))
+* **journeys:** show every window as its screenshot, and the way there ([#1197](https://github.com/byronwall/srcly/issues/1197)) ([6e5c22d](https://github.com/byronwall/srcly/commit/6e5c22d8188a00d0cd1baa0dfa52f95f0439a434))
+
+
+### Bug Fixes
+
+* bring back Astro, Svelte and Vue analysis, which 1.28.0 announced but did not contain ([#1177](https://github.com/byronwall/srcly/issues/1177)) ([d287352](https://github.com/byronwall/srcly/commit/d287352029caacfac6bda54695f2278ab741c68b))
+* **client:** keep the typed folder and picked function when a check ends ([#1189](https://github.com/byronwall/srcly/issues/1189)) ([55a5f1d](https://github.com/byronwall/srcly/commit/55a5f1d0d0fbc79829810f423a5b6891e48d6803))
+* count switch cases, logical assignments and bare parameters in TypeScript ([#1165](https://github.com/byronwall/srcly/issues/1165)) ([dfae25a](https://github.com/byronwall/srcly/commit/dfae25ac49a3ba9e924670d97cbc74ad3abf421a))
+* **dataflow:** keep a crashed engine's last error output ([#1190](https://github.com/byronwall/srcly/issues/1190)) ([6953d46](https://github.com/byronwall/srcly/commit/6953d46715b383e55f247e1995338b589a402e88))
+* **dataflow:** recheck saved facts when a package's types change ([#1164](https://github.com/byronwall/srcly/issues/1164)) ([ee52491](https://github.com/byronwall/srcly/commit/ee52491926fc3a07ff01d45a6bf7cec7cf6c161f))
+* **engine:** follow helpers and row lookups in the late-answer rule ([#1163](https://github.com/byronwall/srcly/issues/1163)) ([9879095](https://github.com/byronwall/srcly/commit/98790957e62042099ed6b3e741b8c0c8a8107a74))
+* **explain:** give each function a selector that finds it again ([#1168](https://github.com/byronwall/srcly/issues/1168)) ([8b440d3](https://github.com/byronwall/srcly/commit/8b440d35b365ebe522cf5b1a5ef0936ba6ab0421))
+* **findings:** count only what tsc, ESLint and Ruff checked ([#1175](https://github.com/byronwall/srcly/issues/1175)) ([125adf7](https://github.com/byronwall/srcly/commit/125adf75aff0af58a8f70582a018065eb81973dd))
+* **findings:** follow command tables, pages and started scripts in unreachable-file ([#1174](https://github.com/byronwall/srcly/issues/1174)) ([5c7aafe](https://github.com/byronwall/srcly/commit/5c7aafedc038bcb82c14200a2895cd446b0bc0c2))
+* **findings:** keep files published through dist/esm or dist/cjs off the dead list ([#1194](https://github.com/byronwall/srcly/issues/1194)) ([7c1355b](https://github.com/byronwall/srcly/commit/7c1355bb6af73d3dec9cf1e67209604e9ed11cf8))
+* **findings:** keep live guards out of dead-nullish-fallback ([#1170](https://github.com/byronwall/srcly/issues/1170)) ([4242749](https://github.com/byronwall/srcly/commit/42427491c12af4b127a2075b8e8bb08216f237b6))
+* **findings:** leave ordered and pooled loops out of await-in-loop ([#1172](https://github.com/byronwall/srcly/issues/1172)) ([b65eaab](https://github.com/byronwall/srcly/commit/b65eaab41928653296dd87936562f25ee1fc37ac))
+* **findings:** show N/A for a level no checker read, and the last scan's checks in the viewer ([#1167](https://github.com/byronwall/srcly/issues/1167)) ([8066957](https://github.com/byronwall/srcly/commit/80669571d5894cdf7fafa9961dfb080a9aab084b))
+* **findings:** stop duplicate advice that cannot work ([#1171](https://github.com/byronwall/srcly/issues/1171)) ([7e4b98e](https://github.com/byronwall/srcly/commit/7e4b98e39ecedf1692c3cf85deda691b6271405a))
+* **graph:** stop a graph's camera when the graph closes ([#1192](https://github.com/byronwall/srcly/issues/1192)) ([9b4932a](https://github.com/byronwall/srcly/commit/9b4932ae2389efc0700a0bc30701acf7db8ff10a))
+* keep an older folder answer from replacing a newer one ([#1155](https://github.com/byronwall/srcly/issues/1155)) ([56e66e0](https://github.com/byronwall/srcly/commit/56e66e0c54ecaa26003cef21d981aaea9f4f26b6))
+* **mutate:** say only what a control proves, and give every changed function a row ([#1176](https://github.com/byronwall/srcly/issues/1176)) ([6a29e06](https://github.com/byronwall/srcly/commit/6a29e0622b59a675a46954b6c7b60c89e94376ab))
+* name repeated map keys and wrong groups, and keep the server chip off the header tabs ([#1195](https://github.com/byronwall/srcly/issues/1195)) ([4987677](https://github.com/byronwall/srcly/commit/4987677f7347933d1ce53008aba48a118d8ff84e))
+* **refs:** find uses in template strings, typed reads and forward names ([#1169](https://github.com/byronwall/srcly/issues/1169)) ([9e788ca](https://github.com/byronwall/srcly/commit/9e788ca9037ecdbabd3c8977a4cbc94da00e3a33))
+* say when a scanned folder is ignored by Git ([#1166](https://github.com/byronwall/srcly/issues/1166)) ([0ceb37d](https://github.com/byronwall/srcly/commit/0ceb37d20892caa103d6df5606bdaa941d58ceb1))
+* say when the Symbols panel leaves out callers in tests ([#1161](https://github.com/byronwall/srcly/issues/1161)) ([b8b572c](https://github.com/byronwall/srcly/commit/b8b572c6193034023687343f8260cc58219a733d))
+* **scan:** open the right function when siblings share a name ([#1139](https://github.com/byronwall/srcly/issues/1139)) ([c7a1e81](https://github.com/byronwall/srcly/commit/c7a1e81be0add1411b01bdb7364f84add87caf95))
+* show the name of the References button in the treemap panel ([#1159](https://github.com/byronwall/srcly/issues/1159)) ([92f3de9](https://github.com/byronwall/srcly/commit/92f3de9f4ccd8df73a551f8c76cfa9437b74f505))
+* show the treemap at once after a first scan ([#1162](https://github.com/byronwall/srcly/issues/1162)) ([47a1bcc](https://github.com/byronwall/srcly/commit/47a1bcc0749a36869ad9157df9471eb0710e1d79))
+* wrap long paths in the code viewer's findings ([#1158](https://github.com/byronwall/srcly/issues/1158)) ([31a26ce](https://github.com/byronwall/srcly/commit/31a26ce3000e9342a0796903a7e4d1262eafb0c7))
+
+
+### Documentation
+
+* **journeys:** map srcly's own window, state by state ([#1182](https://github.com/byronwall/srcly/issues/1182)) ([66b1724](https://github.com/byronwall/srcly/commit/66b172410eb60cf678dc3af7fa98573238e2176d))
+* **journeys:** map the basic jobs of a first scan ([#1160](https://github.com/byronwall/srcly/issues/1160)) ([53ce36f](https://github.com/byronwall/srcly/commit/53ce36fe2908b2a866cd9311d68220e85bbc4c57))
+* **journeys:** plan maps that describe a whole window ([#1178](https://github.com/byronwall/srcly/issues/1178)) ([03a74cf](https://github.com/byronwall/srcly/commit/03a74cf76d1c8090ff1d99d368c41024eb0cdb7a))
+* **journeys:** retire the whole-viewport plan ([#1184](https://github.com/byronwall/srcly/issues/1184)) ([0b986fe](https://github.com/byronwall/srcly/commit/0b986fe88ec3186e7f2e364391d1bc46dfad9bac))
+* license srcly under MIT ([#1151](https://github.com/byronwall/srcly/issues/1151)) ([99b8772](https://github.com/byronwall/srcly/commit/99b8772dc70cd57187d1a282653a9332e8f3db18))
+
 ## [1.28.0](https://github.com/byronwall/srcly/compare/v1.27.0...v1.28.0) (2026-12-22)
 
 
