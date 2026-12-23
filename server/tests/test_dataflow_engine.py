@@ -149,7 +149,10 @@ def test_unanswered_cancel_kills_the_child(tmp_path):
     assert not engine.alive
 
 
-def test_crash_reports_engine_crashed_with_stderr(tmp_path):
+def test_crash_reports_engine_crashed_with_stderr(tmp_path, monkeypatch):
+    # A slow stderr reader: the child's exit is seen before its last words are read.
+    read = EngineProcess._read_stderr
+    monkeypatch.setattr(EngineProcess, "_read_stderr", lambda self: (time.sleep(0.5), read(self)))
     engine = process(tmp_path, "--crash", "routes")
     engine.handshake()
     with pytest.raises(EngineCrashed) as info:
