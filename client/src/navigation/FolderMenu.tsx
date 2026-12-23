@@ -1,4 +1,4 @@
-import { createEffect, createResource, createSignal, For, Show } from "solid-js";
+import { createEffect, createResource, createSignal, For, on, Show } from "solid-js";
 import { ChevronDown, File, Folder, History, RefreshCw } from "lucide-solid";
 import Popover from "../components/Popover";
 import { Button } from "../components/ui/Button";
@@ -55,9 +55,10 @@ export default function FolderMenu(props: {
           .map((p) => ({ path: p, label: p, icon: "recent" as const }));
   let input: HTMLInputElement | undefined;
 
-  createEffect(() => {
-    if (open()) setDraft(props.path);
-  });
+  // On opening only: the path is read again with each new tree, which must not replace what is being typed.
+  createEffect(on(open, (opened) => {
+    if (opened) setDraft(props.path);
+  }));
   // A new list starts with nothing highlighted, so Enter opens what was typed.
   createEffect(() => {
     rows();

@@ -113,12 +113,10 @@ export default function CodeModal(props: CodeModalProps) {
   });
 
   // Sync internal selection state from external props (treemap/graph selection).
-  // Important: do this in an effect so we don't reset selection on every render.
-  createEffect(() => {
-    // Track the file too, so reopening a different file with the same
-    // line range still resets the selection.
-    void props.filePath;
-    void props.fileNode;
+  // Only when what was asked for changes: the tree is read again when a background
+  // check ends, and that must not drop the function the reader picked.
+  const asked = createMemo(() => [props.filePath, props.startLine, props.endLine, props.scopeNode?.name].join("\n"));
+  createEffect(on(asked, () => {
     const s = props.startLine ?? null;
     const e = props.endLine ?? null;
     const scope = props.scopeNode ?? null;
@@ -128,7 +126,7 @@ export default function CodeModal(props: CodeModalProps) {
       setTargetEndLine(e);
       setSelectedScopeNode(scope);
     });
-  });
+  }));
 
   createEffect(() => {
     if (!props.isOpen || !props.filePath) return;
