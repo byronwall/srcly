@@ -3,7 +3,7 @@
 // not follow sit together; the assumptions are always in view; a witness row
 // opens its line. Shown in the code viewer's rail for the selected scope and
 // in the data-flow inspector for a box's function. Never a score.
-import { createEffect, createSignal, For, on, Show } from "solid-js";
+import { createEffect, createSignal, For, on, Show, createMemo } from "solid-js";
 import { Button } from "../components/ui/Button";
 import { ensureStarted } from "./availability";
 import type { FunctionEffectsResult } from "./contract.generated";
@@ -28,12 +28,14 @@ export interface EffectsTarget {
 export function createEffectsQuery(target: () => EffectsTarget | null): () => EffectsState | null {
   const [state, setState] = createSignal<EffectsState | null>(null);
   let token = 0;
+  // A memo, so only another target asks again: reading the tree anew re-runs `target` with the same answer.
+  const wanted = createMemo(() => {
+    const t = target();
+    return t ? `${t.root}\n${t.file}\n${t.line}` : null;
+  });
   createEffect(
     on(
-      () => {
-        const t = target();
-        return t ? `${t.root}\n${t.file}\n${t.line}` : null;
-      },
+      wanted,
       (key) => {
         const mine = ++token;
         if (!key) return setState(null);

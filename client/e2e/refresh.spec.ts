@@ -51,6 +51,8 @@ test("the folder menu keeps the typed path when the tree is read again", async (
 
 test("the code viewer keeps the picked function when the tree is read again", async ({ page }) => {
   const release = await heldCheck(page);
+  let asked = 0;
+  page.on("request", (request) => { if (request.url().endsWith("/api/dataflow/function-effects")) asked++; });
   await page.goto(url({ view: "treemap", at: "src/components" }));
   await page.getByRole("treeitem", { name: /ViewerCard\.tsx/ }).click();
   await page.locator("[data-inspector-open]").click();
@@ -62,4 +64,5 @@ test("the code viewer keeps the picked function when the tree is read again", as
   await expect(effects).toContainText(/Closed|known effect/);
   await release();
   await expect(effects).toContainText("ViewerCard");
+  expect(asked).toBe(1);
 });
