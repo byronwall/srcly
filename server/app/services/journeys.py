@@ -27,6 +27,7 @@ from app.services.capabilities.summaries import content_hash, read_bytes
 from app.services import journeys_cite as cite_mod
 from app.services import journeys_digest as digest
 from app.services import journeys_drift as drift_mod
+from app.services import journeys_gestures as gestures_mod
 from app.services import journeys_lint as lint
 from app.services import journeys_proposals as proposals_mod
 from app.services import journeys_viewport as viewport_mod
@@ -316,12 +317,13 @@ def load(root: Path, rel: str, with_hunks: bool = False, proposal: Optional[str]
         return m
 
 
-def _load(root: Path, rel: str, with_hunks: bool = False, proposal: Optional[str] = None) -> Dict[str, Any]:
+def _load(root: Path, rel: str, with_hunks: bool = False, proposal: Optional[str] = None, links: Optional[gestures_mod.Compared] = None) -> Dict[str, Any]:
     """
     One map, normalized for the view, as one *selection*: ``today`` (the base map alone), a proposal's id, or ``all``
     (the default when the map has proposals). Surfaces and transitions come as lists, references are checked, and
     the analysis is computed for that selection. ``problems`` always covers today and every proposal, each proposal
-    checked on its own; ``proposals`` has one summary row per proposal (and All), for the Proposals page.
+    checked on its own; ``proposals`` has one summary row per proposal (and All), for the Proposals page. ``links``
+    is what a scan of the code says of the actions' ``code:`` links; without it, a link is as fresh as its file.
     """
     rel, text, data = _read(root, rel)
     raw, props, prop_problems = proposals_mod.gather(root, rel, data)
@@ -333,6 +335,12 @@ def _load(root: Path, rel: str, with_hunks: bool = False, proposal: Optional[str
     # Freshness and drift belong to the files, not to a selection: read them once, over every surface.
     linked = [{"id": str(sid), "files": [str(f) for f in _as_list(s.get("files"))]} for sid, s in raw["surfaces"].items() if isinstance(s, dict)]
     fresh = freshness(root, rel, linked, text.encode("utf-8"), cited_files(raw), proposal_hashes(root, rel))
+
+    if links:
+        fresh["gestures"], fresh["gestures_failed"] = links.states, links.failed
+        # A helper in a file no surface links can change what a gesture does, so this can fail a map whose files are all current.
+        if links.moved:
+            fresh["status"] = "needs-review"
 
     resolver = cite_mod.Resolver(root)
     runs = (_recorded(root, rel), drift_mod.head(root))
@@ -649,7 +657,7 @@ def _normalize(
         "extra": extra,
         # What is on screen together, for a dense app; None for a map without the block.
         "viewport": viewport_mod.load(
-            data.get("viewport"), rel, surfaces, _shots, resolver, {f["path"] for f in fresh.get("files", []) if f["state"] in ("changed", "missing")}, warn
+            data.get("viewport"), rel, surfaces, _shots, resolver, {f["path"] for f in fresh.get("files", []) if f["state"] in ("changed", "missing")}, warn, fresh.get("gestures")
         ),
         "problems": problems,
         "closures": data.get("_closures") or {},
@@ -1017,6 +1025,8 @@ def cited_files(raw: Dict[str, Any]) -> Dict[str, List[Dict[str, Any]]]:
         for c in cite_mod.parse(a.get("cite")) if isinstance(a, dict) else []:
             if f := c.partition(cite_mod.SEP)[0].strip():
                 out.setdefault(f, [])
+    for link in gestures_mod.links(raw):
+        out.setdefault(link["code"].partition(cite_mod.SEP)[0].strip(), [])
     return out
 
 
@@ -1110,12 +1120,13 @@ def stamp(root: Path, rel: str, reason: Optional[str] = None) -> Dict[str, Any]:
     why the map still holds ("comment only", "refactor, same controls"). The reason is kept in the lock.
     """
     rel = _rel(root, rel)
-    m = load(root, rel)
+    links = compare_links(root, [rel]).get(rel)
+    m = _load(root, rel, links=links) if links else load(root, rel)
     fr = m["freshness"]
-    changed = [f["path"] for f in fr["files"] if f["state"] in ("changed", "missing")]
+    changed = [f["path"] for f in fr["files"] if f["state"] in ("changed", "missing")] + [s["key"] for s in (links.moved if links else [])]
     if changed and not fr["map_edited"] and not (reason or "").strip():
         raise StampRefused(
-            f"{rel}: {len(changed)} linked files changed since the stamp and the map did not "
+            f"{rel}: {len(changed)} linked files or gestures changed since the stamp and the map did not "
             f"({', '.join(changed[:4])}{'…' if len(changed) > 4 else ''}). See what changed with "
             f"`srcly journeys diff --map {rel}`, update the map, then stamp; or, if the map still holds, "
             f'`srcly journeys stamp --map {rel} --reason "<why>"`.'
@@ -1135,6 +1146,7 @@ def stamp(root: Path, rel: str, reason: Optional[str] = None) -> Dict[str, Any]:
         **({"reason": reason.strip()} if (reason or "").strip() else {}),
         "files": dict(sorted(files.items())),
         "proposals": proposal_hashes(root, rel),
+        **({"gestures": links.lock} if links and links.lock else {}),
     }
     target = (root / lock_path(rel)).resolve()
     if not target.is_relative_to(root.resolve()):
@@ -1166,6 +1178,22 @@ def asset(root: Path, rel: str, src: str) -> Optional[Path]:
     if not path.is_file() or path.suffix.lower() not in IMAGE_TYPES:
         return None
     return path
+
+
+def compare_links(root: Path, rels: List[str]) -> Dict[str, gestures_mod.Compared]:
+    """
+    Each map's ``code:`` links against its stamp, for the maps that have any. The code is scanned once for all of
+    them (about 20 s on srcly), and not at all when no code file changed since the stamps.
+    """
+    maps = []
+    for rel in rels:
+        try:
+            rel, _, data = _read(root, rel)
+        except MapError:
+            continue  # the load reports it
+        if found := gestures_mod.links(data):
+            maps.append((rel, found, _read_lock(root, rel)))
+    return gestures_mod.compare_all(root, maps)
 
 
 def render_check(results: List[Dict[str, Any]], verbose: bool = False) -> str:
@@ -1219,6 +1247,8 @@ def render_check(results: List[Dict[str, Any]], verbose: bool = False) -> str:
                 lines.append(f"  {f['state']:<8} {f['path']}  ({', '.join(f['surfaces'])}){extra}")
         if any(f["state"] in ("changed", "missing") for f in fr["files"]):
             lines.append(f"  what changed, line by line: srcly journeys diff --map {m['file']}")
+        if fr.get("gestures"):
+            lines += gestures_mod.render_states(fr["gestures"], fr.get("gestures_failed"))
         elsewhere = fr["counts"].get("not-in-repo", 0)
         if elsewhere:
             lines.append(f"  {elsewhere} linked files are not in this repo (a map of another app); srcly cannot check them")
@@ -1263,14 +1293,15 @@ def _unreadable(rel: str, message: str) -> Dict[str, Any]:
 
 def run_check(root: Path, files: List[str], fmt: str, strict: bool = False, verbose: bool = False) -> int:
     """
-    `srcly journeys check`: exit 1 when a map needs review (a linked file changed since its stamp) or has an
+    `srcly journeys check`: exit 1 when a map needs review (a linked file or gesture changed since its stamp) or has an
     error; with ``strict``, warnings fail it too.
     """
     rels = files or find_maps(root)
+    links = compare_links(root, rels)
     results = []
     for r in rels:
         try:
-            results.append(load(root, r))
+            results.append(_load(root, _rel(root, r), links=links[r]) if r in links else load(root, r))
         except MapError as exc:
             # A map that does not parse is one failing map among the others, not a crash of the whole check.
             results.append(_unreadable(r, str(exc)))

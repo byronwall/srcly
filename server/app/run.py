@@ -724,6 +724,7 @@ def _headless_parser() -> argparse.ArgumentParser:
     for name, help_text in (
         ("show", "Print a map as text an agent can read in one call: scenarios with odds, what proposals need built, surfaces."),
         ("check", "List problems with the YAML that fixes each; fail when a linked file changed since the stamp, or on errors."),
+        ("gestures", "List the gestures the code handles, what each writes and its `code:` link; with a map, mark the ones it lacks."),
         ("diff", "What changed in each linked file since the stamp: line counts, strings, map labels now gone, new files."),
         ("stamp", "Record each linked file's hash and the commit in <map>.lock.json, as reviewed now."),
         ("record", "Record a test result for one expectation, with the commit and the test file's hash, in <map>.results.json."),
@@ -746,6 +747,11 @@ def _headless_parser() -> argparse.ArgumentParser:
             jp.add_argument("--proposed", action="store_true", help="With --route: walk proposed moves and surfaces too.")
             jp.add_argument("--yaml", action="store_true", help="With --route: print the route as a path to paste under a scenario.")
             jp.add_argument("--proposal", default=None, help="Which proposal to read the map with: today, a proposal's id (a file in <map>/), or all (the default).")
+            jp.add_argument("--format", choices=("text", "json"), default="text", help="text (default) or json.")
+        if name == "gestures":
+            jp.add_argument("--surface", default=None, help="With --map: one surface's files only.")
+            jp.add_argument("--component", default=None, help="One component's gestures only.")
+            jp.add_argument("--all", action="store_true", help="List hover, move, press, change and the rest too, not only clicks, keys and drags.")
             jp.add_argument("--format", choices=("text", "json"), default="text", help="text (default) or json.")
         if name == "check":
             jp.add_argument("--format", choices=("text", "json"), default="text", help="text (default) or json.")
@@ -793,7 +799,7 @@ def _run_headless(parser: argparse.ArgumentParser, argv: list[str]) -> None:
 
 
 def _run_journeys(args) -> None:
-    from app.services import journeys, journeys_digest, journeys_drift, journeys_viewport
+    from app.services import journeys, journeys_digest, journeys_drift, journeys_gestures, journeys_viewport
 
     root = _resolve_target_path(args.path)
     cmd = args.journeys_command
@@ -809,6 +815,16 @@ def _run_journeys(args) -> None:
                 print("  no map links it")
             for u in uses:
                 print(f"  {u['map']} · {u['surface_title']} ({u['surface']}) · {u['steps']} scenario steps · {u['state'] or 'not stamped'}")
+        return
+    if cmd == "gestures":
+        try:
+            m = journeys.load(root, args.map[0]) if args.map else None
+            if args.surface and (m is None or args.surface not in {s["id"] for s in m["surfaces"]}):
+                raise SystemExit(f"srcly journeys gestures: no surface {args.surface!r}; name a map with --map and one of its surfaces")
+            found = journeys_gestures.listing(journeys_gestures.scan(root), m, args.surface, args.component, args.all)
+        except (journeys.MapError, journeys_gestures.ScanFailed) as exc:
+            raise SystemExit(f"srcly journeys gestures: {exc}")
+        print(json.dumps(found, indent=2) if args.format == "json" else journeys_gestures.render_listing(found))
         return
     rels = args.map or journeys.find_maps(root)
     if not rels:

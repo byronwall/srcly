@@ -107,6 +107,7 @@ function workerOperation(frame: RequestFrame): AnalysisOperation | null {
   if (frame.op === "functionEffects") return { kind: "function-effects", params };
   if (frame.op === "fileExports") return { kind: "file-exports", params };
   if (frame.op === "propertyTargets") return { kind: "property-targets", params };
+  if (frame.op === "gestures") return { kind: "gestures", params };
   if (frame.op === "symbolRefs") return { kind: "symbol-refs", params };
   if (frame.op === "stateSignals") return { kind: "state-signals", params };
   if (frame.op === "fileFacts") return { kind: "file-facts", params };

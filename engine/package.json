@@ -21,6 +21,7 @@
     "parity-probe": "node --import tsx scripts/parity-probe.ts",
     "state-probe": "node --max-old-space-size=4096 --import tsx scripts/state-probe.ts",
     "file-facts-probe": "node --max-old-space-size=4096 --import tsx scripts/file-facts-probe.ts",
+    "gestures-probe": "node --max-old-space-size=4096 --import tsx scripts/gestures-probe.ts",
     "bundle":"node scripts/bundle.mjs"
   },
   "dependencies": {

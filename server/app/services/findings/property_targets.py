@@ -226,7 +226,7 @@ class PropertyTargetTool(Tool):
     def check(self):
         from app.services.dataflow import availability
         from app.services.dataflow import engine as dataflow_engine
-        from app.services.dataflow.engine import EngineError, EngineProcess
+        from app.services.dataflow.engine import EngineError
 
         registry = self.registry or dataflow_engine.registry
         root = self.root.resolve()
@@ -237,20 +237,10 @@ class PropertyTargetTool(Tool):
         found = registry.probe(root)
         if not found.available:
             raise ToolFailed(found.message or found.reason or "the data-flow engine is unavailable")
-        if found.launch is None:
-            raise ToolFailed("the data-flow engine is unavailable")
-        # Its own engine over the whole root: the registry's reads only `src/` when there is one.
-        engine = EngineProcess(root, root, None, launch=found.launch, env=registry._env, language=found.language)
         try:
-            engine.start()
-            engine.handshake()
-            raw = engine.request("propertyTargets", {}, timeout=max(60.0, 0.25 * availability.count_source_files(root)))
-        except OSError as exc:
-            raise ToolFailed(f"data flow not analyzed: could not start the engine: {exc.strerror or exc}") from exc
+            raw = registry.run_once(root, "propertyTargets")
         except EngineError as exc:
             raise ToolFailed(f"data flow not analyzed: {exc.message}") from exc
-        finally:
-            engine.close()
         result = PropertyTargetsResult.model_validate(raw)
         saved.save(KIND, root, {"root": str(root), "result": result.model_dump()})
         findings = [

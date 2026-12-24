@@ -886,6 +886,50 @@ export type FileFactsResult = {
   };
 };
 
+/** Result of the `gestures` op. */
+export type GesturesResult = {
+  outcome: "ok" | "assumed" | "partial" | "not-analyzed" | "unsupported" | "stale" | "cancelled" | "budget";
+  generation: number;
+  programHash: string;
+  tsconfig: string;
+  typescript: string;
+  nullProof: boolean;
+  reason: string | null;
+  fingerprints: string;
+  gestures: {
+    file: string;
+    line: number;
+    component: string;
+    do: string;
+    element: string;
+    global: boolean;
+    handler: string | null;
+    words: string | null;
+    item: string | null;
+    hint: string | null;
+    modifiers: ("cmd" | "shift" | "alt")[];
+    effects: {
+      target: string;
+      value: string;
+      when: string[];
+      at: string;
+    }[];
+    effectCount: number;
+    fingerprint: string;
+    reaches: number[];
+  }[];
+  functions: {
+    id: string;
+    line: number;
+    hash: string;
+  }[];
+  counts: {
+    files: number;
+    gestures: number;
+    unread: number;
+  };
+};
+
 /** Result of the `propertyTargets` op. */
 export type PropertyTargetsResult = {
   outcome: "ok" | "assumed" | "partial" | "not-analyzed" | "unsupported" | "stale" | "cancelled" | "budget";

@@ -14,6 +14,7 @@ import { errorPayload } from "../srcly/protocol";
 import { anchorGraphOp } from "../srcly/ops/anchor-graph";
 import { fileExportsOp } from "../srcly/ops/file-exports";
 import { fileFactsOp } from "../srcly/ops/file-facts";
+import { gesturesOp } from "../srcly/ops/gestures";
 import { propertyTargetsOp } from "../srcly/ops/property-targets";
 import { stateSignalsOp } from "../srcly/ops/state-signals";
 import { symbolRefsOp } from "../srcly/ops/symbol-refs";
@@ -97,6 +98,7 @@ function perform(operation: AnalysisOperation, requestId: number, cancellation: 
   if (operation.kind === "function-effects") return announce(functionEffectsOp(requireSession(), operation.params, cancellation));
   if (operation.kind === "file-exports") return announce(fileExportsOp(requireSession(), operation.params, cancellation));
   if (operation.kind === "property-targets") return announce(propertyTargetsOp(requireSession(), operation.params, cancellation));
+  if (operation.kind === "gestures") return announce(gesturesOp(requireSession(), operation.params, cancellation));
   if (operation.kind === "symbol-refs") return announce(symbolRefsOp(requireSession(), operation.params, cancellation));
   if (operation.kind === "state-signals") return announce(stateSignalsOp(requireSession(), operation.params, cancellation));
   if (operation.kind === "file-facts") return announce(fileFactsOp(requireSession(), operation.params, cancellation, reportProgress));
