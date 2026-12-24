@@ -1243,6 +1243,9 @@ def test_viewport_meant_closes_a_finding_and_bad_values_are_named(tmp_path: Path
         m = _viewport(tmp_path, sized.replace("from: grid, pick: a folder,", f"from: grid, click: {bad}, pick: a folder,"))
         assert says in " | ".join(p["message"] for p in m["problems"])
     assert "click needs viewport.window" in " | ".join(p["message"] for p in _viewport(tmp_path, VIEWPORT.replace("from: grid, pick: a folder,", "from: grid, click: [1, 1], pick: a folder,"))["problems"])
+    eg = _viewport(tmp_path, VIEWPORT.rstrip("\n") + "\n  examples: {a folder: src/viz, a ghost: x}\n")
+    assert eg["viewport"]["examples"] == {"a folder": "src/viz"}
+    assert "a ghost" in " | ".join(p["message"] for p in eg["problems"])
     # A block of any other shape is a named problem, not a crash.
     for junk in ("viewport: 3", "viewport: {panes: [a], states: x, actions: {b: 1}}", "viewport: {panes: {main: 1}, states: {1: null}, actions: [null, {do: click}]}"):
         m = _viewport(tmp_path, VIEWPORT.split("viewport:")[0] + junk)

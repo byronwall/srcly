@@ -278,6 +278,16 @@ def load(
     out: Dict[str, Any] = {"window": str(raw["window"]) if raw.get("window") is not None else None, "panes": panes, "states": states, "actions": actions}
     out["findings"], out["unsaid"] = _findings(out, titles)
     out["routes"] = _routes(out)
+    # An example of what an object is ("a category": "Home, Outdoors"), for the board's heading.
+    objects = {a["object"] for a in actions if a["object"]}
+    out["examples"] = {}
+    for obj, eg in _dict(raw.get("examples")).items():
+        if obj not in objects:
+            unknown("examples", obj, objects, "bad-viewport")
+        elif not isinstance(eg, (str, int, float)) or isinstance(eg, bool):
+            bad(f"examples: {obj!r} is not words", f'examples: {{"{obj}": "<one or two of them, as the screen names them>"}}')
+        else:
+            out["examples"][obj] = str(eg)
     for f in out["findings"]:
         f["evidence"] = controls_mod.evidence(f, out, titles)
     out["changes"] = controls_mod.changes(out, titles, rel)

@@ -764,8 +764,6 @@ button.jr-props-screen:active, button.jr-props-screen:focus-visible { background
 .vp-card:active > .vp-picture { box-shadow: 0 0 0 2px var(--plc-tertiary); }
 .vp-card.vp-picked > .vp-picture { box-shadow: 0 0 0 2.5px var(--plc-accent), 0 8px 22px -6px #1e3a8a66; }
 .vp-card.vp-touched > .vp-picture { box-shadow: 0 0 0 2.5px var(--plc-on-surface); }
-.vp-card.vp-off > :is(.vp-picture, .vp-text, .vp-answers) { opacity: 0.4; }
-.vp-card.vp-off > .vp-head { opacity: 0.5; }
 .vp-text { width: var(--vp-w); }
 .vp-line { display: flex; align-items: center; gap: 5px; height: 18px; margin: 0; overflow: hidden; white-space: nowrap; }
 .vp-line b { font-weight: 600; color: var(--plc-on-surface); }
@@ -877,16 +875,22 @@ button.jr-props-screen:active, button.jr-props-screen:focus-visible { background
 .vb-pane-name { overflow: hidden; text-align: center; white-space: nowrap; text-overflow: ellipsis; }
 .vb-pane-name.vp-lit { font-weight: 600; color: var(--plc-on-surface); }
 .vb-head-text { padding-left: 14px; }
-.vb-object { margin: 0; padding: 14px 0 3px; font-size: 14px; font-weight: 600; letter-spacing: -0.01em; color: var(--plc-on-surface); }
-.vb-object::first-letter { text-transform: uppercase; }
+.vb-object { position: sticky; top: var(--vb-top, 0px); z-index: 1; display: flex; align-items: baseline; gap: 8px; margin: 0; padding: 12px 0 4px; border-bottom: 1px solid var(--plc-border); background: var(--plc-surface); font-size: 14px; font-weight: 600; letter-spacing: -0.01em; color: var(--plc-on-surface); }
+.vb-example { font-size: 12px; font-weight: 400; letter-spacing: 0; color: var(--plc-on-muted); }
+.vb-status { display: flex; align-items: center; gap: 8px; height: 20px; margin: 6px 0 0; overflow: hidden; font-size: 12px; white-space: nowrap; color: var(--plc-on-surface); }
+.vb-status > span:nth-child(2) { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.vb-status > .jr-at { flex: none; }
+.vb-status-lit { flex: none; width: 14px; height: 12px; border-radius: 2px; background: var(--plc-surface-selected); box-shadow: inset 0 0 0 1px var(--plc-accent); }
+.vb-object-name { display: inline-block; }
+.vb-object-name::first-letter { text-transform: uppercase; }
 /* The board has room for whole names: they wrap, they are never cut. */
 .vb-board .vp-cut { overflow: visible; white-space: normal; overflow-wrap: anywhere; }
 .vb-heads .vp-pane-name { max-height: 124px; }
-.vb-gesture { min-height: 26px; padding: 3px 0; border-radius: 4px; cursor: pointer; outline: none; }
+.vb-gesture { align-items: start; min-height: 26px; padding: 4px 0; border-radius: 4px; cursor: pointer; outline: none; }
+.vb-gesture > .vb-name, .vb-gesture > .vp-result { margin-top: 0; }
 @media (hover: hover) { .vb-gesture:hover { background: var(--plc-surface-muted); } }
 .vb-gesture:active { background: var(--plc-surface-pressed); }
 .vb-gesture.vp-lit { background: var(--plc-surface-selected); }
-.vb-gesture.vp-off { opacity: 0.35; }
 .vb-name { display: flex; align-items: center; gap: 6px; min-width: 0; padding-right: 8px; }
 .vb-ticks { display: flex; gap: 1px; flex: none; width: 14px; height: 12px; }
 .vb-ticks i { width: 2px; border-radius: 1px; background: var(--jr-line); }

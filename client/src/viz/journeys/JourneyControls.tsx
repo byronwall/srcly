@@ -1,5 +1,5 @@
-import { For, Show, createMemo, createSignal } from "solid-js";
-import type { JourneyMap, ViewAction } from "./model";
+import { For, Show, createEffect, createMemo, createSignal, on, onCleanup, onMount } from "solid-js";
+import { FINDING_LABEL, type JourneyMap, type ViewAction } from "./model";
 import { hover, reading, tier, type Result } from "./viewport";
 import { Gesture, Letter, ResultCells, onWhat, paneHover, wayBackKey } from "./ViewportMarks";
 import { segmentedKeyDown } from "../../components/ui/segmentedKeys";
@@ -48,8 +48,11 @@ export default function JourneyControls(props: {
     // What has the most to compare first; what stands on no object, the buttons and keys, last.
     return [...out].map(([object, all]) => ({ object, rows: all })).sort((a, b) => Number(!a.object) - Number(!b.object) || Math.min(...a.rows.map(worst)) - Math.min(...b.rows.map(worst)) || b.rows.length - a.rows.length);
   });
-  const lit = (x: Row) => !!props.finding && findings(x).some((f) => f.id === props.finding);
-  const quiet = () => !!props.finding && r().finding.has(props.finding);
+  // The open finding's own gestures, an intended one's too: the board lights what the panel shows.
+  const lit = (x: Row) => {
+    const f = props.finding ? r().finding.get(props.finding) : null;
+    return !!f && x.actions.some((a) => f.actions.includes(a.id));
+  };
   const open = (x: Row) => {
     const all = findings(x);
     const i = all.findIndex((f) => f.id === props.finding);
@@ -74,10 +77,50 @@ export default function JourneyControls(props: {
     return r().v.panes.some((p) => named.includes(p.title.toLowerCase()) || p.title.toLowerCase().includes(named)) ? "" : names[0];
   };
   const upright = () => r().v.panes.length > 6;
+  /**
+   * What an object is: the map's example, else the values its gestures pick in the windows they open ("Home").
+   * Nothing is guessed: an object with neither shows its name alone.
+   */
+  const example = (object: string) => {
+    if (r().v.examples?.[object]) return r().v.examples[object];
+    // Only a window whose pick the gesture set: one that inherits the pick says nothing about the object.
+    // The pick counts when some window the gesture runs in had another pick: that is the gesture setting it.
+    const set = (a: ViewAction) => {
+      const pick = r().byId.get(a.to!)?.pick;
+      return typeof pick === "string" && a.states.some((x) => x !== a.to && r().byId.get(x)?.pick !== pick) ? pick : null;
+    };
+    const picks = r().v.actions.filter((a) => a.object === object && a.to && !a.dead).map(set).filter((p): p is string => !!p);
+    return [...new Set(picks)].slice(0, 3).join(", ");
+  };
+  const picked = createMemo(() => (props.finding ? r().finding.get(props.finding) ?? null : null));
+  const litRows = createMemo(() => (picked() ? rows().filter(lit) : []));
+  /** The lit rows this filter shows; the count on the board is of these, and it says how many the filter hides. */
+  const litShown = createMemo(() => litRows().filter((x) => passes(x, filter())));
+  // The object heading sticks under the board's own head, whose height depends on the pane names.
+  let top!: HTMLDivElement;
+  let board!: HTMLDivElement;
+  const [topH, setTopH] = createSignal(0);
+  onMount(() => {
+    const watch = new ResizeObserver(() => setTopH(top.offsetHeight));
+    watch.observe(top);
+    onCleanup(() => watch.disconnect());
+  });
+  // A finding opened from the panel brings its first gesture into view, under the sticky heads.
+  createEffect(
+    on(picked, (f) => {
+      const el = f && board.querySelector<HTMLElement>(".vb-gesture.vp-lit");
+      if (!el) return;
+      const pane = board;
+      const box = el.getBoundingClientRect();
+      const view = pane.getBoundingClientRect();
+      const under = top.offsetHeight + 40;
+      if (box.top < view.top + under || box.bottom > view.bottom) pane.scrollTo({ top: pane.scrollTop + box.top - view.top - under });
+    }),
+  );
 
   return (
-    <div class="vb-board" style={{ "--vp-panes": r().v.panes.length }} {...paneHover} data-journey-controls="ready">
-      <div class="vb-top">
+    <div ref={board} class="vb-board" style={{ "--vp-panes": r().v.panes.length, "--vb-top": `${topH()}px` }} {...paneHover} data-journey-controls="ready">
+      <div ref={top} class="vb-top">
         <div class="vb-filters">
           <div class="cap-seg" role="radiogroup" aria-label="Gestures shown" onKeyDown={(e) => segmentedKeyDown(e, [...FILTERS], filter(), setFilter)}>
             <For each={FILTERS}>
@@ -94,6 +137,27 @@ export default function JourneyControls(props: {
           <span class="vb-key"><span class="vb-ticks"><i class="vp-tick-0" /><i class="vp-tick-1" /></span> its findings</span>
           <span class="vb-key"><span class="vb-blank" /> not in that pane</span>
         </div>
+        <p class="vb-status" data-journey-board-status="" data-journey-board-lit={picked() ? litShown().length : undefined}>
+          <Show when={picked()} fallback={<span class="vp-quiet">Click a gesture to open its finding beside the board. A gesture with no finding opens the window it is done in.</span>}>
+            {(f) => (
+              <>
+                <span class="vb-status-lit" />
+                <span>
+                  <Show when={litShown().length} fallback={<>No gesture here has the finding open beside the board: {FINDING_LABEL[f().rule] ?? f().rule}.</>}>
+                    <b>{litShown().length === 1 ? "The lit gesture" : `The ${litShown().length} lit gestures`}</b> {litShown().length === 1 ? "has" : "share"} the finding open beside the board: {FINDING_LABEL[f().rule] ?? f().rule}.
+                  </Show>
+                  <Show when={litRows().length > litShown().length}>
+                    {" "}<span data-journey-board-hidden={litRows().length - litShown().length}>The filter hides {litRows().length - litShown().length}.</span>
+                  </Show>
+                </span>
+                <Show when={litRows().length > litShown().length}>
+                  <button type="button" class="jr-at" onClick={() => setFilter("all")}>Show every gesture</button>
+                </Show>
+                <button type="button" class="jr-at" onClick={() => props.onFinding(null)} data-journey-board-clear="">Close it (Esc)</button>
+              </>
+            )}
+          </Show>
+        </p>
         <div class="vb-row vb-heads" aria-hidden="true">
           <span />
           <For each={r().v.panes}>{(p) => <span class={upright() ? "vp-pane-name" : "vb-pane-name"} classList={{ "vp-lit": hover().pane === p.id }} title={p.title} data-pane={p.id}>{p.title}</span>}</For>
@@ -103,13 +167,16 @@ export default function JourneyControls(props: {
       <For each={objects()} fallback={<p class="vb-empty">No gesture on this map is {filter() === "untried" ? "left to try" : filter() === "back" ? "without a way back" : "like that"}.</p>}>
         {(o) => (
           <section>
-            <h3 class="vb-object">{o.object ? o.object : "Buttons and keys"}</h3>
+            <h3 class="vb-object">
+              <span class="vb-object-name">{o.object ? o.object : "Buttons and keys"}</span>
+              <Show when={o.object && example(o.object)}>{(eg) => <span class="vb-example">such as {eg()}</span>}</Show>
+            </h3>
             <For each={o.rows}>
               {(x) => (
                 <button
                   type="button"
                   class="vb-row vb-gesture"
-                  classList={{ "vp-lit": lit(x), "vp-off": quiet() && !lit(x) }}
+                  classList={{ "vp-lit": lit(x) }}
                   aria-label={`${x.do}${x.object ? ` on ${x.object}` : ""}: ${results(x).map((y) => `${y.does} in ${[...new Set(y.actions.map((a) => r().name(a.in)))].join(", ")}`).join("; ")}`}
                   onClick={() => open(x)}
                   data-journey-control={x.key}

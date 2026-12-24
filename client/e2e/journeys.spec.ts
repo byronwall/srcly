@@ -401,7 +401,7 @@ test("the States view lights a finding's windows, and opens a state", async ({ p
   ]);
 
   await page.locator('[data-journey-finding^="pick-lost"]').click();
-  await expect(page.locator("[data-journey-state]:not(.vp-off)")).toHaveCount(2);
+  await expect(page.locator("[data-journey-state] [data-journey-evidence-no]")).toHaveCount(2);
   await expect(page).toHaveURL(/jfind=/);
   // It opens on what to look at, in order: the pick, then the view that lost it.
   expect(await page.locator("[data-journey-evidence-state]").evaluateAll((els) => els.map((e) => e.getAttribute("data-journey-evidence-state")))).toEqual(["picked", "chart"]);
@@ -429,12 +429,35 @@ test("the States view lights a finding's windows, and opens a state", async ({ p
   // A link to a state that is gone shows the whole map, not a dimmed one.
   await page.goto(`/?${new URLSearchParams({ repo, view: "journeys", jmap: "docs/journeys/dense.yaml", jmode: "states", jstate: "gone" })}`);
   await expect(page.locator("[data-journey-states=ready]")).toBeVisible({ timeout: 30_000 });
-  await expect(page.locator("[data-journey-state].vp-off")).toHaveCount(0);
+  await expect(page.locator("[data-journey-state]")).toHaveCount(4);
+  await expect(page.locator("[data-journey-evidence-no]")).toHaveCount(0);
 
   // A map without the block has no States, even from a link.
   await page.goto(`/?${new URLSearchParams({ repo, view: "journeys", jmap: "docs/journeys/demo.yaml", jmode: "states" })}`);
   await expect(page.locator("[data-journey-mode=steps]")).toBeVisible({ timeout: 30_000 });
   await expect(page.locator("[data-journey-mode] [role=radio]")).toHaveCount(3);
+});
+
+test("for every finding and filter, the board counts the lit gestures it shows and names the ones it hides", async ({ page }) => {
+  await page.goto(`/?${new URLSearchParams({ repo, view: "journeys", jmap: "docs/journeys/dense.yaml", jmode: "controls" })}`);
+  await expect(page.locator("[data-journey-controls=ready]")).toBeVisible({ timeout: 30_000 });
+  const ids = await page.locator("[data-journey-finding]").evaluateAll((els) => els.map((e) => e.getAttribute("data-journey-finding")!));
+  expect(ids.length).toBeGreaterThan(1);
+  const status = page.locator("[data-journey-board-status]");
+  for (const id of ids) {
+    await page.goto(`/?${new URLSearchParams({ repo, view: "journeys", jmap: "docs/journeys/dense.yaml", jmode: "controls", jfind: id })}`);
+    await expect(status).toHaveAttribute("data-journey-board-lit", /\d/, { timeout: 30_000 });
+    const all = await page.locator(".vb-gesture.vp-lit").count();
+    for (const f of ["all", "two", "back", "untried"]) {
+      await page.locator(`[data-journey-board-filter="${f}"]`).click();
+      const shown = await page.locator(".vb-gesture.vp-lit").count();
+      await expect(status, `${id}, ${f}`).toHaveAttribute("data-journey-board-lit", String(shown));
+      await expect(status.locator("[data-journey-board-hidden]")).toHaveCount(shown < all ? 1 : 0);
+      if (shown < all) await expect(status.locator("[data-journey-board-hidden]")).toHaveAttribute("data-journey-board-hidden", String(all - shown));
+    }
+    // Only the board counts lit gestures; the finding panel does not repeat it.
+    await expect(page.locator('[data-journey-rail="finding"]')).not.toContainText("Lit on the board");
+  }
 });
 
 test("a window of many charts keeps every pane readable, and lists a gesture by its results", async ({ page }) => {

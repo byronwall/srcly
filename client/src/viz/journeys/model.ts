@@ -415,6 +415,8 @@ export interface Viewport {
   findings: ViewFinding[];
   unsaid: string[];
   routes: ViewRoute[];
+  /** What an object is, in the screen's words, when the map gives an example. */
+  examples: Record<string, string>;
   changes: ViewChange[];
   controls: {
     views: { id: string; title: string; surfaces: (string | null)[] }[];
