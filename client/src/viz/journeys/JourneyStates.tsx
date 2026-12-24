@@ -254,9 +254,8 @@ export default function JourneyStates(props: { map: JourneyMap; rootPath: string
           "vp-hovered": hover().state === s.id,
           "vp-on-path": !!path()?.on.has(s.id),
           "vp-leads": !!path()?.to.has(s.id) && !path()!.on.has(s.id),
-          // Pointing at a finding frames its windows; only picking it sets the others back. A fade on hover read as disabled.
+          // A finding frames its windows and numbers its steps; nothing else fades, which read as disabled.
           "vp-touched": !!shown() && r().touches(shown()!, s.id),
-          "vp-off": !!finding() && shown() === finding() && !r().touches(finding()!, s.id),
         }}
         id={`vp-card-${s.id}`}
         role="option"

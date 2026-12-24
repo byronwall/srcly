@@ -237,6 +237,8 @@ viewport:
     - {in: tree, when: [chart], object: a folder, do: click, does: Goes into it, to: chart, back: Back}
     - {in: grid, object: a folder, do: right-click, does: Opens its menu, back: Esc, hint: false}
     - {in: tree, object: a folder, do: right-click, does: nothing}
+  examples:                                # optional: object → one real value, shown beside its heading in Controls
+    a folder: src/viz
 ```
 
 - **A state inherits.** `from` names the state it comes from, and the state lists only what changed. `shows` maps a pane to a surface; `null` empties the pane.
@@ -245,6 +247,7 @@ viewport:
 - **Several panes can be `at: main`**: a dashboard has one for each chart. **An overlay sits on top**: a state that only fills an `over` pane keeps the panes and the pick beneath it, so opening it loses nothing. What the overlay says it shows (`about`) is still compared with the rest.
 - **An action** is one gesture (`click`, `double-click`, `right-click`, `hover`, `drag`, `type`, `scroll`, or `key <name>`) on one `object` in one surface. Leave `in` out for a key that works anywhere. Without `when`, it works in every state that shows its surface with no overlay over it. Write `object:`, never `on:`, which YAML reads as `true`.
 - **Facts about an action:** `back` (what takes the person back, or `none`), `hint` (where the screen says the action exists, or `false`), `uses_pick`, `results` (when one control can do several things) with `tells` (what shows which one, or `false`), and `cite` (`file::symbol`).
+- **`examples`** names one real value for an object, such as `a folder: src/viz`. Controls shows it beside the object's heading. Without it, Controls shows the picks that the object's gestures set, when there are any.
 - **`does: nothing`** records a gesture you tried that did nothing. That is a fact. A gesture the map leaves out is not.
 
 Every field is something a screenshot or the code can prove wrong. Do not write what a person would think or expect. `show --viewport` works out the rest:
@@ -275,7 +278,7 @@ Every field is something a screenshot or the code can prove wrong. Do not write 
 The Journeys view gains **States** and **Controls** for such a map. A pane keeps one column in both, a picked value keeps one color, and a window keeps one number.
 
 - **States** shows every window as its screenshot. A box goes around what changed since the window it opens from; there is no box when nearly all of it is new. Pick a window to see the move into it: the window before, with the parts about to change dashed and the click ringed, the gesture, then the window after. Point at a window to mark the way to it and where it leads. Under it: what each pane marks, the way in (`2 →` and the gesture) and the way back (`↩`). A window whose panes disagree is wider and lists each answer. A state without a `shot` is drawn as its panes.
-- **Controls** gives each gesture a row. **A letter is a result**, so two letters in a row are one gesture with two meanings. `×` does nothing, and `?` was not tried.
+- **Controls** gives each gesture a row, under its object's heading, which stays in view while its rows scroll. **A letter is a result**, so two letters in a row are one gesture with two meanings. A line over the board says which finding is open and how to close it. `×` does nothing, and `?` was not tried.
 - The panel beside them lists the changes that close the findings, worst first. Pick a finding to see its results and screenshots in order (`j` and `k` step through them), or a window to see everything a person can do there.
 
 ## The lock

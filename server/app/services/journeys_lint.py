@@ -29,7 +29,7 @@ FIELDS = {
     "path": {"id", "name", "kind", "steps", "end_shot", "note", "summary", "user"},
     "step": {"id", "at", "via", "verbs", "do", "see", "p", "why", "adds", "shot", "shots", "capture", "note", "outcome", "cite", "hidden", "told", "uptake", "check"},
     "wrong_turn": {"at", "turn", "cost", "step"},
-    "viewport": {"window", "panes", "states", "actions"},
+    "viewport": {"window", "panes", "states", "actions", "examples"},
     "pane": {"title", "at"},
     "state": {"title", "from", "click", "shows", "pick", "about", "shot", "shots", "note", "meant"},
     "action": {"id", "in", "when", "object", "do", "does", "to", "back", "hint", "uses_pick", "results", "tells", "cite", "note", "meant"},
