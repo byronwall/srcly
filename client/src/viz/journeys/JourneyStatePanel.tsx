@@ -140,7 +140,7 @@ export default function JourneyStatePanel(props: {
               </div>
             )}
           </Show>
-          <p class="jr-muted jr-small vp-covers" data-journey-covers="">{props.board ? `Lit on the board: ${plural(new Set(acts().map((a) => `${a.object}:${a.do}`)).size, "gesture")}. ` : ""}On {p.f.evidence.length > 1 ? "these windows, in order" : "this window"}: {p.f.evidence.map((e) => r().no.get(e.state)).join(", ")}{props.board ? "" : ", numbered on the left"}.</p>
+          <p class="jr-muted jr-small vp-covers" data-journey-covers="">On {p.f.evidence.length > 1 ? "these windows, in order" : "this window"}: {p.f.evidence.map((e) => r().no.get(e.state)).join(", ")}{props.board ? "" : ", numbered on the left"}.</p>
         </div>
         <Show when={lettered()}>
           <section class="vp-results" style={{ "--vp-panes": v().panes.length }} data-journey-results="">
