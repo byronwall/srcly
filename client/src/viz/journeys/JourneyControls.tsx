@@ -48,7 +48,11 @@ export default function JourneyControls(props: {
     // What has the most to compare first; what stands on no object, the buttons and keys, last.
     return [...out].map(([object, all]) => ({ object, rows: all })).sort((a, b) => Number(!a.object) - Number(!b.object) || Math.min(...a.rows.map(worst)) - Math.min(...b.rows.map(worst)) || b.rows.length - a.rows.length);
   });
-  const lit = (x: Row) => !!props.finding && findings(x).some((f) => f.id === props.finding);
+  // The open finding's own gestures, an intended one's too: the board lights what the panel shows.
+  const lit = (x: Row) => {
+    const f = props.finding ? r().finding.get(props.finding) : null;
+    return !!f && x.actions.some((a) => f.actions.includes(a.id));
+  };
   const open = (x: Row) => {
     const all = findings(x);
     const i = all.findIndex((f) => f.id === props.finding);
@@ -80,15 +84,18 @@ export default function JourneyControls(props: {
   const example = (object: string) => {
     if (r().v.examples?.[object]) return r().v.examples[object];
     // Only a window whose pick the gesture set: one that inherits the pick says nothing about the object.
-    const set = (id: string) => {
-      const to = r().byId.get(id);
-      return to && typeof to.pick === "string" && to.pick !== r().byId.get(to.from ?? "")?.pick ? to.pick : null;
+    // The pick counts when some window the gesture runs in had another pick: that is the gesture setting it.
+    const set = (a: ViewAction) => {
+      const pick = r().byId.get(a.to!)?.pick;
+      return typeof pick === "string" && a.states.some((x) => x !== a.to && r().byId.get(x)?.pick !== pick) ? pick : null;
     };
-    const picks = r().v.actions.filter((a) => a.object === object && a.to && !a.dead).map((a) => set(a.to!)).filter((p): p is string => !!p);
+    const picks = r().v.actions.filter((a) => a.object === object && a.to && !a.dead).map(set).filter((p): p is string => !!p);
     return [...new Set(picks)].slice(0, 3).join(", ");
   };
   const picked = createMemo(() => (props.finding ? r().finding.get(props.finding) ?? null : null));
   const litRows = createMemo(() => (picked() ? rows().filter(lit) : []));
+  /** The lit rows this filter shows; the count on the board is of these, and it says how many the filter hides. */
+  const litShown = createMemo(() => litRows().filter((x) => passes(x, filter())));
   // The object heading sticks under the board's own head, whose height depends on the pane names.
   let top!: HTMLDivElement;
   let board!: HTMLDivElement;
@@ -136,8 +143,16 @@ export default function JourneyControls(props: {
               <>
                 <span class="vb-status-lit" />
                 <span>
-                  <b>{litRows().length === 1 ? "The lit gesture" : `The ${litRows().length} lit gestures`}</b> {litRows().length === 1 ? "has" : "share"} the finding open beside the board: {FINDING_LABEL[f().rule] ?? f().rule}.
+                  <Show when={litShown().length} fallback={<>No gesture here has the finding open beside the board: {FINDING_LABEL[f().rule] ?? f().rule}.</>}>
+                    <b>{litShown().length === 1 ? "The lit gesture" : `The ${litShown().length} lit gestures`}</b> {litShown().length === 1 ? "has" : "share"} the finding open beside the board: {FINDING_LABEL[f().rule] ?? f().rule}.
+                  </Show>
+                  <Show when={litRows().length > litShown().length}>
+                    {" "}<span data-journey-board-hidden={litRows().length - litShown().length}>The filter hides {litRows().length - litShown().length}.</span>
+                  </Show>
                 </span>
+                <Show when={litRows().length > litShown().length}>
+                  <button type="button" class="jr-at" onClick={() => setFilter("all")}>Show every gesture</button>
+                </Show>
                 <button type="button" class="jr-at" onClick={() => props.onFinding(null)} data-journey-board-clear="">Close it (Esc)</button>
               </>
             )}

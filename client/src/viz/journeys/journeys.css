@@ -879,6 +879,7 @@ button.jr-props-screen:active, button.jr-props-screen:focus-visible { background
 .vb-example { font-size: 12px; font-weight: 400; letter-spacing: 0; color: var(--plc-on-muted); }
 .vb-status { display: flex; align-items: center; gap: 8px; height: 20px; margin: 6px 0 0; overflow: hidden; font-size: 12px; white-space: nowrap; color: var(--plc-on-surface); }
 .vb-status > span:nth-child(2) { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.vb-status > .jr-at { flex: none; }
 .vb-status-lit { flex: none; width: 14px; height: 12px; border-radius: 2px; background: var(--plc-surface-selected); box-shadow: inset 0 0 0 1px var(--plc-accent); }
 .vb-object-name { display: inline-block; }
 .vb-object-name::first-letter { text-transform: uppercase; }
