@@ -326,7 +326,7 @@ def write_file(name: str, path: str, language: str, file_info, last_modified: fl
         reasons.append("No React/Solid components in this file")
     m["na_reason"] = "; ".join(reasons)
     if hidden := scope_writer.hidden:
-        m["analysis_error"] = f"{hidden:,} scope{'s' * (hidden > 1)} nested more than {MAX_SCOPE_DEPTH} levels deep: counted in this file's numbers, but not listed"
+        m["analysis_error"] = f"{hidden:,} scope{'s' * (hidden > 1)} below level {MAX_SCOPE_DEPTH}: counted in this file's numbers, not listed"
 
     return _NODE % (quote(name), '"file"', "null", quote(path), write_metrics(m), children, 0, 0), m
 

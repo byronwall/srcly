@@ -54,7 +54,7 @@ export function notAnalyzedLines(metrics: any): TooltipLine[] {
   if (status && status !== "ok") {
     return [{ label: "Not analyzed", value: `${status}; LOC is a line count` }];
   }
-  if (metrics?.analysis_error) return [{ label: "Not listed", value: metrics.analysis_error }];
+  if (metrics?.analysis_error) return [{ label: "Not listed", value: String(metrics.analysis_error).split(":")[0] }];
   const failed = Number(metrics?.analysis_failed_count ?? 0);
   if (failed <= 0) return [];
   return [{ label: "Not analyzed", value: `${failed} file${failed === 1 ? "" : "s"}` }];
