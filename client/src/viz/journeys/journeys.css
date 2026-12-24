@@ -775,11 +775,12 @@ button.jr-props-screen:active, button.jr-props-screen:focus-visible { background
 .vp-gesture small { font-size: 10.5px; color: var(--plc-secondary); }
 .vp-letter { display: inline-grid; place-items: center; flex: none; width: 17px; height: 17px; border-radius: 3.5px; font-size: 11px; line-height: 1; font-weight: 700; }
 /* A result's letter. Darker than a picked value's color, so the two never read as one thing. */
-.vp-letter-0 { color: #fff; background: #312e81; }
-.vp-letter-1 { color: #fff; background: #a16207; }
-.vp-letter-2 { color: #fff; background: #86198f; }
-.vp-letter-3 { color: #fff; background: #166534; }
-.vp-letter-4 { color: #fff; background: #475569; }
+/* A result: a pale chip with a dark letter, so it never reads as a picked value, which is a saturated swatch. */
+.vp-letter-0 { color: #1e1b4b; background: #e0e7ff; box-shadow: inset 0 0 0 1px #a5b4fc; }
+.vp-letter-1 { color: #713f12; background: #fef3c7; box-shadow: inset 0 0 0 1px #fcd34d; }
+.vp-letter-2 { color: #701a75; background: #fae8ff; box-shadow: inset 0 0 0 1px #f0abfc; }
+.vp-letter-3 { color: #14532d; background: #dcfce7; box-shadow: inset 0 0 0 1px #86efac; }
+.vp-letter-4 { color: #1e293b; background: #e2e8f0; box-shadow: inset 0 0 0 1px #94a3b8; }
 .vp-letter-dead { color: var(--plc-error); background: var(--plc-surface); box-shadow: inset 0 0 0 1px #f1b4b4; }
 
 .vp-strip { display: grid; grid-template-columns: repeat(var(--vp-panes), minmax(0, 1fr)); gap: 2px; height: 12px; padding: 4px 0 3px; }
@@ -826,7 +827,12 @@ button.jr-props-screen:active, button.jr-props-screen:focus-visible { background
 .vp-changes section { padding: 8px 0 6px; border-top: 1px solid var(--plc-divider); }
 .vp-change { display: flex; gap: 8px; margin: 0 0 3px; font-size: 13px; line-height: 17px; font-weight: 600; letter-spacing: -0.005em; color: var(--plc-on-surface); }
 .vp-change b { flex: none; min-width: 13px; font-size: 18px; font-weight: 300; color: var(--plc-tertiary); font-variant-numeric: tabular-nums; }
-.vp-find { position: relative; height: 24px; font-size: 12px; cursor: pointer; outline: none; }
+.vp-find { position: relative; height: 40px; align-content: center; row-gap: 1px; font-size: 12px; cursor: pointer; outline: none; }
+.vp-find-key { display: flex; gap: 0 10px; grid-column: 1 / -1; height: 16px; overflow: hidden; min-width: 0; padding-left: 17px; font-size: 11px; line-height: 16px; color: var(--plc-on-muted); }
+.vp-find-say { display: inline-flex; flex: 0 1 auto; align-items: center; gap: 3px; min-width: 0; white-space: nowrap; }
+.vp-find-say > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.vp-find-key > .vp-cut { min-width: 0; }
+.vp-find-say .vp-letter { width: 13px; height: 13px; font-size: 9px; }
 .vp-find::before { content: ""; position: absolute; inset: 0 -6px; z-index: 0; border-radius: 4px; }
 .vp-find > * { position: relative; }
 @media (hover: hover) { .vp-find:hover::before { background: var(--plc-surface-pressed); } }

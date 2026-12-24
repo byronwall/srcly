@@ -119,19 +119,29 @@ export function readViewport(map: JourneyMap) {
   };
   const next = (s: string) => [...new Set(v.actions.filter((a) => a.states.includes(s) && a.to && a.to !== s && no.has(a.to)).map((a) => no.get(a.to!)!))].sort((a, b) => a - b);
 
-  /** What a set of actions does, one letter a result, "×" for nothing. */
+  // One letter a result of one object, on every gesture: "Leaves no rows" is the same letter on click and on Shift-click.
+  const lettered = new Map<string, string[]>();
+  for (const a of v.actions) {
+    if (a.dead) continue;
+    const all = lettered.get(a.object ?? "") ?? [];
+    if (!all.includes(a.does)) lettered.set(a.object ?? "", [...all, a.does]);
+  }
+  /** What a set of actions does, one letter a result, "×" for nothing; on one object, the object's letters. */
   const results = (actions: ViewAction[]): Result[] => {
+    const objects = new Set(actions.map((a) => a.object ?? ""));
+    const order = objects.size === 1 ? lettered.get([...objects][0]) ?? [] : [];
     const out: Result[] = [];
     for (const a of actions) {
       const does = a.dead ? "nothing" : a.does;
       const hit = out.find((r) => r.does === does);
       if (hit) hit.actions.push(a);
       else {
-        const n = out.filter((r) => !r.dead).length;
+        const n = order.includes(does) ? order.indexOf(does) : out.filter((r) => !r.dead).length;
         out.push({ does, dead: a.dead, letter: a.dead ? "×" : String.fromCharCode(65 + (n % 26)), no: a.dead ? -1 : n, actions: [a] });
       }
     }
-    return out;
+    // Letters in order, so a row reads A, B, C left to right in its key.
+    return out.sort((x, y) => Number(x.dead) - Number(y.dead) || x.no - y.no);
   };
   const panesOf = (a: ViewAction) => (a.in ? v.panes.filter((p) => a.states.some((s) => byId.get(s)?.shows[p.id] === a.in)).map((p) => p.id) : []);
   /** The results a pane gives; the key null holds those that belong to no pane. */

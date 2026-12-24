@@ -88,7 +88,7 @@ export default function JourneyControls(props: {
               )}
             </For>
           </div>
-          <span class="vb-key"><span class="vp-letter vp-letter-0">A</span><span class="vp-letter vp-letter-1">B</span> two results</span>
+          <span class="vb-key"><span class="vp-letter vp-letter-0">A</span><span class="vp-letter vp-letter-1">B</span> a result, one letter for it on every gesture of the object</span>
           <span class="vb-key"><span class="vp-letter vp-letter-dead">×</span> nothing happens</span>
           <span class="vb-key"><span class="vp-letter vb-untried">?</span> not tried</span>
           <span class="vb-key"><span class="vb-ticks"><i class="vp-tick-0" /><i class="vp-tick-1" /></span> its findings</span>
