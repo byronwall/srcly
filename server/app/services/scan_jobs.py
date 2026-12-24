@@ -374,6 +374,8 @@ class ScanJob(ScanObserver):
         with self._lock:
             self._in_progress.pop(path, None)
             self.files_done = files_done
+            # The total falls when a worker finds a listed file binary or minified.
+            self.files_discovered += files_total - self.files_total
             self.files_total = files_total
             self.current_path = path
             if failure_reason is not None:

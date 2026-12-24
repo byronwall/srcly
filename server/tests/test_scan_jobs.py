@@ -204,8 +204,7 @@ def test_real_scan_job_end_to_end(fresh_manager, tmp_path: Path) -> None:
     assert job.wait(60)
     snapshot = job.snapshot()
     assert snapshot["phase"] == "complete", snapshot
-    assert snapshot["files_total"] == 3
-    assert snapshot["files_done"] == 3
+    assert (snapshot["files_discovered"], snapshot["files_total"], snapshot["files_done"]) == (3, 3, 3)
     assert sorted(child["name"] for child in json.loads(job.result)["children"]) == ["a.py", "b.ts", "c.js"]
     # #876: with no data-flow run, the TS file's data-flow metrics are N/A with how to get them; others get none.
     tree = json.loads(job.result_json_overlaid(None))

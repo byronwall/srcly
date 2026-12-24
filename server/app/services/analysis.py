@@ -6,6 +6,7 @@ import stat
 import subprocess
 import sys
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from functools import cache
 from pathlib import Path
@@ -404,61 +405,33 @@ def _has_pruned_component(rel_parts) -> bool:
     return any(_is_pruned_dir_name(part) for part in rel_parts)
 
 
-def _start_git_ls_files(root_path: Path, *args: str) -> subprocess.Popen | None:
-    """Start ``git ls-files -z`` in ``root_path``; ``_git_ls_files_output`` reads it."""
+def _git_ls_files(root_path: Path, *args: str) -> list[str] | None:
+    """Run ``git ls-files -z`` in ``root_path``; None if git is unavailable or fails."""
     try:
-        return subprocess.Popen(
+        proc = subprocess.run(
             ["git", "-c", "core.quotepath=off", "ls-files", "-z", *args],
             cwd=root_path,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
+            capture_output=True,
+            timeout=120,
         )
     except (OSError, subprocess.SubprocessError):
-        return None
-
-
-def _git_ls_files_output(proc: subprocess.Popen | None) -> list[str] | None:
-    """The paths a ``_start_git_ls_files`` process lists; None if git is unavailable or fails."""
-    if proc is None:
-        return None
-    try:
-        stdout, _ = proc.communicate(timeout=120)
-    except (OSError, subprocess.SubprocessError):
-        proc.kill()
-        proc.communicate()
         return None
     if proc.returncode != 0:
         return None
-    return [p for p in stdout.decode("utf-8", "surrogateescape").split("\0") if p]
-
-
-def _start_work_tree_check(root_path: Path) -> subprocess.Popen | None:
-    """Start git's answer to "is this folder inside a work tree?"; ``_is_work_tree`` reads it."""
-    try:
-        return subprocess.Popen(
-            ["git", "rev-parse", "--is-inside-work-tree"],
-            cwd=root_path,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-        )
-    except (OSError, subprocess.SubprocessError):
-        return None
-
-
-def _is_work_tree(proc: subprocess.Popen | None) -> bool:
-    if proc is None:
-        return False
-    try:
-        stdout, _ = proc.communicate(timeout=30)
-    except (OSError, subprocess.SubprocessError):
-        proc.kill()
-        proc.communicate()
-        return False
-    return proc.returncode == 0 and stdout.strip() == b"true"
+    return [p for p in proc.stdout.decode("utf-8", "surrogateescape").split("\0") if p]
 
 
 def _is_inside_git_work_tree(root_path: Path) -> bool:
-    return _is_work_tree(_start_work_tree_check(root_path))
+    try:
+        proc = subprocess.run(
+            ["git", "rev-parse", "--is-inside-work-tree"],
+            cwd=root_path,
+            capture_output=True,
+            timeout=30,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return proc.returncode == 0 and proc.stdout.strip() == b"true"
 
 
 @dataclass
@@ -488,15 +461,17 @@ def _list_with_git(
     # All of git's answers are asked for at once: each call is 15 to 40 ms of waiting.
     # --directory collapses wholly ignored trees (node_modules, build output) into one
     # "dir/" entry; listing every file in them costs seconds on big repos.
-    work_tree = _start_work_tree_check(root_path) if check_work_tree else None
-    listing_ignored = _start_git_ls_files(root_path, "--others", "--ignored", "--exclude-standard", "--directory") if include_ignored else None
-    listed = _git_ls_files_output(_start_git_ls_files(root_path, "--cached", "--others", "--exclude-standard"))
-    ignored = _git_ls_files_output(listing_ignored) if include_ignored else []
-    inside = _is_work_tree(work_tree) if check_work_tree else True
-    if listed is None or not inside:
+    with ThreadPoolExecutor(2) as pool:
+        inside = pool.submit(_is_inside_git_work_tree, root_path) if check_work_tree else None
+        ignored = (
+            pool.submit(_git_ls_files, root_path, "--others", "--ignored", "--exclude-standard", "--directory")
+            if include_ignored else None
+        )
+        listed = _git_ls_files(root_path, "--cached", "--others", "--exclude-standard")
+    if listed is None or (inside and not inside.result()):
         return None
 
-    listing = _GitListing(files=[], stats=[], nested=[], ignored=list(dict.fromkeys(ignored or [])))
+    listing = _GitListing(files=[], stats=[], nested=[], ignored=list(dict.fromkeys(ignored and ignored.result() or [])))
     root_str = str(root_path)
     seen: set[str] = set()
     for rel in listed:
@@ -959,7 +934,9 @@ def _run_file_analyses_with_hard_timeouts(
         )
         if not verbose:
             return
-        if failure is None:
+        if isinstance(result, str):
+            print(f"⏭️ [{completed}/{total}] Skipped {path}: {result}", file=sys.stderr, flush=True)
+        elif failure is None:
             if _should_log_file_progress(completed, total):
                 print(f"✅ [{completed}/{total}] Analyzed {path}", file=sys.stderr, flush=True)
         elif failure.reason == "timeout":
