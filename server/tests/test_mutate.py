@@ -2812,3 +2812,43 @@ def test_undo_stops_when_the_failure_count_and_the_names_disagree(tmp_path):
     r.failed_file.write_text("t.py::test_a\n")
     with pytest.raises(SystemExit, match="counted 2 failing tests and named 1"):
         undo.read_failures(r, "killed", "")
+
+
+@needs_vitest
+@pytest.mark.parametrize("exports, built", [('{".": "./dist/index.js"}', "core/dist/index.js"), ('{".": "./dist/*.js"}', "core/dist/*.js")])
+def test_undo_is_not_certain_about_a_package_that_others_load_from_its_build(vrepo, capsys, exports, built):
+    # The undo changes the source only: the build that the app loads still holds the edit, so its test passes either way.
+    fmt = "export const fmt = (x) => String(x);\n"
+    test = 'import {{ fmt }} from "{}";\nimport {{ expect, test }} from "vitest";\ntest("t", () => expect(fmt(1)).toBe("{}"));\n'
+    src, own, app = vrepo / "core/src/index.ts", vrepo / "core/src/index.test.ts", vrepo / "app/page.test.ts"
+    for p in (src, app, vrepo / "core/dist/index.js"):
+        p.parent.mkdir(parents=True, exist_ok=True)
+    (vrepo / ".gitignore").write_text("node_modules\ndist\n")
+    (vrepo / "core/package.json").write_text('{"name": "core", "type": "module", "exports": %s}' % exports)
+    (vrepo / "node_modules/core").symlink_to("../core")
+    src.write_text(fmt)
+    own.write_text(test.format("./index", 1))
+    app.write_text(test.format("../core/dist/index.js" if "*" in exports else "core", 1))
+    _commit(vrepo, "old")
+    new = fmt.replace("String(x)", 'String(x) + "!"')
+    (vrepo / "core/dist/index.js").write_text(new)
+    src.write_text(new)
+    app.write_text(app.read_text().replace('"1"', '"1!"'))
+    vitest, unsure = ["node_modules/.bin/vitest", "run"], f"tests of other packages load the last build, {built}, "
+
+    # Only the app's test runs: it passes with all of the change undone, which proves nothing.
+    assert command.run(None, vitest, undo=True, tests=["app/page.test.ts"], fmt="json") == command.NA_EXIT
+    res = json.loads(capsys.readouterr().out)
+    assert "cannot tell" in res["na"] and unsure in res["na"] and "do not cover" not in res["na"], res
+
+    # Beside an edit that the package's own test needs, the untested one is a survivor, marked in the text and the receipt.
+    own.write_text(test.format("./index", "1!"))
+    src.write_text("export const pad = (x) => x + 1;\n" + new)
+    assert command.run(None, vitest, undo=True, tests=["core/src/index.test.ts"], budget=0, receipt=str(vrepo / "node_modules/r.json")) == 0
+    text = capsys.readouterr().out
+    assert f"? not certain: {unsure}" in text and "1 not needed by these tests (1 not certain)" in text, text
+    res = json.loads((vrepo / "node_modules/r.json").read_text())
+    assert [r["status"] for r in res["edits"]] == ["survived", "protected"] and unsure in res["edits"][0]["why"], res
+    assert unsure in res["survivors"][0]["not_certain"]
+    assert command.run(None, [], replay=res["survivors"][0]["id"], tests=["app/page.test.ts"], fmt="json") == 0
+    assert unsure in json.loads(capsys.readouterr().out)["survivors"][0]["not_certain"]

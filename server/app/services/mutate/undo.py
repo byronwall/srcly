@@ -366,12 +366,32 @@ class Step:
     limit: float = 0.0
 
 
+def _not_certain(builds) -> str:
+    """Why a passing run says nothing certain about an edit in a package that others load from ``builds``."""
+    return f"tests of other packages load the last build, {', '.join(builds)}, which --undo does not change"
+
+
+def _builds(rows) -> list[str]:
+    return list(dict.fromkeys(r["built"] for r in rows if r.get("built")))
+
+
+def _mark(result: dict) -> None:
+    """Say in the receipt too which survivors are not certain."""
+    rows = {r["n"]: r for r in result["edits"]}
+    for r in rows.values():
+        if r["status"] == "survived" and r.get("built"):
+            r["why"] = f"not certain: {_not_certain([r['built']])}"
+    for s in result["survivors"]:
+        if builds := _builds(rows[n] for n in s["edits"]):
+            s["not_certain"] = _not_certain(builds)
+
+
 def open_box(top: Path, run_dir: Path, cmd: list[str], life, change: list[edits.UndoEdit], rows: list[dict]) -> mutate.Box:
     """
     The run's copy, where a package of this repository that the tests import by name is the copy's own too, not the
     checkout's: through ``node_modules`` (with its build folders), or through an editable install in the venv. An edit
     undone in the copy would else change nothing that such a test loads. A package whose entry is a build still hides the
-    undo from the others' tests, and srcly does not build: ``rows`` (one per edit of ``change``) then say so.
+    undo from the others' tests, and srcly does not build: ``rows`` (one per edit of ``change``) then name it, ``built``.
     """
     from app.services.findings.verify import copy_ignored
 
@@ -390,11 +410,14 @@ def open_box(top: Path, run_dir: Path, cmd: list[str], life, change: list[edits.
         rel, manifest = p.relative_to(top).as_posix(), p / "package.json"
         if not manifest.is_file():
             continue
-        entries = re.findall(r"""["'](?:\./)?([\w./-]+\.[cm]?jsx?)["']""", manifest.read_text())
-        if any((p / e).is_file() and not (box.copy / rel / e).exists() for e in entries):
+        entries = re.findall(r"""["'](?:\./)?(\w[\w./*-]*(?:\.[cm]?jsx?|/\*))["']""", manifest.read_text())
+        # A pattern (./dist/*.js) counts by the files it matches.
+        built = next((e for e in entries for f in (p.glob(e) if "*" in e else [p / e])
+                      if re.search(r"\.[cm]?jsx?$", f.name) and f.is_file() and not (box.copy / f.relative_to(top)).exists()), None)
+        if built:
             for e, row in zip(change, rows):
                 if e.file.path.is_relative_to(p):
-                    row["built"] = rel
+                    row["built"] = f"{rel}/{built}"
     if packages:
         copy_ignored(box.copy, top, {p.relative_to(top).as_posix() for p in packages})
     here = [p for p in dict.fromkeys(paths) if runners.Checkout(top).place(p) is not None]
@@ -547,6 +570,9 @@ def run(result: dict, commit: str | None, base: str | None, cmd: list[str], test
             return _na(result, f"with the whole change undone the tests gave no clear answer ({control.why if control else 'none ran'}), "
                        f"so no edit was judged{more}")
         result["tests"] = passed_all
+        if builds := _builds(r for r in result["edits"] if r.get("status") != "skipped"):
+            return _na(result, f"srcly cannot tell whether these tests cover this change: they pass with all of it undone "
+                       f"({_test_list(passed_all, top, cwd)}), but {_not_certain(builds)}{more}")
         return _na(result, f"these tests do not cover this change: they pass with all of it undone "
                    f"({_test_list(passed_all, top, cwd)}){more}")
     main = steps[found]
@@ -609,6 +635,7 @@ def run(result: dict, commit: str | None, base: str | None, cmd: list[str], test
         if e in status:
             v = status[e]
             row.update(status=v.status, why=v.why, test=v.test, **{"with": sorted(x.n for x in units[e] if x is not e and not x.inert)})
+    _mark(result)
     count = collections.Counter(r["status"] for r in result["edits"])
     result.update(counts={k: count[k] for k in (*STATUS, "skipped")}, tests=[t for s in ran for t in s.tests],
                   runs=[{"tests": s.tests, "passed": s.base.passed, "skipped": s.base.skipped, "failing_before": sorted(s.base.failed),
@@ -703,6 +730,7 @@ def replay(result: dict, record: dict, cmd: list[str], tests: list[str], timeout
     for row in result["edits"]:
         row.update(status=v.status, why=v.why, test=v.test)
     result["survivors"] = [{"id": record["id"], "edits": [e.n for e in unit], "place": 0}] if v.status == "survived" else []
+    _mark(result)
     result.update(counts={k: len(unit) if k == v.status else 0 for k in (*STATUS, "skipped")}, tests=rels, not_run=[],
                   runs=[{"tests": rels, "passed": base.passed, "skipped": base.skipped, "failing_before": sorted(base.failed),
                          "secs": round(base.secs, 2)}])
@@ -755,12 +783,15 @@ def report(res: dict) -> str:
                 rest = list(shown)[SHOWN:]
                 files = {rows[n]["file"]: ", ".join(str(rows[m]["line"]) for m in rest if rows[m]["file"] == rows[n]["file"]) for n in rest}
                 out.append(f"also here, {mutate._n(len(rest), 'more edit')}: " + "; ".join(f"{f}:{at}" for f, at in files.items()))
+                if builds := _builds(rows[m] for m in rest):
+                    out.append(f"  ? not certain for some of them: {_not_certain(builds)}")
                 break
             out.append(f"{r['file']}:{r['line']} [{uid}]")
             out += _sample(r["old"], "-") + _sample(r["new"], "+")
             if r.get("built"):
-                out.append(f"  ? not certain: tests of other packages load the last build of {r['built']}, which still holds this edit")
+                out.append(f"  ? not certain: {_not_certain([r['built']])}")
         out.append("")
+    unsure = sum(1 for r in rows.values() if r["status"] == "survived" and r.get("built"))
     if res["survivors"]:
         ran = f"{mutate._n(passed, 'test')} in {mutate._n(len(res['tests']), 'file')} pass without " + (
             "each of these edits" if len(res["survivors"]) > 1 else "this edit") + f": {_test_list(res['tests'], top, cwd)}."
@@ -774,8 +805,9 @@ def report(res: dict) -> str:
             out.append(f"With all of them undone at once, {t['test']} fails: they protect the same behavior, so do not delete them all.")
         if any(len(s["edits"]) > 1 for s in res["survivors"]):
             out.append("Edits with one ID were undone together.")
-        out.append("Add a test that fails without the edit, or delete the edit.")
-    counts = [f"{c['protected']} protected", f"{c['survived']} not needed by these tests"]
+        out.append("Add a test that fails without the edit, or delete the edit."
+                   + (" Before you delete a \"not certain\" one, undo it, build again and run those tests." if unsure else ""))
+    counts = [f"{c['protected']} protected", f"{c['survived']} not needed by these tests" + (f" ({unsure} not certain)" if unsure else "")]
     counts += [f"{c['load']} could not be undone alone"] if c["load"] else []
     counts += [f"{c['timeout']} timed out"] if c["timeout"] else []
     counts += [f"{c['unclear']} unclear"] if c["unclear"] else []
