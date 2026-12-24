@@ -373,6 +373,19 @@ def run_file_analyses(
     return outcome
 
 
+def run_in_child(fn: Callable[[Any], Any], arg: Any, *, timeout_seconds: float) -> Any:
+    """
+    ``fn(arg)`` in a process that exits after it, so none of its memory stays in this one. ``fn`` is a module-level
+    function that does not return a dict; ``arg`` and the result are pickled. Raises ``ScanCancelled`` if
+    ``cancel_all_scans`` is called, and ``RuntimeError`` if ``fn`` raises, dies or takes too long.
+    """
+    with track_scan(CancelToken()) as token:
+        outcome = run_file_analyses([arg], timeout_seconds=timeout_seconds, max_workers=1, cancel=token, analyze_fn=fn)
+    for failure in outcome.failures:
+        raise RuntimeError(f"{fn.__name__} failed ({failure.reason}): {failure.detail}")
+    return outcome.results[0][1]
+
+
 _active_lock = threading.Lock()
 _active_tokens: set[CancelToken] = set()
 

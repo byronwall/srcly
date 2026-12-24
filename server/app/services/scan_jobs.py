@@ -11,7 +11,6 @@ needs to coordinate with the event loop.
 from __future__ import annotations
 
 import gzip
-import json
 import sys
 import threading
 import time
@@ -19,15 +18,12 @@ import uuid
 from collections import deque
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Literal, Optional
+from typing import Any, Callable, Literal, Optional
 
-from pydantic import BaseModel
-from pydantic_core import PydanticUndefined
 from starlette.requests import Request
 from starlette.responses import Response
 
-from app.models import Metrics, Node
-from app.services import activity, analysis, cache, dataflow_checks, findings
+from app.services import activity, analysis, cache, dataflow_checks, findings, page_tree, scan_workers
 from app.services.dataflow import facts as dataflow_facts
 from app.services.dataflow import signals as dataflow_signals
 from app.services.dataflow import state as dataflow_state
@@ -40,93 +36,24 @@ TERMINAL_PHASES: frozenset[str] = frozenset({"complete", "failed", "cancelled"})
 # Finished jobs kept around so late subscribers can still read the outcome and
 # fetch the result. Results can be large, so keep this small.
 MAX_FINISHED_JOBS = 4
+# A tree whose gzipped JSON is larger than this gets its page built in a child process.
+CHILD_PAGE_BYTES = 1_000_000
+# One such child at a time: each can take 2 GB for a few seconds.
+_child_page = threading.Lock()
+# Far above the 3 s of a 156 MB tree: a child that hangs must not hold back every later page.
+PAGE_TIMEOUT_SECONDS = 300.0
 # Most recent per-file failures included in snapshots.
 MAX_REPORTED_FAILURES = 20
 # Longest-running in-flight files included in snapshots.
 MAX_REPORTED_IN_PROGRESS = 5
 
 
-def _field_defaults(model: type[BaseModel]) -> dict[str, Any]:
-    defaults = {}
-    for name, info in model.model_fields.items():
-        if info.default_factory is not None:
-            defaults[name] = info.default_factory()
-        elif info.default is not PydanticUndefined:
-            defaults[name] = info.default
-    return defaults
-
-
-# What the compact encoding leaves out, straight from the models. The client
-# fills the same values back in (client/src/utils/normalizeTree.ts;
-# tests/test_payload_defaults.py fails when the two drift apart).
-NODE_DEFAULTS: dict[str, Any] = _field_defaults(Node)
-METRIC_DEFAULTS: dict[str, Any] = _field_defaults(Metrics)
-
-
-def child_path_separator(parent_type: str) -> str:
-    """How a child's ``path`` extends its parent's: ``/`` in folders, ``::`` in code."""
-    return "/" if parent_type == "folder" else "::"
-
-
-def _is_default(value: Any, default: Any) -> bool:
-    # ``type`` guards against 0 == False and 1 == True; 0 and 0.0 are both
-    # fine (JSON numbers don't keep the difference).
-    return value == default and (type(value) is type(default) or {type(value), type(default)} == {int, float})
-
-
-def compact_tree(tree: dict[str, Any]) -> dict[str, Any]:
-    """
-    Shrink a ``Node`` JSON tree for the browser, in place, and return it.
-
-    - Node and metric fields at their model default are left out. Most nodes
-      are scopes whose metrics are nearly all N/A (``None``) or 0.
-    - A child's ``path`` is left out when it is the parent's path, the
-      separator from ``child_path_separator``, and the child's name. Paths
-      are absolute, so this is half of what remains. Any other path is kept.
-
-    Only the tree served to the browser is compact: the analysis cache,
-    compare and the CLI reports keep the full shape. The client puts
-    everything back in ``normalizeTree`` (client/src/utils/normalizeTree.ts),
-    and ``expand_tree`` is the server-side inverse.
-    """
-    stack: list[tuple[dict[str, Any], Optional[str]]] = [(tree, None)]
-    while stack:
-        node, expected_path = stack.pop()
-        path = node.get("path")
-        children = node.get("children") or ()
-        if children:
-            prefix = f"{path}{child_path_separator(node.get('type', ''))}"
-            for child in children:
-                stack.append((child, prefix + child.get("name", "")))
-        if expected_path is not None and path == expected_path:
-            del node["path"]
-        metrics = node.get("metrics")
-        if isinstance(metrics, dict):
-            for key in [k for k, v in metrics.items() if k in METRIC_DEFAULTS and _is_default(v, METRIC_DEFAULTS[k])]:
-                del metrics[key]
-        for key in [k for k, v in node.items() if k in NODE_DEFAULTS and _is_default(v, NODE_DEFAULTS[k])]:
-            del node[key]
-    return tree
-
-
-def expand_tree(tree: dict[str, Any]) -> dict[str, Any]:
-    """The inverse of ``compact_tree``, in place: every default and path filled back in."""
-    stack = [tree]
-    while stack:
-        node = stack.pop()
-        for key, default in NODE_DEFAULTS.items():
-            if key not in node:
-                node[key] = [] if key == "children" else default
-        node["metrics"] = {**METRIC_DEFAULTS, **(node.get("metrics") or {})}
-        prefix = f"{node['path']}{child_path_separator(node['type'])}"
-        for child in node["children"]:
-            child.setdefault("path", prefix + child["name"])
-            stack.append(child)
-    return tree
-
-
 def _accepts_gzip(request: Request) -> bool:
     return "gzip" in request.headers.get("accept-encoding", "").lower()
+
+
+def _build_in_child(inputs: page_tree.PageInputs) -> tuple[bytes, frozenset[str]]:
+    return scan_workers.run_in_child(page_tree.build_in_child, inputs, timeout_seconds=PAGE_TIMEOUT_SECONDS)
 
 
 @dataclass
@@ -152,8 +79,8 @@ class ScanJob(ScanObserver):
     created_at: float = field(default_factory=time.time)
     started_monotonic: Optional[float] = None
     finished_monotonic: Optional[float] = None
-    # The analysis tree as JSON bytes, as the scan wrote it or the cache held it.
-    result: Optional[bytes] = None
+    # The analysis tree as gzipped JSON (``cache.pack``), a twentieth of its size: up to four finished jobs hold one.
+    packed: Optional[bytes] = None
     version: int = 0
     # True when the result came from the analysis cache instead of a scan.
     cached: bool = False
@@ -167,13 +94,11 @@ class ScanJob(ScanObserver):
     _in_progress: dict = field(default_factory=dict)
     _lock: threading.Lock = field(default_factory=threading.Lock)
     _done: threading.Event = field(default_factory=threading.Event)
-    _result_json_lock: threading.Lock = field(default_factory=threading.Lock)
+    _page_lock: threading.Lock = field(default_factory=threading.Lock)
     _file_paths: Optional[frozenset[str]] = None
     _projection: Optional[tuple] = None
-    # window -> (activity + findings state the bytes were built with, bytes)
-    _overlay_json: dict = field(default_factory=dict)
-    # window -> (the overlay bytes it compressed, gzip of them)
-    _overlay_gzip: dict = field(default_factory=dict)
+    # window -> (activity + findings state the page was built with, its gzipped bytes)
+    _pages: dict = field(default_factory=dict)
     # Lint and type checks, run beside the scan (``services/findings``).
     findings_job: Optional[findings.FindingsJob] = None
 
@@ -225,57 +150,50 @@ class ScanJob(ScanObserver):
         self.cancel_token.cancel()
 
     def result_json(self) -> bytes:
-        """
-        The result tree as JSON bytes, shared by every reader.
+        """The result tree as JSON bytes, as the scan wrote it: tens of MB for a large repo."""
+        return gzip.decompress(self._packed())
 
-        Large repos produce trees of tens of MB, and ``result_json_overlaid``
-        reads and writes one. Callers run that in a worker thread (a plain
-        ``def`` endpoint): on the event loop it stalls every other request.
-        """
-        if self.result is None:
+    def _packed(self) -> bytes:
+        if self.packed is None:
             raise ValueError(f"Scan {self.id} has no result (phase: {self.phase})")
-        return self.result
+        return self.packed
 
     def result_json_overlaid(self, window: Optional[str] = None) -> bytes:
+        """``result_gzip_overlaid`` as plain JSON."""
+        return gzip.decompress(self.result_gzip_overlaid(window))
+
+    def result_gzip_overlaid(self, window: Optional[str] = None) -> bytes:
         """
         The result tree with Git activity for ``window`` and the lint/type
-        findings laid over it, compacted for the browser (``compact_tree``).
+        findings laid over it, compacted for the browser (``page_tree``), gzipped.
 
         The analysis cache stores the full tree without either, so a new
         window, HEAD, or finished checks only redo the overlay, never the
         analyzers. Bytes are reused while neither changed.
-        """
-        return self._overlay(window)[1]
 
-    def result_gzip_overlaid(self, window: Optional[str] = None) -> bytes:
-        """``result_json_overlaid`` gzipped, compressed once per overlay (about 0.05 s for 8 MB)."""
-        data = self._overlay(window)[1]
+        This takes seconds for a large repo. Callers run it in a worker thread
+        (a plain ``def`` endpoint): on the event loop it stalls every other request.
+        """
         window = activity.normalize_window(window)
-        with self._result_json_lock:
-            hit = self._overlay_gzip.get(window)
-            if hit is not None and hit[0] is data:
-                return hit[1]
-        compressed = gzip.compress(data, compresslevel=6)
-        with self._result_json_lock:
-            self._overlay_gzip[window] = (data, compressed)
-        return compressed
+        if len(self._packed()) <= CHILD_PAGE_BYTES:
+            return self._page(window, page_tree.build)
+        if (page := self._page(window)) is not None:
+            return page
+        with _child_page:
+            # Read again: another request may have built this page meanwhile, or a check may have ended.
+            return self._page(window, _build_in_child)
 
     def result_response(self, request: Request, window: Optional[str] = None) -> Response:
         """The overlaid tree, gzipped when the request accepts it (every browser does)."""
+        data, headers = self.result_gzip_overlaid(window), {"Vary": "Accept-Encoding"}
         if _accepts_gzip(request):
-            return Response(
-                content=self.result_gzip_overlaid(window),
-                media_type="application/json",
-                headers={"Content-Encoding": "gzip", "Vary": "Accept-Encoding"},
-            )
-        return Response(
-            content=self.result_json_overlaid(window),
-            media_type="application/json",
-            headers={"Vary": "Accept-Encoding"},
-        )
+            headers["Content-Encoding"] = "gzip"
+        else:
+            data = gzip.decompress(data)
+        return Response(content=data, media_type="application/json", headers=headers)
 
-    def _overlay(self, window: Optional[str]) -> tuple[tuple, bytes]:
-        window = activity.normalize_window(window)
+    def _page(self, window: str, build: Optional[Callable[[page_tree.PageInputs], tuple]] = None) -> Optional[bytes]:
+        """The page for what the checks and Git say now: kept from last time, else from ``build``, else None."""
         result = activity.collect(self.root_path, window)
         checks = self.findings_result()
         # Data-flow metrics only from saved runs on these very files: the engine never starts here.
@@ -292,41 +210,35 @@ class ScanJob(ScanObserver):
             # A check that starts or ends changes the N/A reasons, and its result lands in the saved stores above.
             (check.kind, check.status) if check else None,
         )
-        with self._result_json_lock:
-            hit = self._overlay_json.get(window)
-            if hit is not None and hit[0] == signature:
-                return hit
-        tree = json.loads(self.result_json())
-        activity.apply_to_tree(tree, result, activity.scan_path_mapper(self.root_path, result))
-        findings.apply_to_tree(tree, checks, self.findings_projection(checks, facts))
-        dataflow_facts.apply_to_tree(tree, facts, running=facts_running)
-        dataflow_signals.apply_to_tree(tree, flow)
-        dataflow_state.apply_to_tree(tree, machines, running=facts_running)
-        # The code viewer sends these back, so its marks come from the runs behind these counts.
-        tree["facts_snapshot"] = facts.key()
-        tree["state_snapshot"] = machines.key()
-        tree["dataflow_check"] = check.snapshot() if check else None
-        data = json.dumps(compact_tree(tree), separators=(",", ":")).encode()
-        with self._result_json_lock:
-            self._overlay_json[window] = (signature, data)
-        return signature, data
+        with self._page_lock:
+            hit = self._pages.get(window)
+        if hit is not None and hit[0] == signature:
+            return hit[1]
+        if build is None:
+            return None
+        page, files = build(page_tree.PageInputs(
+            root=self.root_path, packed=self._packed(), activity=result, checks=checks, facts=facts, signals=flow,
+            state=machines, facts_running=facts_running, check=check.snapshot() if check else None,
+        ))
+        with self._page_lock:
+            self._file_paths = files
+            self._pages[window] = (signature, page)
+        return page
 
     def file_paths(self) -> frozenset[str]:
         """
-        The scan tree's file paths, from the JSON the overlay counts over (a cached job has only that): the
-        Findings view counts a finding only where the tree has its file.
+        The scan tree's file paths, as the page's build read them: the Findings view counts a finding only where
+        the tree has its file.
         """
         if self._file_paths is None:
-            from app.services.findings.overlay import tree_files
-
-            self._file_paths = tree_files(json.loads(self.result_json()))
+            self.result_gzip_overlaid()
         return self._file_paths
 
     def findings_projection(self, checks: Any, flow: Any) -> Any:
         """
-        The one findings projection for this scan's tree, its checks and its data-flow snapshot: the tree's counts,
-        the Findings view and the Explorer's rule column all read it. Built again only when the checks or the
-        data-flow snapshot change.
+        The findings projection for this scan's tree, its checks and its data-flow snapshot: the Findings view and
+        the Explorer's rule column read it, and the page's counts come from an equal one (``page_tree.build``).
+        Built again only when the checks or the data-flow snapshot change.
         """
         from app.services.findings.projection import Projection
 
@@ -334,12 +246,12 @@ class ScanJob(ScanObserver):
         check = dataflow_checks.latest(self.root_path)
         running = check is not None and check.kind == "facts" and check.status == "running"
         key = (id(checks), checks.status, flow.status, flow.reason, flow.fingerprint, id(flow.result), running)
-        with self._result_json_lock:
+        with self._page_lock:
             hit = self._projection
             if hit is not None and hit[0] == key and hit[1].result is checks:
                 return hit[1]
         view = Projection(Path(checks.root), checks, flow, self.file_paths(), running)
-        with self._result_json_lock:
+        with self._page_lock:
             self._projection = (key, view)
         return view
 
@@ -404,9 +316,11 @@ class ScanJob(ScanObserver):
             cached=True,
             cached_at=entry.created_at,
             fingerprint=entry.fingerprint,
-            result=entry.data,
+            packed=entry.packed,
         )
         job._done.set()
+        if len(entry.packed) > CHILD_PAGE_BYTES:
+            scan_workers.warm_up()  # no scan has started the server that the page's child comes from
         job.start_findings()
         # The data-flow check fills the tree's data-flow metrics in the background; the result never waits for it.
         dataflow_checks.auto_start(job.root_path, job.fingerprint)
@@ -420,8 +334,8 @@ class ScanJob(ScanObserver):
             self.fingerprint = cache.fingerprint(self.root_path)
             # Checks run beside the analyzers; the result waits for neither.
             self.start_findings()
-            data = analysis.scan_codebase_json(
-                self.root_path, verbose=False, cancel=self.cancel_token, observer=self
+            packed = cache.pack(
+                analysis.scan_codebase_json(self.root_path, verbose=False, cancel=self.cancel_token, observer=self)
             )
         except ScanCancelled:
             self._finish("cancelled")
@@ -431,7 +345,7 @@ class ScanJob(ScanObserver):
             # Before the result is published: the client fetches the tree the moment the scan reports done, and that
             # tree must already say the check runs, or the client never polls it.
             dataflow_checks.auto_start(self.root_path, self.fingerprint)
-            self._finish("complete", result=data)
+            self._finish("complete", packed=packed)
             self._save_to_cache()
 
     def _save_to_cache(self) -> None:
@@ -440,7 +354,7 @@ class ScanJob(ScanObserver):
             cache.analysis_cache.save(
                 self.root_path,
                 self.fingerprint,
-                self.result_json(),
+                self.packed,
                 files_total=snapshot["files_total"],
                 files_failed=snapshot["files_failed"],
                 scan_seconds=snapshot["elapsed_seconds"],

@@ -65,7 +65,7 @@ def test_job_reports_progress_and_completes(fake_scan, tmp_path: Path) -> None:
     assert done["phase"] == "complete"
     assert done["files_failed"] == 1
     assert done["failures"] == [{"path": str(tmp_path.resolve() / "b.py"), "reason": "timeout", "detail": "exceeded 10s"}]
-    assert job.result is not None
+    assert job.packed is not None
     assert done["version"] > mid["version"]
 
 
@@ -92,7 +92,7 @@ def test_cancel_marks_job_cancelled(fake_scan, tmp_path: Path) -> None:
 
     assert job.wait(5)
     assert job.snapshot()["phase"] == "cancelled"
-    assert job.result is None
+    assert job.packed is None
 
 
 def test_scan_error_marks_job_failed(fake_scan, tmp_path: Path) -> None:
@@ -205,7 +205,7 @@ def test_real_scan_job_end_to_end(fresh_manager, tmp_path: Path) -> None:
     snapshot = job.snapshot()
     assert snapshot["phase"] == "complete", snapshot
     assert (snapshot["files_discovered"], snapshot["files_total"], snapshot["files_done"]) == (3, 3, 3)
-    assert sorted(child["name"] for child in json.loads(job.result)["children"]) == ["a.py", "b.ts", "c.js"]
+    assert sorted(child["name"] for child in json.loads(job.result_json())["children"]) == ["a.py", "b.ts", "c.js"]
     # #876: with no data-flow run, the TS file's data-flow metrics are N/A with how to get them; others get none.
     tree = json.loads(job.result_json_overlaid(None))
     reasons = {c["name"]: (c.get("metrics") or {}).get("na_reasons") or {} for c in tree["children"]}

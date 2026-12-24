@@ -1,5 +1,7 @@
 import multiprocessing
+import os
 import signal
+import threading
 import time
 from pathlib import Path
 
@@ -13,6 +15,7 @@ from app.services.scan_workers import (
     ScanCancelled,
     cancel_all_scans,
     run_file_analyses,
+    run_in_child,
     track_scan,
     warm_up,
 )
@@ -265,3 +268,15 @@ def test_pool_gives_up_when_workers_cannot_start(tmp_path: Path) -> None:
             _paths(tmp_path, "a.py"), timeout_seconds=5, max_workers=1, analyze_fn=fake_analyze, worker_init=(broken_boot, ())
         )
     _assert_no_live_workers()
+
+
+def test_run_in_child_reports_a_dead_child_and_stops_with_the_scans() -> None:
+    with pytest.raises(RuntimeError, match="_exit failed"):
+        run_in_child(os._exit, 9, timeout_seconds=30)
+
+    stop = threading.Timer(0.5, cancel_all_scans)
+    stop.start()
+    started = time.monotonic()
+    with pytest.raises(ScanCancelled):
+        run_in_child(time.sleep, 30, timeout_seconds=60)
+    assert time.monotonic() - started < 10

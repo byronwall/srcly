@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 from app.main import app
 from app.models import Metrics, Node
 from app.services import cache, scan_jobs
-from app.services.cache import AnalysisCache, fingerprint
+from app.services.cache import AnalysisCache, fingerprint, pack
 from app.services.scan_jobs import ScanJobManager
 from tree_helpers import serialize_tree
 
@@ -159,7 +159,7 @@ def test_saved_entry_survives_restart_and_stays_out_of_the_repo(repo: Path, tmp_
     store_dir = tmp_path / "store"
     before = sorted(p.name for p in repo.rglob("*"))
 
-    AnalysisCache(store_dir).save(repo, fingerprint(repo), b'{"name":"root"}', files_total=2, files_failed=1)
+    AnalysisCache(store_dir).save(repo, fingerprint(repo), pack(b'{"name":"root"}'), files_total=2, files_failed=1)
 
     # A new instance has an empty memory tier, so this reads from disk.
     entry = AnalysisCache(store_dir).load(repo)
@@ -172,7 +172,7 @@ def test_saved_entry_survives_restart_and_stays_out_of_the_repo(repo: Path, tmp_
 
 def test_changed_files_invalidate_memory_and_disk(repo: Path, tmp_path: Path) -> None:
     store = AnalysisCache(tmp_path / "store")
-    store.save(repo, fingerprint(repo), b"{}")
+    store.save(repo, fingerprint(repo), pack(b"{}"))
     assert store.load(repo) is not None
 
     _bump_mtime(repo / "src" / "b.ts")
@@ -183,7 +183,7 @@ def test_changed_files_invalidate_memory_and_disk(repo: Path, tmp_path: Path) ->
 
 def test_corrupt_entry_is_a_miss(repo: Path, tmp_path: Path) -> None:
     store_dir = tmp_path / "store"
-    AnalysisCache(store_dir).save(repo, fingerprint(repo), b"{}")
+    AnalysisCache(store_dir).save(repo, fingerprint(repo), pack(b"{}"))
     next(store_dir.glob("*.json.gz")).write_bytes(b"not gzip")
     assert AnalysisCache(store_dir).load(repo) is None
 
@@ -192,7 +192,7 @@ def test_unwritable_cache_dir_does_not_raise(repo: Path, tmp_path: Path) -> None
     blocker = tmp_path / "file-not-dir"
     blocker.write_text("")
     store = AnalysisCache(blocker / "store")
-    store.save(repo, fingerprint(repo), b"{}")
+    store.save(repo, fingerprint(repo), pack(b"{}"))
     # Still served from memory.
     assert store.load(repo) is not None
 
@@ -203,7 +203,7 @@ def test_disk_entries_are_pruned(tmp_path: Path, monkeypatch) -> None:
     for i in range(4):
         root = tmp_path / f"repo{i}"
         _touch(root / "a.py")
-        store.save(root, fingerprint(root), b"{}")
+        store.save(root, fingerprint(root), pack(b"{}"))
         time.sleep(0.01)
     assert len(list((tmp_path / "store").glob("*.meta.json"))) == 2
     assert len(list((tmp_path / "store").glob("*.json.gz"))) == 2
@@ -218,7 +218,7 @@ def test_memory_tier_is_bounded(tmp_path: Path) -> None:
     for i in range(2):
         root = tmp_path / f"repo{i}"
         _touch(root / "a.py")
-        store.save(root, fingerprint(root), b"{}")
+        store.save(root, fingerprint(root), pack(b"{}"))
     assert len(store._memory) == 1
 
 

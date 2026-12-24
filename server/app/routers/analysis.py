@@ -4,6 +4,7 @@ from pathlib import Path
 from app.models import Node
 from app.services import analysis, quadrants, scan_jobs
 from app.models import DepGraph
+from app.services.scan_workers import ScanCancelled
 from app.services.deps.graph import build_dependency_graph
 
 router = APIRouter(prefix="/api/analysis", tags=["analysis"])
@@ -15,13 +16,15 @@ ROOT_PATH = Path.cwd()
 def result_response(job: scan_jobs.ScanJob, request: Request, activity_window: str | None = None) -> Response:
     """
     The finished tree with Git activity for ``activity_window`` (default 90d)
-    and findings: compact (``scan_jobs.compact_tree``) and gzipped when the
+    and findings: compact (``page_tree.compact_tree``) and gzipped when the
     request accepts it. The client's ``normalizeTree`` restores the full shape.
     """
     try:
         return job.result_response(request, activity_window)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except ScanCancelled as exc:
+        raise HTTPException(status_code=503, detail="The server is stopping") from exc
 
 
 def _scan_response(
