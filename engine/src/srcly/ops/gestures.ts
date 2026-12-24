@@ -69,9 +69,9 @@ export function gesturesOp(session: EngineSession, params: Record<string, unknow
       const special = event.mod ? runs.filter((r) => r.fingerprint !== plain) : runs;
       if (!special.length) continue;
       const alike = runs.every((r) => r.fingerprint === runs[0]!.fingerprint);
-      const fingerprint = alike ? runs[0]!.fingerprint : digest(runs.map((r) => (r.fingerprint === plain ? "plain" : r.fingerprint)));
-      const reached = special.flatMap((r) => r.reached);
-      const found = effects.under(all, special[0]!.event);
+      const fingerprint = alike ? runs[0]!.fingerprint : digest(runs.map((r) => r.fingerprint));
+      const reached = runs.flatMap((r) => r.reached);
+      const found = [...new Map(special.flatMap((r) => effects.under(all, r.event)).map((e) => [JSON.stringify([e.target, e.value, e.via, e.when]), e])).values()];
       gestures.push({
         file: prints.rel(at),
         line: lineOf(at),

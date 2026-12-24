@@ -15,13 +15,15 @@ export const digest = (words: unknown[]) => createHash("sha256").update(words.jo
  * that runs on a state the gesture writes are followed no further than their names.
  */
 export function fingerprinter(code: Code, rules: ReturnType<typeof eventRules>, root: string) {
-  const { ts, strip, isFn, isOwn, functionsOf, declarationsOf, cells, nameOf, isComponentName, isStore, isJsx, attribute, attributeValue } = code;
+  const { ts, strip, isFn, isOwn, functionsOf, declarationsOf, assigned, cells, nameOf, isComponentName, isStore, isJsx, attribute, attributeValue } = code;
   const K = ts.SyntaxKind;
   const rel = (node: Node) => path.relative(root, node.getSourceFile().fileName).split(path.sep).join("/");
 
   const isLocal = (d: Node) => ts.isParameter(d) || ts.isVariableDeclaration(d) || ts.isFunctionDeclaration(d) || ts.isFunctionExpression(d) || ts.isBindingElement(d) || ts.isClassDeclaration(d) || ts.isEnumDeclaration(d);
+  /** The objects that `ref.current = { ... }` puts in a variable. A function put there is followed when it is called. */
+  const put = (d: Node) => (assigned.get(d) ?? []).filter((v) => ts.isObjectLiteralExpression(strip(v)) || ts.isArrayLiteralExpression(strip(v)));
   /** A declaration with code of its own to read. */
-  const hasBody = (d: Node) => isFn(d) || ts.isArrayLiteralExpression(d) || ts.isObjectLiteralExpression(d) || ((ts.isBindingElement(d) || ts.isPropertyDeclaration(d)) && !!d.initializer) || ts.isClassDeclaration(d) || ts.isEnumDeclaration(d) || (ts.isVariableDeclaration(d) && !!d.initializer);
+  const hasBody = (d: Node) => isFn(d) || ts.isArrayLiteralExpression(d) || ts.isObjectLiteralExpression(d) || ((ts.isBindingElement(d) || ts.isPropertyDeclaration(d)) && !!d.initializer) || ts.isClassDeclaration(d) || ts.isEnumDeclaration(d) || (ts.isVariableDeclaration(d) && (!!d.initializer || put(d).length > 0));
   const isComponent = (d: Node) => (isFn(d) || ts.isVariableDeclaration(d)) && isComponentName(nameOf(d) ?? "") && /\.[jt]sx$/.test(d.getSourceFile().fileName) && !!(ts.isVariableDeclaration(d) ? functionsOf(d.name)[0] : d);
 
   /** The literals a list is made of: `TABS`, `TABS.filter(...)`, `Object.entries(TABS)`. */
@@ -44,12 +46,13 @@ export function fingerprinter(code: Code, rules: ReturnType<typeof eventRules>, 
     const each = ts.isJsxExpression(call) && isJsx(call.parent) ? attributeValue(attribute(call.parent, "each")) : undefined;
     return each ? literals(each) : [];
   };
-  /** What a state's setter runs of the app's own: the hook that made it, or the reducer it was given. */
+  /** What a state's setter runs of the app's own: the hook that made it with what it was given, or the reducer. */
   const setterCode = (setter: Node): Node[] => {
     const d = ts.isBindingElement(setter) ? setter.parent.parent : undefined;
     const made = d && ts.isVariableDeclaration(d) && d.initializer ? strip(d.initializer) : undefined;
     if (!made || !ts.isCallExpression(made)) return [];
-    return [...functionsOf(made.expression), ...made.arguments.flatMap((a) => functionsOf(a).filter((fn) => fn.parameters.length))].filter(isOwn);
+    if (functionsOf(made.expression).some(isOwn)) return [d!];
+    return made.arguments.flatMap((a) => functionsOf(a).filter((fn) => fn.parameters.length)).filter(isOwn);
   };
 
   /** One piece of code as a hash, with the declarations it names in order. `settled`: the event decided something in it. */
@@ -180,7 +183,7 @@ export function fingerprinter(code: Code, rules: ReturnType<typeof eventRules>, 
 
   const parts = (d: Node): Node[] => {
     if (isFn(d)) return [...d.parameters, d.body];
-    if (ts.isVariableDeclaration(d)) return [d.initializer!];
+    if (ts.isVariableDeclaration(d)) return [...(d.initializer ? [d.initializer] : []), ...put(d)];
     const out: Node[] = [];
     ts.forEachChild(d, (child) => void out.push(child));
     return out;

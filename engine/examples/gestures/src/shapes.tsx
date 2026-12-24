@@ -42,8 +42,20 @@ export function Static() {
 export function Ref() {
   const latest = useRef(() => {});
   latest.current = () => location.assign("/ref");
-  // @gesture click -> location.assign
-  return <b onClick={() => latest.current()}>ref</b>;
+  const place = useRef({ href: "" });
+  place.current = { href: limit > 5 ? "/far" : "/near" };
+  return (
+    <p>
+      {
+        // @gesture click -> location.assign
+        <b onClick={() => latest.current()}>ref</b>
+      }
+      {
+        // @gesture click -> location.assign
+        <i onClick={() => location.assign(place.current.href)}>place</i>
+      }
+    </p>
+  );
 }
 
 export function Default({ onGo = () => location.assign("/default") }: { onGo?: () => void }) {
@@ -75,4 +87,11 @@ export function Ctrl() {
   // @gesture click -> location.assign
   // @gesture cmd-click -> location.assign
   return <b onClick={(event) => (event.metaKey || event.ctrlKey ? location.assign("/new") : location.assign("/here"))}>ctrl</b>;
+}
+
+export function NotCommand() {
+  // Command does nothing here, and Control acts as the plain click.
+  // @gesture click -> location.assign
+  // @gesture cmd-click -> nothing read
+  return <b onClick={(event) => !event.metaKey && location.assign("/plain")}>not command</b>;
 }

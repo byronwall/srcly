@@ -87,12 +87,18 @@ describe("fingerprints", () => {
     ["Method", "shapes-lib.ts", "this.size + 1", "this.size + 2"],
     ["Static", "shapes-lib.ts", "/box/", "/boxes/"],
     ["Ref", "shapes.tsx", '"/ref"', '"/other"'],
+    ["Ref", "shapes.tsx", '"/far"', '"/farther"'],
+    ["OwnHook", "shapes.tsx", 'useSaved("k")', 'useSaved("key")'],
     ["Default", "shapes.tsx", '"/default"', '"/other"'],
     ["Tabs", "shapes.tsx", '"/one"', '"/first"'],
     ["Pick", "shapes.tsx", "props.onPick(home)", 'props.onPick("/away")'],
     ["Ctrl", "shapes.tsx", "event.metaKey || event.ctrlKey", "event.metaKey"],
   ])("move for %s, and only for it", (component, file, from, to) => {
     expect(edit(file, from, to).components).toEqual([component]);
+  });
+
+  it("move for Control and Command together when either runs something else", () => {
+    expect(edit("shapes.tsx", '"/plain"', '"/other"').gestures).toEqual(["click", "cmd-click"]);
   });
 
   it("move for a call nobody recognised", () => {

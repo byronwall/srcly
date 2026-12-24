@@ -242,6 +242,6 @@ export function readCode(ts: Ts, checker: TypeScript.TypeChecker, sources: TypeS
 
   return {
     ts, checker, isOwn, isFn, isJsx, opening, tagOf, isComponentTag, attributes, attribute, attributeValue, strip, symbolOf, declarationsOf, nameNode, nameOf, enclosingFn, componentOf,
-    componentFn, isComponentName, isStore, members, functionsOf, setterCells, cells, uses, elements, listeners,
+    componentFn, isComponentName, isStore, members, functionsOf, setterCells, assigned, cells, uses, elements, listeners,
   };
 }

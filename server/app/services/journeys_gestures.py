@@ -181,7 +181,18 @@ def _sources(root: Path) -> str:
     root = root.resolve()
     files = [Path(p).resolve() for p in discover_files(root).files if str(p).endswith((".ts", ".tsx", ".js", ".jsx", ".mts", ".cts", ".mjs", ".cjs"))]
     folders = {folder for path in files for folder in path.parents if folder.is_relative_to(root)}
-    for path in sorted(files + [c for folder in folders for c in folder.glob("[jt]sconfig*.json")]):
+    configs = {c for folder in folders for c in folder.glob("[jt]sconfig*.json")}
+    # A config can extend one with any name in any folder.
+    more = list(configs)
+    while more:
+        config = more.pop()
+        named = re.search(r'"extends"\s*:\s*(\[[^\]]*\]|"[^"]*")', config.read_text(encoding="utf-8", errors="replace"))
+        for name in re.findall(r'"(\.[^"]*)"', named.group(1)) if named else []:
+            for base in ((config.parent / name).resolve(), (config.parent / f"{name}.json").resolve()):
+                if base.is_file() and base.is_relative_to(root) and base not in configs:
+                    configs.add(base)
+                    more.append(base)
+    for path in sorted({*files, *configs}):
         h.update(str(path.relative_to(root)).encode() + b"\0" + hashlib.sha256(path.read_bytes()).digest())
     return h.hexdigest()[:16]
 
