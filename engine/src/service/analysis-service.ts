@@ -80,6 +80,8 @@ export type AnalysisOperation =
   | { kind: "route-path"; params: Record<string, unknown> }
   | { kind: "file-exports"; params: Record<string, unknown> }
   | { kind: "property-targets"; params: Record<string, unknown> }
+  /** Every gesture the code handles, for srcly's journeys. */
+  | { kind: "gestures"; params: Record<string, unknown> }
   /** Every identifier bound by the checker, for srcly's symbol index. */
   | { kind: "symbol-refs"; params: Record<string, unknown> }
   /** Implicit state machines: rules A, B, C and D per file. */

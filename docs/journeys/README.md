@@ -246,9 +246,26 @@ viewport:
 - **`pick`** is what the person has picked, or `null` for nothing. Say it on the first state; the states that come from it inherit it. **`about`** says what each pane marks as picked: the same words when it marks the pick, other words when it shows something else, `null` when it marks nothing. A pane that shows the same pick in its own words, such as a filter bar that says "10 to 20" for two picked bars, says so with `{pick: 10 to 20}`. A new `pick` clears what the parent state said, so say `about` again.
 - **Several panes can be `at: main`**: a dashboard has one for each chart. **An overlay sits on top**: a state that only fills an `over` pane keeps the panes and the pick beneath it, so opening it loses nothing. What the overlay says it shows (`about`) is still compared with the rest.
 - **An action** is one gesture (`click`, `double-click`, `right-click`, `hover`, `drag`, `type`, `scroll`, or `key <name>`) on one `object` in one surface. Leave `in` out for a key that works anywhere. Without `when`, it works in every state that shows its surface with no overlay over it. Write `object:`, never `on:`, which YAML reads as `true`.
-- **Facts about an action:** `back` (what takes the person back, or `none`), `hint` (where the screen says the action exists, or `false`), `uses_pick`, `results` (when one control can do several things) with `tells` (what shows which one, or `false`), and `cite` (`file::symbol`).
+- **Facts about an action:** `back` (what takes the person back, or `none`), `hint` (where the screen says the action exists, or `false`), `uses_pick`, `results` (when one control can do several things) with `tells` (what shows which one, or `false`), `cite` (`file::symbol`), and `code` (the handler, see [Gestures in the code](#gestures-in-the-code)).
 - **`examples`** names one real value for an object, such as `a folder: src/viz`. Controls shows it beside the object's heading. Without it, Controls shows the picks that the object's gestures set, when there are any.
 - **`does: nothing`** records a gesture you tried that did nothing. That is a fact. A gesture the map leaves out is not.
+
+### Gestures in the code
+
+`srcly journeys gestures --map <map>` reads the event handlers of a React or Solid app in TypeScript. For each component in the map's surfaces it lists each gesture, what it writes and under which conditions. A `+` marks one that is not on the map, and for each action with no link it says which components could draw it. The surfaces that have no viewport action are only counted. `--surface` and `--component` narrow the list, `--all` adds those surfaces, hover, move and change, and `--format json` gives every field. Leave `--map` out to list a repo with no map.
+
+Link an action to its handler with `code`:
+
+```yaml
+    - {in: tree, object: a folder, do: cmd-click, does: Opens its code, back: Esc, code: "src/Row.tsx::Row"}
+```
+
+- **The link is `<file>::<Component>`**, the component that puts the handler on an element. The gesture comes from `do`. When the component has several handlers for that gesture, all of them count; add `::<handler>` to name one (`src/Row.tsx::Row::openRow`).
+- **`stamp` records a fingerprint** of what the handler runs for that gesture: its branches for that key or modifier, and the functions and constants it reaches in any file.
+- **`check` names the gestures that changed**, grouped by the function that changed them. A changed gesture fails the check even when no linked file changed. A rename, a comment or a type changes no gesture. The file rule stays for surfaces and steps.
+- **The list is read from code, not seen in the app.** A gesture that is not listed is unknown, so leave it out or try it; never write `does: nothing` from the list. It cannot see focus, layout or what moves under the pointer.
+- **What a fingerprint does not follow:** a plain value that a parent passes in a prop, a list that a call computes, JSON data, whether the element is drawn at all, and an effect that runs because the gesture changed a state. A change only there leaves the gesture `current`; the file rule still marks the file. A handler in a spread (`{...props}`) or behind a custom hook's own key handling is not listed, so a link to it is `code-not-found`.
+- The links need the data-flow engine (Node 18+). Without it, `check` says that they were not compared and uses the file rule.
 
 Every field is something a screenshot or the code can prove wrong. Do not write what a person would think or expect. `show --viewport` works out the rest:
 
@@ -283,4 +300,4 @@ The Journeys view gains **States** and **Controls** for such a map. A pane keeps
 
 ## The lock
 
-`<map>.lock.json` sits beside the map: the map's hash, the hash of each file a surface links or a step cites, the hash of each proposal file, the stamp time, the commit, and the reason when one was given. A change to cited code marks the citing step stale; adding, editing or removing a proposal counts as editing the map. A lock from before proposals and cited code were stamped needs review until it is stamped again. Commit it with the map. `check` compares hashes, so a stamp is only as old as the last review; `diff` uses the commit for its line diff.
+`<map>.lock.json` sits beside the map: the map's hash, the hash of each file a surface links or a step cites, the hash of each proposal file, the stamp time, the commit, the reason when one was given, and for each `code` link the fingerprint of its gesture with the hash of each function it reaches. A change to cited code marks the citing step stale; adding, editing or removing a proposal counts as editing the map. A lock from before proposals and cited code were stamped needs review until it is stamped again. Commit it with the map. `check` compares hashes, so a stamp is only as old as the last review; `diff` uses the commit for its line diff.

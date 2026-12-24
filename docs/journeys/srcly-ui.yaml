@@ -38,7 +38,7 @@ surfaces:
     controls: [Tree and Hot Spots tabs, filter box, column picker, scope bar, "collapse with the [ key"]
     note: Folds to its rail in Journeys, Capabilities and Flows, where it drives nothing; the rail or [ opens it for the visit.
     global: true
-    files: [client/src/components/Explorer.tsx, client/src/components/HotSpotList.tsx, client/src/components/HotSpotItem.tsx, client/src/components/ExplorerScopeBar.tsx]
+    files: [client/src/components/Explorer.tsx, client/src/components/TreeNode.tsx, client/src/components/HotSpotList.tsx, client/src/components/HotSpotItem.tsx, client/src/components/ExplorerScopeBar.tsx]
   view_switch:
     title: View switch
     group: shell
@@ -78,7 +78,7 @@ surfaces:
     title: 2x2
     group: views
     controls: [preset menu, draggable cut-offs, quadrant lists]
-    files: [client/src/viz/scatter/ScatterView.tsx, client/src/viz/scatter/QuadrantPanel.tsx]
+    files: [client/src/viz/scatter/ScatterView.tsx, client/src/viz/scatter/ScatterPlot.tsx, client/src/viz/scatter/QuadrantPanel.tsx]
   changes:
     title: Change Lens
     group: views
@@ -287,50 +287,50 @@ viewport:
       shot: shots/srcly-ui/findings_in.jpg
   actions:
     # A sidebar row: one click, two meanings, by which view is open.
-    - {in: explorer, when: [treemap, picked, zoomed], object: a folder, do: click, does: Picks it, to: picked, back: Esc, cite: "client/src/App.tsx::selectNode"}
-    - {in: explorer, when: [scatter, scatter_picked], object: a folder, do: click, does: Picks it, to: scatter_picked, back: Esc, cite: "client/src/App.tsx::selectNode"}
-    - {in: explorer, when: [graph, graph_in], object: a folder, do: click, does: Goes into it, to: graph_in, back: the browser's Back, cite: "client/src/App.tsx::selectNode"}
-    - {in: explorer, when: [findings, findings_in], object: a folder, do: click, does: Goes into it, to: findings_in, back: the browser's Back, cite: "client/src/App.tsx::selectNode"}
-    - {in: explorer, when: [treemap, picked, zoomed, scatter, scatter_picked], object: a file, do: click, does: Picks it, back: Esc, cite: "client/src/App.tsx::selectNode"}
-    - {in: explorer, when: [graph, graph_in, findings, findings_in], object: a file, do: click, does: Opens its code, to: code, back: Esc, cite: "client/src/App.tsx::selectNode"}
-    - {in: explorer, when: [treemap, picked], object: a folder, do: double-click, does: Goes into it, to: zoomed, back: the browser's Back, hint: false, cite: "client/src/App.tsx::actNode"}
+    - {in: explorer, when: [treemap, picked, zoomed], object: a folder, do: click, does: Picks it, to: picked, back: Esc, cite: "client/src/App.tsx::selectNode", code: "client/src/components/TreeNode.tsx::TreeNode::handleClick"}
+    - {in: explorer, when: [scatter, scatter_picked], object: a folder, do: click, does: Picks it, to: scatter_picked, back: Esc, cite: "client/src/App.tsx::selectNode", code: "client/src/components/TreeNode.tsx::TreeNode::handleClick"}
+    - {in: explorer, when: [graph, graph_in], object: a folder, do: click, does: Goes into it, to: graph_in, back: the browser's Back, cite: "client/src/App.tsx::selectNode", code: "client/src/components/TreeNode.tsx::TreeNode::handleClick"}
+    - {in: explorer, when: [findings, findings_in], object: a folder, do: click, does: Goes into it, to: findings_in, back: the browser's Back, cite: "client/src/App.tsx::selectNode", code: "client/src/components/TreeNode.tsx::TreeNode::handleClick"}
+    - {in: explorer, when: [treemap, picked, zoomed, scatter, scatter_picked], object: a file, do: click, does: Picks it, back: Esc, cite: "client/src/App.tsx::selectNode", code: "client/src/components/TreeNode.tsx::TreeNode::handleClick"}
+    - {in: explorer, when: [graph, graph_in, findings, findings_in], object: a file, do: click, does: Opens its code, to: code, back: Esc, cite: "client/src/App.tsx::selectNode", code: "client/src/components/TreeNode.tsx::TreeNode::handleClick"}
+    - {in: explorer, when: [treemap, picked], object: a folder, do: double-click, does: Goes into it, to: zoomed, back: the browser's Back, hint: false, cite: "client/src/App.tsx::actNode", code: "client/src/components/TreeNode.tsx::TreeNode"}
     - {in: explorer, object: a folder, do: right-click, does: nothing}
     - {in: explorer, object: a file, do: right-click, does: nothing}
-    - {in: explorer, when: [scatter, scatter_picked], object: a folder, do: double-click, does: Goes into it, back: the browser's Back, hint: false, cite: "client/src/App.tsx::actNode"}
+    - {in: explorer, when: [scatter, scatter_picked], object: a folder, do: double-click, does: Goes into it, back: the browser's Back, hint: false, cite: "client/src/App.tsx::actNode", code: "client/src/components/TreeNode.tsx::TreeNode"}
     # The first click already goes into the folder, the list moves, and the second click lands on a file of that folder.
-    - {in: explorer, when: [graph, graph_in, findings, findings_in], object: a folder, do: double-click, does: Goes into whatever row slides under the pointer, back: the browser's Back, hint: false, cite: "client/src/App.tsx::actNode"}
-    - {in: explorer, object: a file, do: double-click, does: Goes into it, back: the browser's Back, hint: false, cite: "client/src/App.tsx::actNode"}
-    - {in: explorer, object: a file, do: cmd-click, does: Goes into it, back: the browser's Back, hint: false, cite: "client/src/App.tsx::actNode"}
+    - {in: explorer, when: [graph, graph_in, findings, findings_in], object: a folder, do: double-click, does: Goes into whatever row slides under the pointer, back: the browser's Back, hint: false, cite: "client/src/App.tsx::actNode", code: "client/src/components/TreeNode.tsx::TreeNode"}
+    - {in: explorer, object: a file, do: double-click, does: Goes into it, back: the browser's Back, hint: false, cite: "client/src/App.tsx::actNode", code: "client/src/components/TreeNode.tsx::TreeNode"}
+    - {in: explorer, object: a file, do: cmd-click, does: Goes into it, back: the browser's Back, hint: false, cite: "client/src/App.tsx::actNode", code: "client/src/components/TreeNode.tsx::TreeNode::handleClick"}
     # H takes the row out of the sidebar too, so a second H has no row to act on.
-    - {in: explorer, object: a folder, do: key H, does: Hides it in every view, back: the Filters menu, hint: the eye button's tooltip, cite: "client/src/utils/metricsStore.tsx::toggleExcludedPath"}
+    - {in: explorer, object: a folder, do: key H, does: Hides it in every view, back: the Filters menu, hint: the eye button's tooltip, cite: "client/src/utils/metricsStore.tsx::toggleExcludedPath", code: "client/src/components/TreeNode.tsx::TreeNode"}
     # The same objects in the main view.
-    - {in: treemap, object: a folder, do: click, does: Picks it, to: picked, back: Esc, hint: the tile's hover card}
-    - {in: treemap, object: a folder, do: double-click, does: Goes into it, to: zoomed, back: the browser's Back, hint: the tile's hover card}
+    - {in: treemap, object: a folder, do: click, does: Picks it, to: picked, back: Esc, hint: the tile's hover card, code: "client/src/viz/treemap/components/TreemapCanvas.tsx::TreemapCanvas"}
+    - {in: treemap, object: a folder, do: double-click, does: Goes into it, to: zoomed, back: the browser's Back, hint: the tile's hover card, code: "client/src/viz/treemap/components/TreemapCanvas.tsx::TreemapCanvas"}
     - {in: treemap, object: a folder, do: key H, does: nothing}
-    - {in: treemap, object: a file, do: click, does: Picks it, back: Esc, hint: the tile's hover card}
-    - {in: treemap, object: a file, do: double-click, does: Goes into it, back: the browser's Back, hint: the tile's hover card}
-    - {in: treemap, object: a file, do: cmd-click, does: Opens its code, to: code, back: Esc, hint: the tile's hover card}
-    - {in: treemap, object: a folder, do: right-click, does: Opens its menu, to: tile_menu, back: Esc, hint: false, cite: client/src/components/Treemap.tsx}
-    - {in: treemap, object: a file, do: right-click, does: Opens its menu, to: tile_menu, back: Esc, hint: false, cite: client/src/components/Treemap.tsx}
-    - {in: node_menu, object: a file, do: click Open code, does: Opens its code, to: code, back: Esc}
+    - {in: treemap, object: a file, do: click, does: Picks it, back: Esc, hint: the tile's hover card, code: "client/src/viz/treemap/components/TreemapCanvas.tsx::TreemapCanvas"}
+    - {in: treemap, object: a file, do: double-click, does: Goes into it, back: the browser's Back, hint: the tile's hover card, code: "client/src/viz/treemap/components/TreemapCanvas.tsx::TreemapCanvas"}
+    - {in: treemap, object: a file, do: cmd-click, does: Opens its code, to: code, back: Esc, hint: the tile's hover card, code: "client/src/viz/treemap/components/TreemapCanvas.tsx::TreemapCanvas"}
+    - {in: treemap, object: a folder, do: right-click, does: Opens its menu, to: tile_menu, back: Esc, hint: false, cite: client/src/components/Treemap.tsx, code: "client/src/viz/treemap/components/TreemapCanvas.tsx::TreemapCanvas"}
+    - {in: treemap, object: a file, do: right-click, does: Opens its menu, to: tile_menu, back: Esc, hint: false, cite: client/src/components/Treemap.tsx, code: "client/src/viz/treemap/components/TreemapCanvas.tsx::TreemapCanvas"}
+    - {in: node_menu, object: a file, do: click Open code, does: Opens its code, to: code, back: Esc, code: "client/src/navigation/NodeActionsMenu.tsx::NodeActionsMenu"}
     # A point of the 2x2 is one file.
-    - {in: scatter, object: a file, do: click, does: Picks it, back: Esc}
-    - {in: scatter, object: a file, do: double-click, does: Goes into it, back: the browser's Back, hint: false}
-    - {in: scatter, object: a file, do: cmd-click, does: Goes into it, back: the browser's Back, hint: false}
+    - {in: scatter, object: a file, do: click, does: Picks it, back: Esc, code: "client/src/viz/scatter/ScatterPlot.tsx::ScatterPlot"}
+    - {in: scatter, object: a file, do: double-click, does: Goes into it, back: the browser's Back, hint: false, code: "client/src/viz/scatter/ScatterPlot.tsx::ScatterPlot"}
+    - {in: scatter, object: a file, do: cmd-click, does: Goes into it, back: the browser's Back, hint: false, code: "client/src/viz/scatter/ScatterPlot.tsx::ScatterPlot"}
     - {in: scatter, object: a file, do: right-click, does: nothing}
-    - {in: graph, object: a folder, do: click, does: Goes into it, to: graph_in, back: the browser's Back, hint: the line under the graph}
-    - {in: graph, object: a folder, do: double-click, does: Goes into it, to: graph_in, back: the browser's Back, hint: the keys dialog}
+    - {in: graph, object: a folder, do: click, does: Goes into it, to: graph_in, back: the browser's Back, hint: the line under the graph, code: "client/src/viz/deps/DependencyCanvas.tsx::DependencyCanvas"}
+    - {in: graph, object: a folder, do: double-click, does: Goes into it, to: graph_in, back: the browser's Back, hint: the keys dialog, code: "client/src/viz/deps/DependencyCanvas.tsx::DependencyCanvas"}
     - {in: graph, object: a folder, do: key H, does: nothing}
-    - {in: graph, object: a file, do: click, does: Goes into it, back: the browser's Back, hint: the line under the graph}
-    - {in: graph, object: a file, do: cmd-click, does: Opens its code, to: code, back: Esc}
-    - {in: graph, object: a folder, do: right-click, does: Opens its menu, back: Esc, hint: the line under the graph}
-    - {in: graph, object: a file, do: right-click, does: Opens its menu, back: Esc, hint: the line under the graph}
-    - {in: graph, object: a file, do: double-click, does: Opens its code, to: code, back: Esc, hint: the line under the graph}
-    - {in: graph, do: key /, does: Opens the palette, to: goto, back: Esc, hint: the search button's tooltip}
+    - {in: graph, object: a file, do: click, does: Goes into it, back: the browser's Back, hint: the line under the graph, code: "client/src/viz/deps/DependencyCanvas.tsx::DependencyCanvas"}
+    - {in: graph, object: a file, do: cmd-click, does: Opens its code, to: code, back: Esc, code: "client/src/viz/deps/DependencyCanvas.tsx::DependencyCanvas"}
+    - {in: graph, object: a folder, do: right-click, does: Opens its menu, back: Esc, hint: the line under the graph, code: "client/src/viz/deps/DependencyCanvas.tsx::DependencyCanvas"}
+    - {in: graph, object: a file, do: right-click, does: Opens its menu, back: Esc, hint: the line under the graph, code: "client/src/viz/deps/DependencyCanvas.tsx::DependencyCanvas"}
+    - {in: graph, object: a file, do: double-click, does: Opens its code, to: code, back: Esc, hint: the line under the graph, code: "client/src/viz/deps/DependencyCanvas.tsx::DependencyCanvas"}
+    - {in: graph, do: key /, does: Opens the palette, to: goto, back: Esc, hint: the search button's tooltip, code: "client/src/viz/deps/DependencyView.tsx::ImportView"}
     # A view tab: go() leaves the pick behind.
-    - {in: view_switch, when: [treemap, picked], do: click Graph, does: Shows the import graph, to: graph, back: the browser's Back, cite: "client/src/navigation/ViewTabs.tsx::ViewTabs"}
-    - {in: view_switch, when: [treemap, picked], do: click 2x2, does: Shows the 2x2, to: scatter, back: the browser's Back, cite: "client/src/navigation/ViewTabs.tsx::ViewTabs"}
-    - {in: view_switch, when: [treemap, picked], do: click Findings, does: Shows the findings, to: findings, back: the browser's Back, cite: "client/src/navigation/ViewTabs.tsx::ViewTabs"}
+    - {in: view_switch, when: [treemap, picked], do: click Graph, does: Shows the import graph, to: graph, back: the browser's Back, cite: "client/src/navigation/ViewTabs.tsx::ViewTabs", code: "client/src/navigation/ViewTabs.tsx::ViewTabs"}
+    - {in: view_switch, when: [treemap, picked], do: click 2x2, does: Shows the 2x2, to: scatter, back: the browser's Back, cite: "client/src/navigation/ViewTabs.tsx::ViewTabs", code: "client/src/navigation/ViewTabs.tsx::ViewTabs"}
+    - {in: view_switch, when: [treemap, picked], do: click Findings, does: Shows the findings, to: findings, back: the browser's Back, cite: "client/src/navigation/ViewTabs.tsx::ViewTabs", code: "client/src/navigation/ViewTabs.tsx::ViewTabs"}
 
 scenarios:
   - id: find_worst_function

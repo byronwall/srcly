@@ -503,6 +503,26 @@ class EngineRegistry:
             raise
         return engine
 
+    def run_once(self, root: Path, op: str, params: dict | None = None) -> dict:
+        """
+        Run one op on an engine of its own over the whole root, then close it. The live engine reads only ``src/``
+        when there is one, so an op that must see every file (property targets, gestures) runs here.
+        Raises EngineError, a missing engine and a failed start included.
+        """
+        root = root.resolve()
+        found = self.probe(root)
+        if not found.available or found.launch is None:
+            raise EngineError(found.reason or "engine-missing", found.message or found.reason or "the data-flow engine is unavailable")
+        engine = EngineProcess(root, root, None, launch=found.launch, env=self._env, language=found.language)
+        try:
+            engine.start()
+            engine.handshake()
+            return engine.request(op, params or {}, timeout=max(60.0, 0.25 * availability.count_source_files(root)))
+        except OSError as exc:
+            raise EngineError("engine-missing", f"could not start the engine: {exc.strerror or exc}") from exc
+        finally:
+            engine.close()
+
     def query(self, root: Path, op: str, params: dict | None = None, *, expected_generation: int | None = None, timeout: float | None = None) -> dict:
         """Run one op on the root's engine, recording a crash so later calls report it."""
         engine = self.ensure(root)

@@ -526,6 +526,62 @@ class PropertyTargetsResult(BaseModel):
     counts: PropertyTargetsCounts
 
 
+# ---- gestures (contracts/gestures.schema.json) --------------------------------
+
+
+class GestureEffect(BaseModel):
+    target: str
+    value: str
+    via: str | None
+    when: list[str]
+    at: str
+
+
+class Gesture(BaseModel):
+    file: str
+    line: int
+    component: str
+    do: str
+    element: str
+    # ``global`` is a Python keyword.
+    global_: bool = Field(alias="global")
+    handler: str | None
+    words: str | None
+    item: str | None
+    hint: str | None
+    modifiers: list[Literal["cmd", "shift", "alt"]]
+    effects: list[GestureEffect]
+    effectCount: int
+    fingerprint: str
+    reaches: list[int]
+
+
+class GestureFunction(BaseModel):
+    id: str
+    line: int
+    hash: str
+
+
+class GesturesCounts(BaseModel):
+    files: int
+    gestures: int
+    unread: int
+
+
+class GesturesResult(BaseModel):
+    outcome: Outcome
+    generation: int
+    programHash: str
+    tsconfig: str
+    typescript: str
+    nullProof: bool
+    reason: str | None
+    fingerprints: str
+    gestures: list[Gesture]
+    functions: list[GestureFunction]
+    counts: GesturesCounts
+
+
 # ---- file exports (contracts/fileExports.schema.json) -------------------------
 
 

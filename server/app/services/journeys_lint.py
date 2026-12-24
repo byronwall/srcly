@@ -32,7 +32,7 @@ FIELDS = {
     "viewport": {"window", "panes", "states", "actions", "examples"},
     "pane": {"title", "at"},
     "state": {"title", "from", "click", "shows", "pick", "about", "shot", "shots", "note", "meant"},
-    "action": {"id", "in", "when", "object", "do", "does", "to", "back", "hint", "uses_pick", "results", "tells", "cite", "note", "meant"},
+    "action": {"id", "in", "when", "object", "do", "does", "to", "back", "hint", "uses_pick", "results", "tells", "cite", "code", "note", "meant"},
 }
 
 # What each rule means, for `srcly journeys check --help`-style listings and the docs.
@@ -49,6 +49,7 @@ RULES = {
     "bad-hidden": "A step's hidden is not shortcut, hover, drag, right-click or unmarked.",
     "hidden-without-told": "A hidden step does not say whether the person was told about the move, and its odds turn on that.",
     "uncited-outcome": "A blocked or wrong-result step does not cite the code that breaks it (cite: file::symbol).",
+    "code-not-found": "An action's code link names a component that has no such gesture in the code.",
     "cite-not-found": "A step's cite names a file that is not in the repo, or a symbol that is not in that file.",
     "test-not-found": "An expectation's test names a file that is not in the repo, or a test name that is not in that file.",
     "fixture-not-found": "An expectation's fixture is not a file or folder in the repo.",

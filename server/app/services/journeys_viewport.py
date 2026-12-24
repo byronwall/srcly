@@ -17,6 +17,7 @@ from typing import Any, Callable, Dict, List, Optional
 
 from app.services import journeys_cite as cite_mod
 from app.services import journeys_controls as controls_mod
+from app.services import journeys_gestures as gestures_mod
 
 AT = ("left", "main", "right", "top", "bottom", "over")
 # What each finding means. `docs/journeys/README.md` lists the same rules with an example.
@@ -66,7 +67,7 @@ def _dict(v: Any) -> Dict[str, Any]:
 
 
 def load(
-    raw: Any, rel: str, surfaces: List[Dict[str, Any]], shots: Callable[[Any], List[Dict[str, Any]]], resolver: Optional[cite_mod.Resolver], changed: set, warn: Callable[..., None]
+    raw: Any, rel: str, surfaces: List[Dict[str, Any]], shots: Callable[[Any], List[Dict[str, Any]]], resolver: Optional[cite_mod.Resolver], changed: set, warn: Callable[..., None], links: Optional[Dict[str, Dict[str, Any]]] = None
 ) -> Optional[Dict[str, Any]]:
     """The block normalized, with every state resolved, and its findings, routes and unsaid facts. None without one."""
     if raw is None:
@@ -251,6 +252,19 @@ def load(
         for c in found:
             if c["found"] is False:
                 bad(f"{where}: cite {c['cite']!r} does not resolve", c.get("fix"), "cite-not-found", "warning")
+        code, linked = r.get("code"), None
+        if code is not None and (not isinstance(code, str) or code.count(cite_mod.SEP) not in (1, 2)):
+            bad(f"{where}: code {code!r} is not a link", "code: <file>::<Component>   # the component that draws the handler; srcly journeys gestures lists them")
+        elif code is not None:
+            code = code.strip()
+            # Without a scan of the code (the view), a link is only as fresh as its file.
+            linked = {"link": code, "state": None, "because": [], **{k: v for k, v in (links or {}).get(gestures_mod.link_key(code, do), {}).items() if k in ("state", "because")}}
+            if linked["state"] == "not-found":
+                bad(f"{where}: no {do} in {code}", "srcly journeys gestures --map <this map>   # lists each gesture's link", "code-not-found", "warning")
+        if linked and linked["state"] not in (None, "unstamped", "not-found"):
+            stale = linked["state"] != "current"
+        else:
+            stale = any(c.partition(cite_mod.SEP)[0].strip() in changed for c in [*cites, *([code] if linked else [])])
         actions.append(
             {
                 "id": aid,
@@ -270,7 +284,8 @@ def load(
                 "tells": _said(r, "tells"),
                 "note": r.get("note"),
                 "cites": found,
-                "stale": any(c.partition(cite_mod.SEP)[0].strip() in changed for c in cites),
+                "code": linked,
+                "stale": stale,
                 "meant": meant(r, where),
             }
         )
@@ -589,5 +604,5 @@ def render(m: Dict[str, Any]) -> str:
         line = f"  {a['id']:<5} {where(a['in'])}: {a['do']}{' ' + a['object'] if a['object'] else ''} → {a['does']}"
         line += f" → {states[a['to']]['title']}" if a["to"] else ""
         line += f" · back: {a['back'] or 'none'}" if a["back"] is not None else ""
-        out.append(line + f" · in {', '.join(a['states'])}" + (" · cited code changed" if a["stale"] else ""))
+        out.append(line + f" · in {', '.join(a['states'])}" + (" · its code changed" if a["stale"] else ""))
     return "\n".join(out)
