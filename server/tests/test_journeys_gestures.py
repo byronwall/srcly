@@ -126,6 +126,29 @@ def test_gestures_marks_what_the_map_lacks_and_offers_links(app: Path, capsys) -
     assert "+ alt-click on a Item" in text and "+ = not on the map" in text
 
 
+@needs_engine
+def test_check_finds_a_change_by_any_way_of_asking(app: Path, capsys) -> None:
+    """A second button that a component link covers, an absolute map path, and a path alias that a tsconfig moved."""
+    (app / "src/two.tsx").write_text(
+        'import { go } from "~/go";\nimport { stay } from "./stay";\n'
+        "export const Two = () => <p><b onClick={(e) => (e.metaKey ? go() : 0)}>one</b><b onClick={() => stay()}>two</b></p>;\n"
+    )
+    for name, to in (("go", "/one"), ("go2", "/two"), ("stay", "/stay")):
+        (app / f"src/{name}.ts").write_text(f'export const {name.rstrip("2")} = () => location.assign("{to}");\n')
+    config = json.loads((app / "tsconfig.json").read_text())
+    config["compilerOptions"]["paths"] = {"~/go": ["./src/go.ts"]}
+    (app / "tsconfig.json").write_text(json.dumps(config))
+    _edit(app, MAP, "  actions:\n", '  actions:\n    - {in: list, object: two, do: cmd-click, does: Goes, back: Back, code: "src/two.tsx::Two"}\n')
+    journeys.stamp(app, MAP)
+    assert journeys.run_check(app, [MAP], "text") == 0
+    assert "unknown-field" not in capsys.readouterr().out
+    for file, old, new in (("src/stay.ts", "/stay", "/gone"), ("tsconfig.json", "src/go.ts", "src/go2.ts")):
+        _edit(app, file, old, new)
+        assert journeys.run_check(app, [str(app / MAP)], "text") == 1
+        assert "cmd-click · src/two.tsx::Two" in capsys.readouterr().out
+        _edit(app, file, new, old)
+
+
 def test_links_that_cannot_be_compared_fall_back_to_their_files(app: Path, capsys, monkeypatch) -> None:
     def no_engine(*_a, **_k):
         raise EngineError("node-not-found", "Node.js was not found")

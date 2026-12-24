@@ -2,8 +2,8 @@ import type * as TypeScript from "typescript";
 import type { Code, Node } from "./code";
 
 export type Modifier = "cmd" | "shift" | "alt";
-/** One gesture's event: the key it presses and the one modifier it holds. */
-export type Event = { key?: string; mod?: Modifier };
+/** One gesture's event: the key it presses and the one modifier it holds. A map says `cmd` for Command and Control. */
+export type Event = { key?: string; mod?: Modifier | "ctrl" };
 
 const MODIFIER_FIELDS: Record<string, Modifier | "ctrl"> = { metaKey: "cmd", ctrlKey: "ctrl", shiftKey: "shift", altKey: "alt" };
 

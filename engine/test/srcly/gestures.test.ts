@@ -14,14 +14,15 @@ afterAll(() => fs.rmSync(temp, { recursive: true, force: true }));
 const scan = (root: string, params = {}) => gesturesOp(createEngineSession({ root, source: root, tsconfig: null, typescriptFrom: chooseTypescript(root, root).from }), params);
 
 /** `@gesture` claims with the line of the element or listener under them (examples/gestures/README.md). */
-function claims() {
-  const lines = fs.readFileSync(path.join(fixture, "src/app.tsx"), "utf8").split("\n");
+const claims = () => ["src/app.tsx", "src/shapes.tsx"].flatMap(claimsOf);
+function claimsOf(file: string) {
+  const lines = fs.readFileSync(path.join(fixture, file), "utf8").split("\n");
   return lines.flatMap((text, i) => {
     const claim = /@gesture (.+) -> (.+)$/.exec(text);
     if (!claim) return [];
     let line = i + 1;
     while (lines[line]!.includes("@gesture")) line += 1;
-    return [`${line + 1} ${claim[1]} -> ${claim[2]!.split(", ").sort().join(", ")}`];
+    return [`${file}:${line + 1} ${claim[1]} -> ${claim[2]!.split(", ").sort().join(", ")}`];
   });
 }
 
@@ -44,13 +45,14 @@ function edit(file: string, from: string, to: string) {
   expect(after.gestures.map(key).sort()).toEqual([...was.keys()].sort());
   return {
     gestures: after.gestures.filter((g) => was.get(key(g)) !== g.fingerprint).map((g) => g.do).sort(),
+    components: [...new Set(after.gestures.filter((g) => was.get(key(g)) !== g.fingerprint).map((g) => g.component))],
     functions: after.functions.filter((f) => hashes.get(f.id) !== f.hash).map((f) => f.id),
   };
 }
 
 describe("gestures on the annotated fixture", () => {
   it("finds every claimed gesture with what it writes, and no other", () => {
-    const found = base.gestures.map((g) => `${g.line} ${g.do} -> ${[...new Set(g.effects.map((e) => e.target))].sort().join(", ") || "nothing read"}`);
+    const found = base.gestures.map((g) => `${g.file}:${g.line} ${g.do} -> ${[...new Set(g.effects.map((e) => e.target))].sort().join(", ") || "nothing read"}`);
     expect(found.sort()).toEqual(claims().sort());
   });
 
@@ -74,8 +76,23 @@ describe("fingerprints", () => {
   });
 
   it("move for a change in a helper or a constant that no effect names, and say which", () => {
-    expect(edit("helpers.ts", "[...list, id]", "[id]")).toEqual({ gestures: ["alt-click"], functions: ["src/helpers.ts::toggled"] });
-    expect(edit("helpers.ts", "STEP = 1", "STEP = 10")).toEqual({ gestures: ["key ArrowDown", "key ArrowUp"], functions: ["src/helpers.ts::STEP"] });
+    expect(edit("helpers.ts", "[...list, id]", "[id]")).toEqual({ gestures: ["alt-click"], functions: ["src/helpers.ts::toggled"], components: ["Row"] });
+    expect(edit("helpers.ts", "STEP = 1", "STEP = 10")).toEqual({ gestures: ["key ArrowDown", "key ArrowUp"], functions: ["src/helpers.ts::STEP"], components: ["List"] });
+  });
+
+  it.each([
+    ["Reducer", "shapes.tsx", "step * 2", "step * 3"],
+    ["OwnHook", "shapes.tsx", "${key}:${next}", "${key}=${next}"],
+    ["Namespace", "shapes-lib.ts", "LARGE = 40", "LARGE = 50"],
+    ["Method", "shapes-lib.ts", "this.size + 1", "this.size + 2"],
+    ["Static", "shapes-lib.ts", "/box/", "/boxes/"],
+    ["Ref", "shapes.tsx", '"/ref"', '"/other"'],
+    ["Default", "shapes.tsx", '"/default"', '"/other"'],
+    ["Tabs", "shapes.tsx", '"/one"', '"/first"'],
+    ["Pick", "shapes.tsx", "props.onPick(home)", 'props.onPick("/away")'],
+    ["Ctrl", "shapes.tsx", "event.metaKey || event.ctrlKey", "event.metaKey"],
+  ])("move for %s, and only for it", (component, file, from, to) => {
+    expect(edit(file, from, to).components).toEqual([component]);
   });
 
   it("move for a call nobody recognised", () => {

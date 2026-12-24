@@ -15,3 +15,5 @@ export declare function createSignal<T>(value: T): [() => T, (next: T | ((previo
 export declare function create<T>(build: (set: (next: Partial<T> | ((state: T) => Partial<T>)) => void) => T): <S>(select: (state: T) => S) => S;
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export declare const Untyped: any;
+export declare function useReducer<S, A>(reduce: (state: S, action: A) => S, state: S): [S, (action: A) => void];
+export declare function useRef<T>(value: T): { current: T };

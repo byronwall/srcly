@@ -4,8 +4,8 @@ import type { AnalysisCancellationToken } from "../../analysis/cancellation";
 import { gesturesResultSchema, type Gesture, type GesturesResult } from "../contracts/gestures";
 import { readCode, type Code, type JsxNode, type Node } from "../gestures/code";
 import { clip, effectReader } from "../gestures/effects";
-import { fingerprinter } from "../gestures/fingerprint";
-import { eventRules, type Event, type Modifier } from "../gestures/rules";
+import { digest, fingerprinter } from "../gestures/fingerprint";
+import { eventRules, type Event } from "../gestures/rules";
 import { checkGeneration, requireTypescript, type EngineSession } from "../session";
 
 /** JSX and DOM events by the gesture a person makes. */
@@ -57,15 +57,21 @@ export function gesturesOp(session: EngineSession, params: Record<string, unknow
     const { keys, modifiers } = effects.reads(handler);
     const own = code.strip(handler);
     const name = ts.isIdentifier(own) ? own.text : ts.isPropertyAccessExpression(own) ? own.name.text : null;
-    const mods: (Modifier | undefined)[] = [undefined, ...(gesture === "key" || gesture.endsWith("click") ? modifiers : [])];
-    const events: Event[] = gesture === "key" ? keys.flatMap((key) => mods.map((mod) => ({ key, mod }))) : mods.map((mod) => ({ mod }));
+    const mods = [undefined, ...(gesture === "key" || gesture.endsWith("click") ? modifiers : [])];
+    const events = gesture === "key" ? keys.flatMap((key) => mods.map((mod) => ({ key, mod }))) : mods.map((mod) => ({ key: undefined, mod }));
     let plain = "";
     for (const event of events) {
-      const { fingerprint, reached } = prints.print([handler, ...extra], event);
-      if (!event.mod) plain = fingerprint;
+      // `cmd` stands for Command and Control, which a handler can treat apart.
+      const held: Event[] = event.mod === "cmd" ? [event, { ...event, mod: "ctrl" }] : [event];
+      const runs = held.map((e) => ({ event: e, ...prints.print([handler, ...extra], e) }));
+      if (!event.mod) plain = runs[0]!.fingerprint;
       // A modifier that changes nothing for this key is the plain gesture again.
-      else if (fingerprint === plain) continue;
-      const found = effects.under(all, event);
+      const special = event.mod ? runs.filter((r) => r.fingerprint !== plain) : runs;
+      if (!special.length) continue;
+      const alike = runs.every((r) => r.fingerprint === runs[0]!.fingerprint);
+      const fingerprint = alike ? runs[0]!.fingerprint : digest(runs.map((r) => (r.fingerprint === plain ? "plain" : r.fingerprint)));
+      const reached = special.flatMap((r) => r.reached);
+      const found = effects.under(all, special[0]!.event);
       gestures.push({
         file: prints.rel(at),
         line: lineOf(at),
@@ -88,7 +94,7 @@ export function gesturesOp(session: EngineSession, params: Record<string, unknow
     if (!ts.isArrowFunction(e)) return e;
     const only = ts.isBlock(e.body) ? (e.body.statements.length === 1 ? e.body.statements[0]! : null) : e.body;
     const call = only && code.strip(ts.isExpressionStatement(only) ? only.expression : only);
-    return call && ts.isCallExpression(call) && call.arguments.every((a) => ts.isIdentifier(a)) ? code.strip(call.expression) : e;
+    return call && ts.isCallExpression(call) && call.arguments.every((a, i) => ts.isIdentifier(a) && a.text === e.parameters[i]?.name.getText()) ? code.strip(call.expression) : e;
   };
   /** A component that only passes a prop on (`Button`'s `onClick={props.onClick}`): the gesture belongs to each place that uses it. */
   const owners = (handler: TypeScript.Expression, element: JsxNode, depth = 0): { handler: TypeScript.Expression; element: JsxNode }[] => {

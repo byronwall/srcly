@@ -70,6 +70,7 @@ export function readCode(ts: Ts, checker: TypeScript.TypeChecker, sources: TypeS
   const uses = new Map<Fn, JsxNode[]>();
   const elements: JsxNode[] = [];
   const listeners: TypeScript.CallExpression[] = [];
+  const assigned = new Map<Node, TypeScript.Node[]>(); // a variable or a ref → what `x = ` and `x.current = ` put in it
   const add = <K, V>(map: Map<K, V[]>, key: K, value: V) => {
     const list = map.get(key);
     if (list) list.push(value);
@@ -84,6 +85,13 @@ export function readCode(ts: Ts, checker: TypeScript.TypeChecker, sources: TypeS
     let value: Node | undefined = strip(declaration.initializer);
     while (value && ts.isCallExpression(value)) value = value.arguments[0] && strip(value.arguments[0]);
     return isFn(value) ? value : undefined;
+  };
+
+  /** The variable of `x` or `x.current`. */
+  const held = (node: Node) => {
+    const n = strip(node);
+    const name = ts.isPropertyAccessExpression(n) && n.name.text === "current" ? strip(n.expression) : n;
+    return ts.isIdentifier(name) ? declarationsOf(name)[0] : undefined;
   };
 
   const index = (node: Node): void => {
@@ -114,6 +122,9 @@ export function readCode(ts: Ts, checker: TypeScript.TypeChecker, sources: TypeS
         setters.add(write);
         if (read && ts.isBindingElement(read)) cells.set(read, cell);
       }
+    } else if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
+      const d = held(node.left);
+      if (d) add(assigned, d, node.right);
     } else if (ts.isCallExpression(node) && node.arguments.length >= 2 && ts.isStringLiteralLike(node.arguments[0]!) && nameNode(node.expression).getText() === "addEventListener") {
       listeners.push(node);
     }
@@ -195,7 +206,12 @@ export function readCode(ts: Ts, checker: TypeScript.TypeChecker, sources: TypeS
       }
       for (const value of into.get(d) ?? []) out.push(...next(value));
     };
-    for (const d of declarationsOf(nameNode(n))) for (const target of boundMembers(d) ?? [d]) fromDeclaration(target);
+    for (const d of declarationsOf(nameNode(n))) {
+      for (const target of boundMembers(d) ?? [d]) fromDeclaration(target);
+      // `({ onGo = goHome }) =>`: the default runs too.
+      if ((ts.isBindingElement(d) || ts.isParameter(d)) && d.initializer) out.push(...next(d.initializer));
+    }
+    for (const value of assigned.get(held(n)!) ?? []) out.push(...next(value));
     return out;
   };
 

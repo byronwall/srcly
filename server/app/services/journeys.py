@@ -1301,7 +1301,8 @@ def run_check(root: Path, files: List[str], fmt: str, strict: bool = False, verb
     results = []
     for r in rels:
         try:
-            results.append(_load(root, _rel(root, r), links=links[r]) if r in links else load(root, r))
+            rel = _rel(root, r)
+            results.append(_load(root, rel, links=links[rel]) if rel in links else load(root, r))
         except MapError as exc:
             # A map that does not parse is one failing map among the others, not a crash of the whole check.
             results.append(_unreadable(r, str(exc)))

@@ -80,10 +80,13 @@ def find(gestures: List[Gesture], link: str, do: str) -> List[Gesture]:
         if g.file == file.strip() and g.component == component.strip() and (not handler or g.handler == handler.strip()) and (d := parse_do(g.do))
     ]
     for gesture in _ALSO.get(want.gesture, (want.gesture,)):
-        same = [(g, d) for g, d in mine if d.gesture == gesture and d.key == want.key]
-        for mods in dict.fromkeys((want.mods, ())):
-            if hits := [g for g, d in same if d.mods == mods]:
-                return hits
+        # Each handler decides for itself: one button can have its own Cmd-click beside another that has none.
+        handlers: Dict[tuple, Dict[tuple, List[Gesture]]] = {}
+        for g, d in mine:
+            if d.gesture == gesture and d.key == want.key:
+                handlers.setdefault((g.line, g.element, g.words, g.handler), {}).setdefault(d.mods, []).append(g)
+        if hits := [g for by_mods in handlers.values() for g in by_mods.get(want.mods) or by_mods.get((), [])]:
+            return hits
     return []
 
 
@@ -171,12 +174,15 @@ class Compared(NamedTuple):
 
 
 def _sources(root: Path) -> str:
-    """One hash over every code file, so a check with nothing changed starts no engine."""
+    """One hash over every code file and tsconfig (its path aliases pick files), so a check with nothing changed starts no engine."""
     from app.services.analysis import discover_files
 
     h = hashlib.sha256()
-    for path in sorted(p for p in discover_files(root).files if p.endswith((".ts", ".tsx", ".js", ".jsx", ".mts", ".cts", ".mjs", ".cjs"))):
-        h.update(str(Path(path).resolve().relative_to(root.resolve())).encode() + b"\0" + hashlib.sha256(Path(path).read_bytes()).digest())
+    root = root.resolve()
+    files = [Path(p).resolve() for p in discover_files(root).files if str(p).endswith((".ts", ".tsx", ".js", ".jsx", ".mts", ".cts", ".mjs", ".cjs"))]
+    folders = {folder for path in files for folder in path.parents if folder.is_relative_to(root)}
+    for path in sorted(files + [c for folder in folders for c in folder.glob("[jt]sconfig*.json")]):
+        h.update(str(path.relative_to(root)).encode() + b"\0" + hashlib.sha256(path.read_bytes()).digest())
     return h.hexdigest()[:16]
 
 
@@ -255,7 +261,7 @@ def listing(result: GesturesResult, m: Optional[Dict[str, Any]] = None, surface:
         for f in s["files"]:
             owners.setdefault(f, []).append(s["id"])
     actions = ((m or {}).get("viewport") or {}).get("actions", [])
-    dos = [(a, parse_do(a["do"])) for a in actions]
+    dos = [(a, parse_do(a["do"]), {id(g) for g in find(result.gestures, a["code"]["link"], a["do"])} if a.get("code") else None) for a in actions]
     # The board draws the surfaces that have an action. The others are counted, not listed, unless one is asked for.
     drawn = {a["in"] for a in actions if a["in"]} if surface is None and component is None and not everything else set()
     other: Dict[str, int] = {}
@@ -275,8 +281,7 @@ def listing(result: GesturesResult, m: Optional[Dict[str, Any]] = None, surface:
             continue
         on_map = None
         if m is not None:
-            link = f"{g.file}{SEP}{g.component}"
-            on_map = any(ad == d and (a["code"]["link"].startswith(link) if a.get("code") else a["in"] in owners[g.file] or a["in"] is None) for a, ad in dos)
+            on_map = any(ad == d and (id(g) in linked if linked is not None else a["in"] in owners[g.file] or a["in"] is None) for a, ad, linked in dos)
         group = groups.setdefault((g.file, g.component), {"code": f"{g.file}{SEP}{g.component}", "surfaces": owners.get(g.file, []), "gestures": []})
         group["gestures"].append({**g.model_dump(by_alias=True, exclude={"reaches"}), "on_map": on_map})
     unlinked = []

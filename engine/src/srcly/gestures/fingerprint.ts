@@ -5,23 +5,52 @@ import type { Code, Node } from "./code";
 import type { Event, eventRules } from "./rules";
 
 const MAX_REACH = 2000;
-const digest = (words: unknown[]) => createHash("sha256").update(words.join(" ")).digest("hex").slice(0, 12);
+export const digest = (words: unknown[]) => createHash("sha256").update(words.join(" ")).digest("hex").slice(0, 12);
 
 /**
  * Hashes what a handler runs for one event. A changed branch, call, constant or
  * helper changes the hash; a rename, a comment, a type or a line move does not.
  * It covers the handler's own code, so a call nobody recognised still counts.
- * A prop's plain value (`props.limit`) is followed no further than its name.
+ * A prop's plain value (`props.limit`), a list computed by a call, and an effect
+ * that runs on a state the gesture writes are followed no further than their names.
  */
 export function fingerprinter(code: Code, rules: ReturnType<typeof eventRules>, root: string) {
-  const { ts, strip, isFn, isOwn, functionsOf, declarationsOf, cells, nameOf, isComponentName, isStore } = code;
+  const { ts, strip, isFn, isOwn, functionsOf, declarationsOf, cells, nameOf, isComponentName, isStore, isJsx, attribute, attributeValue } = code;
   const K = ts.SyntaxKind;
   const rel = (node: Node) => path.relative(root, node.getSourceFile().fileName).split(path.sep).join("/");
 
   const isLocal = (d: Node) => ts.isParameter(d) || ts.isVariableDeclaration(d) || ts.isFunctionDeclaration(d) || ts.isFunctionExpression(d) || ts.isBindingElement(d) || ts.isClassDeclaration(d) || ts.isEnumDeclaration(d);
   /** A declaration with code of its own to read. */
-  const hasBody = (d: Node) => isFn(d) || ts.isClassDeclaration(d) || ts.isEnumDeclaration(d) || (ts.isVariableDeclaration(d) && !!d.initializer);
+  const hasBody = (d: Node) => isFn(d) || ts.isArrayLiteralExpression(d) || ts.isObjectLiteralExpression(d) || ((ts.isBindingElement(d) || ts.isPropertyDeclaration(d)) && !!d.initializer) || ts.isClassDeclaration(d) || ts.isEnumDeclaration(d) || (ts.isVariableDeclaration(d) && !!d.initializer);
   const isComponent = (d: Node) => (isFn(d) || ts.isVariableDeclaration(d)) && isComponentName(nameOf(d) ?? "") && /\.[jt]sx$/.test(d.getSourceFile().fileName) && !!(ts.isVariableDeclaration(d) ? functionsOf(d.name)[0] : d);
+
+  /** The literals a list is made of: `TABS`, `TABS.filter(...)`, `Object.entries(TABS)`. */
+  const literals = (list: Node, hops = 0): Node[] => {
+    const n = strip(list);
+    if (ts.isArrayLiteralExpression(n) || ts.isObjectLiteralExpression(n)) return [n];
+    if (hops > 5) return [];
+    if (ts.isConditionalExpression(n)) return [n.whenTrue, n.whenFalse].flatMap((e) => literals(e, hops + 1));
+    if (ts.isCallExpression(n)) return [...(ts.isPropertyAccessExpression(n.expression) ? [n.expression.expression] : []), ...n.arguments.slice(0, 1)].flatMap((e) => literals(e, hops + 1));
+    const d = ts.isIdentifier(n) || ts.isPropertyAccessExpression(n) ? declarationsOf(ts.isIdentifier(n) ? n : n.name).find(isOwn) : undefined;
+    return d && (ts.isVariableDeclaration(d) || ts.isPropertyAssignment(d)) && d.initializer ? literals(d.initializer, hops + 1) : [];
+  };
+  /** Where the item of `TABS.map((tab) => ...)` or `<For each={TABS}>{(tab) => ...}</For>` comes from. */
+  const itemsOf = (declaration: Node): Node[] => {
+    let d = declaration;
+    while (ts.isBindingElement(d)) d = d.parent.parent;
+    if (!ts.isParameter(d) || d.parent.parameters[0] !== d) return [];
+    const call = d.parent.parent;
+    if (ts.isCallExpression(call) && ts.isPropertyAccessExpression(call.expression)) return literals(call.expression.expression);
+    const each = ts.isJsxExpression(call) && isJsx(call.parent) ? attributeValue(attribute(call.parent, "each")) : undefined;
+    return each ? literals(each) : [];
+  };
+  /** What a state's setter runs of the app's own: the hook that made it, or the reducer it was given. */
+  const setterCode = (setter: Node): Node[] => {
+    const d = ts.isBindingElement(setter) ? setter.parent.parent : undefined;
+    const made = d && ts.isVariableDeclaration(d) && d.initializer ? strip(d.initializer) : undefined;
+    if (!made || !ts.isCallExpression(made)) return [];
+    return [...functionsOf(made.expression), ...made.arguments.flatMap((a) => functionsOf(a).filter((fn) => fn.parameters.length))].filter(isOwn);
+  };
 
   /** One piece of code as a hash, with the declarations it names in order. `settled`: the event decided something in it. */
   type Piece = { hash: string; names: { node: Node; follow: boolean }[]; settled: boolean };
@@ -116,14 +145,24 @@ export function fingerprinter(code: Code, rules: ReturnType<typeof eventRules>, 
       if (ts.isShorthandPropertyAssignment(parent)) out.push(n.text);
       const declarations = declarationsOf(n);
       const cell = declarations.map((d) => cells.get(d)).find(Boolean);
-      if (cell) return void out.push("state", cell.name, declarations.some((d) => ts.isBindingElement(d) && d.parent.elements[0] === d) ? "read" : "write");
+      if (cell) {
+        const isRead = declarations.some((d) => ts.isBindingElement(d) && d.parent.elements[0] === d);
+        out.push("state", cell.name, isRead ? "read" : "write");
+        if (!isRead) for (const fn of declarations.flatMap(setterCode)) out.push(idOf(fn));
+        return;
+      }
       const d = declarations.find(isOwn);
       const isMember = (ts.isPropertyAccessExpression(parent) && parent.name === n) || (ts.isPropertyAssignment(parent) && parent.name === n) || (ts.isBindingElement(parent) && parent.propertyName === n) || ts.isJsxAttribute(parent) || ts.isEnumMember(parent) || ts.isMethodDeclaration(parent) || ts.isPropertyDeclaration(parent);
       if (d && isLocal(d) && !isMember) {
         out.push(idOf(d, !holders.has(n)));
         // A destructured name is a member under a local name: the member counts.
         if (ts.isBindingElement(d) && ts.isObjectBindingPattern(d.parent)) out.push((d.propertyName ?? d.name).getText());
-      } else out.push(n.text);
+        for (const list of itemsOf(d)) out.push(idOf(list));
+      } else {
+        out.push(n.text);
+        // `api.LIMIT` of a namespace, `box.grow()` and `Box.open` of a class: the member has code of its own.
+        if (d && ts.isPropertyAccessExpression(parent) && (isLocal(d) || isFn(d) || ts.isPropertyDeclaration(d)) && hasBody(d)) out.push(idOf(d));
+      }
       const access = ts.isPropertyAccessExpression(parent) && parent.name === n ? parent : n;
       const holder = access.parent;
       const runs = roots.includes(access) || (ts.isCallExpression(holder) && (holder.expression === access || holder.arguments.includes(access)));
