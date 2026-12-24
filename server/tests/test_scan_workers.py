@@ -67,6 +67,14 @@ def test_pool_kills_hung_worker_and_keeps_going(tmp_path: Path) -> None:
     _assert_no_live_workers()
 
 
+def test_files_that_use_cpu_within_the_timeout_are_kept(tmp_path: Path) -> None:
+    """The kernel's CPU limit is per file: one worker spends more than the limit over twelve files, and none is cut."""
+    files = _paths(tmp_path, *[f"busy{i}.py" for i in range(12)])
+    outcome = run_file_analyses(files, timeout_seconds=1, max_workers=1, analyze_fn=fake_analyze)
+    assert outcome.failures == []
+    assert len(outcome.results) == 12
+
+
 def test_pool_survives_worker_crash(tmp_path: Path) -> None:
     files = _paths(tmp_path, "crash.py", "a.py", "b.py")
 

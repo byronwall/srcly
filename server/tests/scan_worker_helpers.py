@@ -27,6 +27,10 @@ def fake_analyze(path: str):
         return {"payload": "x" * (1024 * 1024), "filename": path}
     if name.startswith("slow"):
         time.sleep(0.3)
+    if name.startswith("busy"):
+        end = time.process_time() + 0.2
+        while time.process_time() < end:
+            pass
     return {"pid": os.getpid(), "filename": path}
 
 
