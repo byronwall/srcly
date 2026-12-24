@@ -628,7 +628,7 @@ export default function JourneysView(props: { rootPath: string; onOpenAt: (at: s
                 data-journey-rail-grip
               />
               <Show when={dense()} fallback={<JourneyRail {...railProps(m())} />}>
-                <JourneyStatePanel map={m()} rootPath={props.rootPath} state={location().jstate ?? null} finding={location().jfind ?? null} onState={selectState} onFinding={selectFinding} onOpenCite={(f, line) => props.onOpenAt(f, line)} />
+                <JourneyStatePanel map={m()} rootPath={props.rootPath} state={location().jstate ?? null} finding={location().jfind ?? null} onState={selectState} onFinding={selectFinding} onOpenCite={(f, line) => props.onOpenAt(f, line)} board={mode() === "controls"} />
               </Show>
               </div>
               </RightPanel>

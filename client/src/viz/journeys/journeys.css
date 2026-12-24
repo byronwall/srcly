@@ -725,10 +725,17 @@ button.jr-props-screen:active, button.jr-props-screen:focus-visible { background
 .jr-find-nav .jr-crumb { margin-right: auto; }
 .jr-find-no { min-width: 52px; text-align: center; }
 .jr-evidence { display: grid; gap: 12px; }
-.jr-evidence-say { display: flex; align-items: baseline; gap: 6px; width: 100%; padding: 3px 0; font-size: 12.5px; font-weight: 600; text-align: left; color: var(--plc-on-surface); cursor: pointer; }
-.jr-evidence-say:hover { color: var(--plc-accent); }
-.jr-evidence-say:active { opacity: 0.7; }
-.jr-evidence-no { flex: none; min-width: 12px; color: var(--plc-on-subtle); font-variant-numeric: tabular-nums; }
+.jr-evidence-say { display: flex; align-items: baseline; gap: 6px; width: 100%; margin: 0; padding: 3px 0; font-size: 12.5px; font-weight: 600; color: var(--plc-on-surface); }
+.jr-evidence-say > span:nth-child(2) { flex: 1; min-width: 0; }
+.vp-evidence-open { flex: none; font-weight: 400; }
+.jr-evidence-no { display: inline-grid; place-items: center; flex: none; min-width: 17px; height: 17px; padding: 0 4px; border-radius: 9px; background: var(--plc-on-surface); color: #fff; font-size: 11px; font-variant-numeric: tabular-nums; }
+.vp-step-no { display: inline-grid; place-items: center; flex: none; min-width: 17px; height: 17px; padding: 0 4px; border-radius: 9px; background: var(--plc-on-surface); color: #fff; font-size: 11px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.vp-find-kind { margin-left: 6px; color: var(--plc-on-surface); }
+.vp-fix { display: flex; align-items: flex-start; gap: 8px; margin-top: 6px; padding: 6px 8px; border-radius: 5px; background: var(--plc-surface-muted); }
+.vp-fix .rail-prose { flex: 1; margin: 0; }
+.vp-fix .jr-copy { flex: none; }
+.vp-covers { margin: 6px 0 0; }
+
 .jr-copy { min-width: 108px; justify-content: center; }
 
 /* The window sheet, its overview and the marks they share (vp-: viewport). One pane keeps one column everywhere. */
@@ -961,3 +968,6 @@ button.jr-props-screen:active, button.jr-props-screen:focus-visible { background
 .vp-key-click { display: inline-block; width: 10px; height: 10px; border: 2px solid #db2777; border-radius: 50%; }
 .jr-lightbox-pic { position: relative; line-height: 0; }
 .jr-lightbox-pic .vp-changed rect:not(.vp-changed-halo) { stroke-width: 2px; }
+.vp-way { display: block; width: 100%; margin: 0 -6px; padding: 2px 6px; border-radius: 4px; font-size: 12px; text-align: left; color: var(--plc-on-surface); cursor: pointer; outline: none; }
+@media (hover: hover) { .vp-way:hover { background: var(--plc-surface-pressed); } }
+.vp-way:active { background: var(--plc-border-strong); }

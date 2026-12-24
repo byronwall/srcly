@@ -178,6 +178,8 @@ export default function JourneyStates(props: { map: JourneyMap; rootPath: string
     const into = () => r().wayIn(s);
     const next = () => r().next(s.id);
     const wide = () => split().has(s.id) && grid().cols > 1;
+    /** Where this window comes in the picked finding's evidence, as the panel numbers it. */
+    const steps = () => (finding() ? finding()!.evidence.map((e, i) => (e.state === s.id ? i + 1 : 0)).filter(Boolean) : []);
     const here = () => results().flatMap((x) => [...new Set(x.actions.filter((a) => a.states.includes(s.id)).map((a) => a.in))].map((on) => ({ x, on })));
     const lines = () => [
       ...here().slice(0, 3).map(({ x, on }) => () => (
@@ -266,6 +268,9 @@ export default function JourneyStates(props: { map: JourneyMap; rootPath: string
         data-journey-state={s.id}
       >
         <div class="vp-head">
+          <Show when={steps().length}>
+            <span class="vp-step-no" title={`Step ${steps().join(" and ")} of the finding open in the panel`} data-journey-evidence-no={steps().join(",")}>{steps().join(",")}</span>
+          </Show>
           <span class="vp-no">{r().no.get(s.id)}</span>
           <span class="vp-title" title={s.title}>{s.title}</span>
           <Show when={found().length}>
