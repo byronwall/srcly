@@ -11,7 +11,7 @@ TYPESCRIPT_LANGUAGE = Language(tstypescript.language_typescript())
 TSX_LANGUAGE = Language(tstypescript.language_tsx())
 
 from app.services import comment_noise
-from app.services.analysis_types import FileMetrics, FunctionMetrics, add_cognitive, cognitive_nesting, is_executable_scope, iter_executable_scopes
+from app.services.analysis_types import FileMetrics, FunctionMetrics, add_cognitive, cognitive_nesting, is_executable_scope, iter_executable_scopes, iter_scopes
 from app.services.markers import MarkerSink
 from app.services.typescript.components import COMPONENT_NODES, find_components
 from app.services.typescript.template_regions import REGION_SCANNERS, parse_regions
@@ -259,11 +259,8 @@ class TreeSitterAnalyzer:
     def _attach_components(self, nodes: List[Node], functions: List[FunctionMetrics]) -> None:
         """Copy component metrics onto the scopes of the components they measure."""
         by_span: Dict[tuple[int, int, str], FunctionMetrics] = {}
-        def index(funcs: List[FunctionMetrics]) -> None:
-            for f in funcs:
-                by_span.setdefault((f.start_line, f.end_line, f.origin_type), f)
-                index(f.children)
-        index(functions)
+        for f in iter_scopes(functions):
+            by_span.setdefault((f.start_line, f.end_line, f.origin_type), f)
 
         for comp in find_components(nodes):
             func = by_span.get((comp.start_line, comp.end_line, comp.node.type))
@@ -669,10 +666,6 @@ class TreeSitterAnalyzer:
         """
 
         def process(func: FunctionMetrics) -> None:
-            # Recurse first so nested scopes are processed before their parents.
-            for child in func.children:
-                process(child)
-
             # Skip if this scope doesn't contain TSX at all.
             if not getattr(func, "contains_tsx", False):
                 return
@@ -766,8 +759,8 @@ class TreeSitterAnalyzer:
                 # TSX content is still represented as a single virtual node.
                 func.children.insert(0, fragment)
 
-        for f in functions:
-            process(f)
+        for scope in reversed(list(iter_scopes(functions))):  # nested scopes before their parents
+            process(scope)
 
 
     def _get_function_name(self, node: Node) -> str:

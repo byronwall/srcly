@@ -118,6 +118,7 @@ class Metrics(BaseModel):
     # ("ok" | "timeout" | "error" | "crash" | "too_large"). "too_large" files are
     # over ``MAX_ANALYZED_FILE_BYTES`` and were skipped on purpose, so they do
     # not count in ``analysis_failed_count``. Folders sum failed files below.
+    # An "ok" file has an ``analysis_error`` when its deepest scopes are not listed (``tree_json.MAX_SCOPE_DEPTH``).
     analysis_status: str = "ok"
     analysis_error: str = ""
     analysis_failed_count: int = 0

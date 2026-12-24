@@ -103,7 +103,7 @@ export default function TreemapTooltip(props: { model: Accessor<TreemapTooltipMo
                 {(line) => (
                   <div
                     class="flex min-w-0 items-baseline justify-between gap-2"
-                    classList={{ "col-span-2": line.label === "Not analyzed" }}
+                    classList={{ "col-span-2": line.label.startsWith("Not ") }}
                   >
                     <span class="truncate text-[var(--plc-on-muted)]">{line.label}</span>
                     <Value text={line.value} />

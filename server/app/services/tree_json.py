@@ -26,6 +26,7 @@ from app.services.analysis_types import (
     MEASURED_SCOPE_METRICS,
     OVERLAY_METRICS,
     FunctionMetrics,
+    iter_scopes,
     scope_kind,
 )
 
@@ -83,6 +84,10 @@ _WITNESS = '{"path":%s,"name":%s,"start_line":%d,"end_line":%d}'
 _WRITERS = {"int": write_int, "float": write_float, "str": quote}
 _KIND = {kind: quote(kind) for kind in ("function", "class", "type", "object", "jsx", "imports", "block")}
 
+# Scopes nested deeper than this have no node of their own; ``write_file`` says so on the file. Pydantic reads and
+# writes a tree of at most 255 levels, and the readers walk it by recursion. The folders need the rest of the 255.
+MAX_SCOPE_DEPTH = 200
+
 # Set by ``configure``.
 _METRIC_FIELDS: list[tuple[str, str, str, Any]] = []  # name, key, default, writer
 _OPTIONAL_METRICS: tuple[str, ...] = ()
@@ -133,6 +138,7 @@ class _ScopeWriter:
 
     def __init__(self, language: str) -> None:
         measured = MEASURED_SCOPE_METRICS[language]
+        self.hidden = 0  # the scopes of the current file that have no node
         self.complexity = "complexity" in measured
         self.cognitive = "cognitive_complexity" in measured
         self.components = bool(COMPONENT_METRICS & measured)
@@ -166,7 +172,7 @@ class _ScopeWriter:
             return lambda func: (func.nloc,)
         return attrgetter("nloc", *("cyclomatic_complexity" if name == "complexity" else name for name in names))
 
-    def write(self, funcs: list, parent_path: str, found: list) -> str:
+    def write(self, funcs: list, parent_path: str, found: list, depth: int = 1) -> str:
         """The nodes of sibling scopes, joined. Appends ``(func, path, kind)`` to ``found`` for each scope, parents first."""
         out = []
         for func, path in zip(funcs, _sibling_paths(parent_path, funcs)):
@@ -174,7 +180,13 @@ class _ScopeWriter:
             found.append((func, path, kind))
             start, end = getattr(func, "start_line", 0), getattr(func, "end_line", 0)
             children = getattr(func, "children", None) or []
-            inner = self.write(children, path, found) if children else ""
+            if children and depth == MAX_SCOPE_DEPTH:
+                # The scopes below have no node. They count in the file's metrics, and a witness names this scope's path.
+                hidden = [(below, path, scope_kind(below)) for below in iter_scopes(children)]
+                found.extend(hidden)
+                self.hidden += len(hidden)
+                children = []
+            inner = self.write(children, path, found, depth + 1) if children else ""
             # A "(body)" fragment holds the lines no child scope covers, so treemap areas don't count nested
             # lines twice. Its branches already count toward the enclosing scope, so it has no metrics of its own.
             body_loc = _body_loc(start, end, children)
@@ -258,6 +270,7 @@ def write_file(name: str, path: str, language: str, file_info, last_modified: fl
         m[field] = getattr(file_info, field, 0) or 0
 
     scopes: list = []  # every scope as (func, path, kind), parents first, in source order
+    scope_writer.hidden = 0
     children = scope_writer.write(file_info.function_list, path, scopes)
     functions = [func for func, _, kind in scopes if kind == "function"]
 
@@ -312,6 +325,8 @@ def write_file(name: str, path: str, language: str, file_info, last_modified: fl
     if COMPONENT_METRICS & measured and not components:
         reasons.append("No React/Solid components in this file")
     m["na_reason"] = "; ".join(reasons)
+    if hidden := scope_writer.hidden:
+        m["analysis_error"] = f"{hidden:,} scope{'s' * (hidden > 1)} below level {MAX_SCOPE_DEPTH}: counted in this file's numbers, not listed"
 
     return _NODE % (quote(name), '"file"', "null", quote(path), write_metrics(m), children, 0, 0), m
 
