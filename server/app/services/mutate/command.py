@@ -63,6 +63,7 @@ class Row:
     source: str = "srcly"  # srcly (its own operators), patch or replace
     name: str = ""  # the patch file, or the --replace text cut short
     function: str | None = None  # the function whose control covers it; None outside any function
+    statement: int = 0  # the first line of its statement: the report groups survivors by it
 
 
 def _git(cwd: Path, *args: str) -> str:
@@ -478,13 +479,15 @@ def run(at: str | list[str] | None, cmd: list[str], *, tests: list[str] | None =
         timeout: float | None = None, limit: int | None = None, fmt: str = "md", list_only: bool = False,
         patches: list[str] | None = None, replaces: list[str] | None = None, replay: str | None = None,
         receipt: str | None = None, jobs: int | None = None, changed: bool = False, base: str | None = None,
-        max_functions: int | None = None, undo: str | bool | None = None, budget: float | None = None) -> int:
+        max_functions: int | None = None, undo: str | bool | None = None, budget: float | None = None,
+        whole_function: bool = False) -> int:
     """
     One run: ``--at``'s own mutants, the caller-written ``--patch`` and ``--replace`` mutants, or both, on one file;
     or ``--replay`` one recorded mutant; or one session for several functions: every function a diff changed
     (``changed``) or several ``--at``. Every run prints its report (or JSON receipt), writes the receipt to
-    ``receipt`` when given, and records each mutant it planned for ``--replay``. ``undo`` puts the edits of a change
-    back instead (``undo.py``): True for the uncommitted change or ``base``'s, else a commit.
+    ``receipt`` when given, and records each mutant it planned for ``--replay``. With a
+    base, only srcly's own mutants of statements the change touches run, unless ``whole_function``. ``undo``
+    puts the edits of a change back instead (``undo.py``): True for the uncommitted change or ``base``'s, else a commit.
     """
     here = Path.cwd().resolve()
     # Paths the caller gave are the caller's, also when --replay runs from the recorded folder.
@@ -495,7 +498,7 @@ def run(at: str | list[str] | None, cmd: list[str], *, tests: list[str] | None =
     # receipt and the --replay records (lifecycle.py).
     with lifecycle.Lifecycle(result, receipt) as life:
         code = _start(life, result, here, at, cmd, tests, cold, timeout, limit, fmt, list_only, patches, replaces, replay,
-                      jobs, changed, base, max_functions, undo, budget)
+                      jobs, changed, base, max_functions, undo, budget, whole_function)
         life.to("report")
     planned = result.pop("_list", False)
     try:
@@ -520,7 +523,7 @@ def run(at: str | list[str] | None, cmd: list[str], *, tests: list[str] | None =
 
 
 def _start(life, result, here, at, cmd, tests, cold, timeout, limit, fmt, list_only, patches, replaces, replay, jobs,
-           changed, base, max_functions, undo=None, budget=None) -> int:
+           changed, base, max_functions, undo=None, budget=None, whole=False) -> int:
     """The run from its arguments to its last mutant; ``run`` owns its end."""
     ats = [a for a in (at if isinstance(at, list) else [at]) if a]
     if undo and (ats or changed or patches or replaces or replay or limit):
@@ -563,9 +566,9 @@ def _start(life, result, here, at, cmd, tests, cold, timeout, limit, fmt, list_o
     jobs = jobs or default_jobs()
     if many:
         return _run_many(result, ats, changed, base, max_functions, cmd, tests, cold, timeout, limit, fmt, list_only,
-                         jobs, life)
+                         jobs, life, whole)
     return _run(result, at, cmd, tests, cold, timeout, limit, fmt, list_only, patches or [], replaces or [], record,
-                jobs, life, base)
+                jobs, life, base, whole)
 
 
 def _checkout(top: Path) -> dict:
@@ -645,25 +648,72 @@ def _innermost(stmts: list[tuple[int, int]], line: int) -> tuple[int, int]:
 
 
 def _changed_lines(top: Path, merge_base: str, rel: str) -> set[int]:
-    """The lines of ``rel`` (as it is now, uncommitted edits included) that the change added or changed since
-    ``merge_base``; every line of a file Git does not track yet."""
+    """
+    The lines of ``rel`` (as it is now, uncommitted edits included) that the change added or changed since
+    ``merge_base``; every line of a file Git does not track yet. These lines decide which mutants run, so a Git failure
+    stops the run, and nothing in the user's Git setup may change them: a path is a name, never a pattern
+    (``[slug].tsx``), and a file marked ``-diff`` still has lines.
+    """
+    diff = ["-c", "diff.interHunkContext=0", "diff", "-M", "--no-ext-diff", "--no-textconv"]
     try:
-        if not _git(top, "ls-files", "--", rel).strip():
+        if not _git(top, "--literal-pathspecs", "ls-files", "-z", "--", rel):
             return set(range(1, (top / rel).read_bytes().count(b"\n") + 2))
         # A renamed file diffs against its old path, or every line would read as new.
         paths = [rel]
-        for line in _git(top, "diff", "-M", "--name-status", "--no-ext-diff", merge_base).splitlines():
-            parts = line.split("\t")
-            if len(parts) == 3 and parts[0].startswith("R") and parts[2] == rel:
-                paths = [parts[1], rel]
-        out = _git(top, "diff", "-M", "-U0", "--no-color", "--no-ext-diff", merge_base, "--", *paths)
-    except (subprocess.CalledProcessError, OSError):
-        return set()
+        parts = _git(top, *diff, "--name-status", "-z", merge_base).split("\0")
+        i = 0
+        while i < len(parts) - 1:
+            two = parts[i][:1] in ("R", "C")  # status, old path, new path; else status, path
+            if parts[i][:1] == "R" and parts[i + 2] == rel:
+                paths = [parts[i + 1], rel]
+            i += 3 if two else 2
+        out = subprocess.run(["git", "--literal-pathspecs", *diff, "-U0", "--no-color", "--text", merge_base, "--", *paths],
+                             cwd=top, capture_output=True, check=True).stdout.decode("utf-8", errors="replace")
+    except (subprocess.CalledProcessError, OSError) as e:
+        raise SystemExit(f"srcly mutate: git could not say which lines of {rel} the change touches "
+                         f"({_one_line(str(getattr(e, 'stderr', None) or e), 160)})") from None
     lines: set[int] = set()
     for m in re.finditer(r"^@@ -\S+ \+(\d+)(?:,(\d+))? @@", out, re.M):
         a, n = int(m.group(1)), int(m.group(2) if m.group(2) is not None else 1)
         lines.update(range(a, a + n))
     return lines
+
+
+def _scope(own: list, plan, changed: set[int], res: dict, whole: bool, replay: bool = False) -> list:
+    """
+    srcly's own mutants that run, the control always. With a change to limit to (``merge_base`` in ``res``), only those
+    whose statement the change touches; ``whole`` keeps them all. ``res["scope"]`` says what was limited: the changed
+    lines inside the function, those that no mutant sits on, and how many mutants were left out.
+    """
+    if replay:
+        return own
+    if not res.get("merge_base"):
+        res["scope"] = {"mutants": "function", "why": "no base"}
+        return own
+    a, b = plan.lines
+    here = {n for n in changed if a <= n <= b}
+    kept = [m for m in own if m.kind == "control" or whole or changed.intersection(m.stmt)]
+    held = {n for m in own if m.kind != "control" for n in m.stmt}
+    res["scope"] = {"mutants": "function" if whole else "changed lines", "changed_lines": _ranges(here),
+                    "without_mutant": _ranges(here - held), "left_out": len(own) - len(kept)}
+    return kept
+
+
+def _scope_na(t_res: dict, plan) -> tuple[str, str] | None:
+    """``(na_reason, why)`` when the change's scope left a function with mutants none to run: never a pass."""
+    scope = t_res.get("scope") or {}
+    if not scope.get("left_out"):
+        return None
+    rest = f"{_n(scope['left_out'], 'mutant')} on other lines left out (--whole-function runs them)"
+    if not scope["changed_lines"]:
+        return "no-changed-line", (f"the change adds or edits no line of {plan.symbol} (it may only delete lines), so nothing "
+                                   f"was tested; {rest}")
+    return "change-not-mutable", (f"no operator can change the lines of {plan.symbol} that the change touches "
+                                  f"({_spans(scope['changed_lines'])}), so nothing was tested; {rest}")
+
+
+def _spans(ranges: list[list[int]]) -> str:
+    return ", ".join(f"{a}–{b}" if a != b else str(a) for a, b in ranges) or "none"
 
 
 def _merge_base(top: Path, base: str) -> str:
@@ -741,7 +791,7 @@ def _own_spans(own: list, plan, path: Path, src: bytes) -> dict[int, tuple[int, 
 
 
 def _run(result: dict, at, cmd, tests, cold, timeout, limit, fmt, list_only, patches, replaces, record, jobs, life,
-         base=None) -> int:
+         base=None, whole=False) -> int:
     cwd = Path.cwd().resolve()
     top = git_top(cwd)
     if not cwd.is_relative_to(top):
@@ -800,6 +850,13 @@ def _run(result: dict, at, cmd, tests, cold, timeout, limit, fmt, list_only, pat
         return _sid(rel_top, src, m)
 
     own = plan.mutants
+    changed: set[int] = set()
+    if base:
+        merge_base = _merge_base(top, base)
+        changed = _changed_lines(top, merge_base, rel_top)
+        result.update(base=base, merge_base=merge_base, changed_lines=_ranges(changed))
+    if at:
+        own = _scope(own, plan, changed, result, whole, replay=record is not None)
     if specs and not at:
         own = own[:1]  # the control only: the caller named the mutants
     elif limit is not None:
@@ -848,11 +905,7 @@ def _run(result: dict, at, cmd, tests, cold, timeout, limit, fmt, list_only, pat
         result["caller_mutants"] = len(cms)
     if record is not None:
         result["replay"] = record["id"]
-    changed: set[int] = set()
-    if base:
-        merge_base = _merge_base(top, base)
-        changed = _changed_lines(top, merge_base, rel_top)
-        result.update(base=base, merge_base=merge_base, changed_lines=_ranges(changed))
+    stmts = {cm.id: gen.statement_lines(path, src, [(e.start, e.end) for e in cm.edits]) for cm in cms}
     for m in own:
         if plan.start >= 0:
             fn_start[id(m)] = plan.start
@@ -881,6 +934,8 @@ def _run(result: dict, at, cmd, tests, cold, timeout, limit, fmt, list_only, pat
         mid = m.id if cm else sid(m)
         out = asdict(Row(m.kind, m.line, m.old, m.new, "", "", 0.0, mid, None, m.kind if cm else "srcly",
                          m.name if cm else "", groups.get(mid)))
+        lines = {n for s in stmts[m.id] for n in s} if cm else set(m.stmt)
+        _place(out, stmts[m.id][0] if cm else m.stmt, lines, changed if base else None)
         if cm:
             # Each edit's smallest change: a mutant of several hunks shows its first in line, old and new.
             out["edits"] = [dict(zip(("line", "col", "old", "new"), e.key)) for e in m.edits]
@@ -914,6 +969,9 @@ def _run(result: dict, at, cmd, tests, cold, timeout, limit, fmt, list_only, pat
         cands = _from_refs(top, run_dir, path, rel_top, plan, notes, cwd)
 
     if not any(m.kind != "control" for m in ms):
+        if left := _scope_na(result, plan):
+            result.update(tests=[], tests_from="refs", notes=notes, na_reason=left[0])
+            return _finish(result, fmt, na=left[1])
         nested = plan.nested_functions
         where = f"; its branches are in {nested} nested function{'s' if nested != 1 else ''}, mutate one by name" if nested else ""
         result.update(tests=[], tests_from="refs", notes=notes)
@@ -927,7 +985,7 @@ def _run(result: dict, at, cmd, tests, cold, timeout, limit, fmt, list_only, pat
 
     by_id = {(m.id if isinstance(m, caller.CallerMutant) else sid(m)): m
              for m in [*ms, *(c for c in controls.values() if c is not None)]}
-    target = _Target(path, rel_top, shown, plan, ms, spans, controls, row, records, result, fn_start, changed, by_id)
+    target = _Target(path, rel_top, shown, plan, ms, spans, controls, row, records, result, fn_start, by_id)
     return _run_in_copy(top, cwd, run_dir, [target], cmd, itertools.chain([first], cands), cold, timeout, result, notes,
                         fmt, life, jobs)
 
@@ -1022,10 +1080,24 @@ def changed_functions(cwd: Path, base: str | None) -> tuple[list[dict], dict]:
                  "includes_worktree": sel.get("includesWorktree", sel.get("includes_worktree"))}
 
 
-def _own_target(path: Path, top: Path, cwd: Path, plan, limit: int | None, session: dict, ctx: dict) -> _Target:
+def _place(row: dict, stmt, lines: set[int], changed: set[int] | None) -> None:
+    """A row's statement, and with a base whether the change touches it: what the scope and the rank go by."""
+    row["statement"] = min(stmt, default=row["line"])
+    if changed is not None and row["kind"] != "control":
+        row["on_change"] = not changed.isdisjoint(lines)
+
+
+def _own_target(path: Path, top: Path, cwd: Path, plan, limit: int | None, session: dict, ctx: dict,
+                whole: bool = False) -> _Target:
     """A function of a whole-diff run: srcly's own mutants, with the control first."""
     src, rel_top, shown = plan.src, path.relative_to(top).as_posix(), os.path.relpath(path, cwd)
-    own = plan.mutants
+    changed: set[int] = set()
+    res: dict = {}
+    based = bool(session.get("merge_base"))
+    if based:
+        changed = _changed_lines(top, session["merge_base"], rel_top)
+        res.update(base=session["base"], merge_base=session["merge_base"], changed_lines=_ranges(changed))
+    own = _scope(plan.mutants, plan, changed, res, whole)
     if limit is not None:
         own = [m for m in own if m.kind == "control"] + [m for m in own if m.kind != "control"][:limit]
     fn_name = plan.symbol if plan.start >= 0 else None
@@ -1033,6 +1105,7 @@ def _own_target(path: Path, top: Path, cwd: Path, plan, limit: int | None, sessi
 
     def row(m) -> dict:
         out = asdict(Row(m.kind, m.line, m.old, m.new, "", "", 0.0, _sid(rel_top, src, m), None, "srcly", "", fn_name))
+        _place(out, m.stmt, set(m.stmt), changed if based else None)
         if getattr(m, "tags", ()):
             out["tags"], out["tag_why"] = list(m.tags), m.tag_why
         return out
@@ -1047,19 +1120,15 @@ def _own_target(path: Path, top: Path, cwd: Path, plan, limit: int | None, sessi
     res = {"srcly": session["srcly"], "srcly_commit": session.get("srcly_commit"),
            "srcly_dirty": session.get("srcly_dirty"), "checkout": session["checkout"], "file": shown, "symbol": plan.symbol,
            "lines": list(plan.lines), "decision_points": plan.decision_points, "nested_functions": plan.nested_functions,
-           "skipped_markers": plan.skipped, "mutants": sum(1 for m in own if m.kind != "control")}
-    changed: set[int] = set()
-    if session.get("merge_base"):
-        changed = _changed_lines(top, session["merge_base"], rel_top)
-        res.update(base=session["base"], merge_base=session["merge_base"], changed_lines=_ranges(changed))
+           "skipped_markers": plan.skipped, "mutants": sum(1 for m in own if m.kind != "control"), **res}
     fn_start = {id(m): plan.start for m in own} if plan.start >= 0 else {}
     by_id = {_sid(rel_top, src, m): m for m in own}
     return _Target(path, rel_top, shown, plan, own, _own_spans(own, plan, path, src), {}, row, records, res, fn_start,
-                   changed, by_id)
+                   by_id)
 
 
 def _run_many(result: dict, ats: list[str], changed: bool, base: str | None, max_functions: int | None, cmd, tests,
-              cold, timeout, limit, fmt, list_only, jobs, life) -> int:
+              cold, timeout, limit, fmt, list_only, jobs, life, whole=False) -> int:
     """
     One session for several functions: every changed function of a diff (``--changed``), or each ``--at``. One copy,
     one runner start, one baseline (one coverage run for warm pytest), one control per function, and every mutant of
@@ -1087,7 +1156,12 @@ def _run_many(result: dict, ats: list[str], changed: bool, base: str | None, max
                         **{k: ch[k] for k in ("id", "startLine", "endLine") if k in ch}})
 
     if changed:
-        found, which = changed_functions(cwd, base)
+        # From the merge base, as the changed lines are: a function that only the base branch changed is not this change's.
+        found, which = changed_functions(cwd, result.get("merge_base"))
+        if base:
+            which["base"] = base
+        elif which["base_sha"]:
+            result.update(base=which["base"], merge_base=which["base_sha"])
         result["changed"] = {**which, "functions": 0, "skipped": skipped}
         for ch in found:
             picks.append((ch["path"], "", ch))
@@ -1131,7 +1205,7 @@ def _run_many(result: dict, ats: list[str], changed: bool, base: str | None, max
                 skip(ch, shown, name, "same-function", f"{plan.symbol} covers it")
             continue
         seen.add(key)
-        t = _own_target(path, top, cwd, plan, limit, result, ctx)
+        t = _own_target(path, top, cwd, plan, limit, result, ctx, whole)
         if "at" not in ch:
             t.result["changed"] = {k: ch[k] for k in ("id", "startLine", "endLine", "netAdded", "netDeleted", "status")}
         targets.append(t)
@@ -1141,6 +1215,10 @@ def _run_many(result: dict, ats: list[str], changed: bool, base: str | None, max
     live = [t for t in targets if any(m.kind != "control" for m in t.ms)]
     for t in targets:
         if t not in live:
+            if left := _scope_na(t.result, t.plan):
+                t.result["na_reason"] = left[0]
+                _finish(t.result, fmt, na=left[1])
+                continue
             nested = t.plan.nested_functions
             where = (f"; its branches are in {nested} nested function{'s' if nested != 1 else ''}, mutate one by name"
                      if nested else "")
@@ -1158,6 +1236,9 @@ def _run_many(result: dict, ats: list[str], changed: bool, base: str | None, max
         live = [t for t in live if t in keep]
     if changed:
         result["changed"]["functions"] = len(targets)
+    scopes = [t.result["scope"] for t in targets]
+    result["scope"] = ({"mutants": "function", "why": "no base"} if not result.get("merge_base") else
+                       {"mutants": "function" if whole else "changed lines", "left_out": sum(s["left_out"] for s in scopes)})
     result["functions"] = [t.result for t in targets]
     result["notes"] = notes
     # Every planned mutant gets a --replay record however the run ends (#844); a list-only run saves none.
@@ -1206,6 +1287,8 @@ NA_TEXT = {
     "control-timeout": "{n}: the control timed out, so srcly cannot tell whether the tests reach it",
     "control-not-a-kill": "{n}: the control run did not count, so srcly cannot tell whether the tests reach it",
     "no-mutation-sites": "{n}: no code to mutate, so nothing was tested",
+    "change-not-mutable": "{n}: no operator can change the lines the change touches, so nothing was tested",
+    "no-changed-line": "{n}: the change adds or edits no line of it (it may only delete lines), so nothing was tested",
 }
 
 
@@ -1311,7 +1394,6 @@ class _Target:
     records: object  # rows -> the --replay records
     result: dict
     fn_start: dict = field(default_factory=dict)  # mutant -> first byte of its function, for kill evidence
-    changed: set = field(default_factory=set)  # lines the change added or changed (--base)
     by_id: dict = field(default_factory=dict)  # mutant ID -> mutant
 
 
@@ -1862,7 +1944,7 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
             if merge_base:
                 result["touched_tests"] = sorted(runner.touched)
         _judge(rows, covering, bool(merge_base))
-        _rank(rows, t.by_id, t.spans, t.changed)
+        _rank(rows, t.by_id)
 
     def na_all(na: str) -> int:
         """The whole session is N/A (the tests failed before any mutant): every function's receipt says why."""
@@ -2129,24 +2211,20 @@ def _judge(rows: list[dict], covering, claims: bool) -> None:
 GUARD = "a guard that returns or raises"
 
 
-def _rank(rows: list[dict], by_id: dict, spans: dict, changed: set[int]) -> None:
+def _rank(rows: list[dict], by_id: dict) -> None:
     """
     Order the survivors by stated reasons, no score (R15): leads (untagged) before low-signal ones (tagged); within
-    each, on a line the change added or changed, then a mutant the caller wrote (a defense the change claims), then
+    each, in a statement the change touches (``on_change``), then a mutant the caller wrote (a defense the change claims), then
     one in a guard that returns or raises; ties keep the plan's order.
     """
     surv = [r for r in rows if r["kind"] != "control" and r["outcome"] == "survived"]
     keys = []
     for i, r in enumerate(surv):
         m = by_id.get(r["id"])
-        # The mutant's own lines (each edit's, for one you wrote), not the statement coverage widens it to: a mutant on
-        # an `if` line is not on the change because the change edited the block under it.
-        own = [(e["line"], e["line"] + e["old"].count("\n")) for e in r.get("edits") or []] or [
-            (r["line"], r["line"] + r["old"].count("\n"))]
         reasons = []
-        on = bool(changed) and any(a in changed for lo, hi in own for a in range(lo, hi + 1))
+        on = r.get("on_change", False)
         if on:
-            reasons.append("on a line the change added or changed")
+            reasons.append("in a statement the change touches")
         if r["source"] != "srcly":
             reasons.append("a mutant you wrote: a defense the change claims")
         guard = getattr(m, "guard", False) or r["kind"] == "drop-guard"
@@ -2187,14 +2265,12 @@ def _finish(result: dict, fmt: str, na: str | None = None) -> int:
 
 
 def _lead(file: str, r: dict) -> str:
-    name = f" {r['name']}" if r.get("name") else ""
-    ident = f" [{r['id']}]" if r.get("id") else ""
-    return (f'{file}:{r["line"]} {r["outcome"]} {r["kind"]}{name} "{_one_line(r["old"])}" → "{_one_line(r["new"])}"'
-            f"{ident}")
+    return f"{file}:{r['line']} {r['outcome']} {_edit(r)}"
+
 
 
 def _format_plan(res: dict) -> str:
-    out = [_head(res), ""]
+    out = [_head(res), *_scope_line(res), ""]
     for m in res["planned"]:
         name = f" {m['name']}" if m.get("name") else ""
         tags = f" (low signal: {', '.join(m['tags'])})" if m.get("tags") else ""
@@ -2238,23 +2314,45 @@ def _format_many(res: dict, planned: bool = False) -> str:
         if s["reason"] in left:
             continue
         out.append(f"Skipped {s['file']}:{s['symbol']}: {s['why']}")
+    out += _scope_line(res)
     if not planned:
         # The diff's base and merge base are per function (each has its own changed lines and "Change:" line below);
         # the session's lines are only how the run went, and `_format` reads changed_lines whenever `base` is there.
         session = {k: v for k, v in res.items()
-                   if k not in ("functions", "rows", "counts", "control", "base", "merge_base")}
+                   if k not in ("functions", "rows", "counts", "control", "base", "merge_base", "scope")}
         session.update(nested_functions=0, skipped_markers={}, lines=[0, 0], file="", symbol="", decision_points=0,
                        mutants=0)
         lines = _format(session | {"rows": [], "counts": res["counts"]}).splitlines()
         # Keep the session's own lines: tests, runner, warm session, notes and N/A; not the empty head or counts.
         out += [line for line in lines[1:] if line.startswith(("Tests", "Ran ", "Runner", "Warm", "Note", "N/A"))]
-        c = res["counts"]
-        out.append(f"{_n(sum(c.values()), 'mutant')}: {c['killed']} killed, {c['survived']} survived, "
-                   f"{c['timeout']} timed out, {c['not-a-kill']} not a kill.")
+        # A function with no result is never left to a count: each is named with its reason.
+        na: dict[str, list[str]] = {}
+        for f in fns:
+            if "na" in f and "na" not in res:
+                na.setdefault(f.get("na_reason") or f["na"], []).append(f"{f['file']}:{f['symbol']}")
+        for reason, at in na.items():
+            out.append(f"N/A, {NA_TEXT.get(reason, '{n}: ' + reason).format(n=_n(len(at), 'function'))}: {', '.join(at)}")
+        out += ["", *_outcomes(fns, res)]
+        return "\n".join(out)
     for f in fns:
-        own = {k: v for k, v in f.items() if k not in SESSION_FIELDS and k not in ("srcly", "srcly_commit", "srcly_dirty")}
-        out += ["", _format_plan(own) if planned else _format(own)]
+        out += ["", _format_plan(f)]
     return "\n".join(out)
+
+
+def _scope_line(res: dict) -> list[str]:
+    """Which mutants the run limited itself to, and how many it left out."""
+    scope = res.get("scope")
+    if not scope:
+        return []
+    if scope.get("why"):
+        return ["Scope: whole functions; with no --base there is no change to limit the mutants to"]
+    since = f"since {res['base']} ({res['merge_base'][:12]})"
+    if scope["mutants"] == "function":
+        return [f"Scope: whole functions (--whole-function); the change is {since}"]
+    out = [f"Scope: statements changed {since}; {_n(scope['left_out'], 'mutant')} on other lines left out (--whole-function runs them)"]
+    if scope.get("without_mutant"):
+        out.append(f"Changed lines with no mutant: {_spans(scope['without_mutant'])}")
+    return out
 
 
 def _build_line(res: dict) -> str | None:
@@ -2270,6 +2368,7 @@ def _format(res: dict) -> str:
     out = [_head(res)]
     if line := _build_line(res):
         out.append(line)
+    out += _scope_line(res)
     for t in res.get("tried", []):
         said = ("the control survived", "none of them fails when it throws") if t["control"] == "survived" else \
             (f"the control {OUTCOME_TEXT.get(t['control'], t['control'])}", "whether they reach it is unknown")
@@ -2297,14 +2396,13 @@ def _format(res: dict) -> str:
     if "base" in res:
         touched = res.get("touched_tests")
         out.append(f"Change: since {res['base']} ({res['merge_base'][:12]}), lines "
-                   f"{', '.join(f'{a}–{b}' if a != b else str(a) for a, b in res['changed_lines']) or 'none'} of this file"
+                   f"{_spans(res['changed_lines'])} of this file"
                    + (f"; {_n(len(touched), 'test')} it touched" if touched is not None else ""))
     for note in res.get("notes", []):
         out.append(f"Note: {note}")
     if "na" in res:
         out += ["", f"N/A: {res['na']}"]
         return "\n".join(out)
-    rows = res["rows"]
     control = res.get("control")
     if control:
         out.append(f"Control: killed ({_one_line(control['why'], 100)}); the tests run this function.")
@@ -2312,56 +2410,79 @@ def _format(res: dict) -> str:
         ran = ("the tests run it" if c["outcome"] == "killed" else
                f"{'no test fails when it throws' if c['outcome'] == 'survived' else 'whether the tests run it is unknown'}: its mutants are not a kill")
         out.append(f"Control of {c['function']}: {c['outcome']} ({_one_line(c['why'], 80)}); {ran}.")
+    return "\n".join(out + ["", *_outcomes([res], res)])
+
+
+FULL = 15  # statements whose survivors the report prints in full; each other statement gets one line
+
+
+def _outcomes(fns: list[dict], res: dict) -> list[str]:
+    """
+    What the mutants of a run did, for the reader who has to act on it: the counts, then each statement with a survivor,
+    leads first. A killed mutant srcly made is only counted; one the caller wrote is what the run was for, so it has a
+    line. The receipt holds every row.
+    """
     c = res["counts"]
-    out += ["", f"{_n(sum(c.values()), 'mutant')}: {c['killed']} killed, {c['survived']} survived, {c['timeout']} timed out, "
-                f"{c['not-a-kill']} not a kill."]
-    if res.get("weak_kills") or "leads" in res and res["leads"] != c["survived"]:
-        out.append(f"{_n(res.get('leads', c['survived']), 'lead')} ({c['survived'] - res.get('leads', c['survived'])} "
-                   f"low-signal survivors listed last); {_n(res.get('weak_kills', 0), 'weak kill')} (no test that runs "
-                   f"the line checked the result: coverage, not a check).")
-    groups = [
-        ("killed", "Killed (the tests that failed):"),
-        ("survived", "Survivors: leads, not bugs. A survivor can be equivalent (no caller tells it apart) or move only an exact threshold."),
-        ("timeout", "Timed out (detected, listed apart):"),
-        ("not-a-kill", "Not a kill (the tests did not load or did not run):"),
-    ]
-    for outcome, title in groups:
-        hits = [r for r in rows if r["outcome"] == outcome and r["kind"] != "control"]
-        if outcome == "survived" and any("rank" in r for r in hits):
-            hits.sort(key=lambda r: r.get("rank", 0))
-            low = [r for r in hits if not r.get("lead", True)]
-            hits = [r for r in hits if r.get("lead", True)]
-            if not hits and low:
-                out += ["", title, "(none untagged)"]
-        else:
-            low = []
-        if hits:
-            out += ["", title]
-            for r in hits:
-                if outcome == "killed":
-                    failed = r.get("failed") or []
-                    why = (f": {', '.join(failed[:3])}" + (f" and {len(failed) - 3} more" if len(failed) > 3 else "")
-                           if failed else f" ({_one_line(r['why'], 80)})")
-                    if r.get("strength") == "weak":
-                        why += " (weak kill: " + ", ".join(sorted({e["kind"] for e in r["evidence"]
-                                                                    if not e.get("after_failure")})) + ")"
-                    elif r.get("claimed"):
-                        why += " (claimed: a test the change touched checked it)"
-                elif outcome == "survived" and r.get("coverage") == "none":
-                    why = f" ({_one_line(r['why'], 80)})"
-                elif outcome == "survived" and r.get("warm") == "survived":
-                    why = f" (warm and cold: {_one_line(r['why'], 60)})"
-                else:
-                    why = f" ({_one_line(r['why'], 80)})" if outcome != "timeout" else ""
-                if r.get("rank_reasons"):
-                    why += f"; ranked: {'; '.join(r['rank_reasons'])}"
-                out.append(_lead(res["file"], r) + why)
-        if low:
-            counts = res.get("tag_counts", {})
-            out += ["", "Low signal (tagged: a log, a message, a fallback; ranked below every lead, never dropped; "
-                        "k of n is how many mutants of that tag the tests killed):"]
-            for r in low:
-                tagged = ", ".join(f"{t} {counts[t]['killed']} of {sum(counts[t].values())} killed" if t in counts else t
-                                   for t in r["tags"])
-                out.append(_lead(res["file"], r) + f" ({tagged}: {_one_line(r.get('tag_why', ''), 80)})")
-    return "\n".join(out)
+    out = [f"{_n(sum(c.values()), 'mutant')}: {c['killed']} killed, {c['survived']} survived, {c['timeout']} timed out, "
+           f"{c['not-a-kill']} not a kill."]
+    rows = [(f, r) for f in fns for r in f.get("rows", []) if r["kind"] != "control"]
+    asked = [(f, r) for f, r in rows if r["outcome"] == "killed" and (r["source"] != "srcly" or res.get("replay"))]
+    if asked:
+        out += ["", "Killed (the tests that failed):"]
+        for f, r in asked:
+            failed = r.get("failed") or []
+            why = (f": {', '.join(failed[:3])}" + (f" and {len(failed) - 3} more" if len(failed) > 3 else "") if failed
+                   else f" ({_one_line(r['why'], 80)})")
+            if r.get("strength") == "weak":
+                why += f" (weak kill: {_weak(r)})"
+            elif r.get("claimed"):
+                why += " (claimed: a test the change touched checked it)"
+            out.append(_lead(f["file"], r) + why)
+    groups: dict[tuple, list[dict]] = {}
+    for i, (f, r) in sorted(enumerate((f, r) for f, r in rows if r["outcome"] == "survived"),
+                            key=lambda x: (not x[1][1].get("lead", True), x[1][1].get("rank", 0), x[0])):
+        groups.setdefault((f["file"], r.get("statement") or r["line"]), []).append(r)
+    if groups:
+        low = c["survived"] - res.get("leads", c["survived"])
+        out += ["", f"Survivors in {_n(len(groups), 'statement')}: leads, not bugs. A survivor can be equivalent (no caller "
+                    "tells it apart) or move only an exact threshold."
+                    + (f" {low} low signal (a log, a message, a fallback), listed last." if low else "")]
+    for i, ((file, line), hits) in enumerate(groups.items()):
+        fn = hits[0].get("function")
+        where = f"{file}:{line}" + (f" in {re.sub(r'@[0-9]+$', '', fn)}" if fn else "")
+        if i == FULL:
+            out.append(f"{_n(len(groups) - FULL, 'more statement')}, one line each (--format json or --receipt has every mutant):")
+        if i >= FULL:
+            out.append(f"{where}: {_n(len(hits), 'survivor')}, first {hits[0]['kind']} [{hits[0]['id']}]")
+            continue
+        out.append(where)
+        for r in hits:
+            marks = [f"line {r['line']}"] if r["line"] != line else []
+            if r.get("coverage") == "none":
+                marks.append("no test runs it")
+            if r.get("tags"):
+                marks.append(f"low signal: {', '.join(r['tags'])}")
+            out.append(f"  {_edit(r)}" + (f" ({'; '.join(marks)})" if marks else ""))
+    weak = [(f, r) for f, r in rows if r.get("strength") == "weak" and (f, r) not in asked]
+    for title, hits, why in (
+        ("weak kill", weak, _weak),
+        ("timed out", [(f, r) for f, r in rows if r["outcome"] == "timeout"], lambda r: ""),
+        ("not a kill", [(f, r) for f, r in rows if r["outcome"] == "not-a-kill"], lambda r: _one_line(r["why"], 100)),
+    ):
+        by: dict[str, list[str]] = {}
+        for f, r in hits:
+            by.setdefault(why(r), []).append(f"{f['file']}:{r['line']} [{r['id']}]")
+        for reason, at in by.items():
+            said = {"weak kill": f"no test that runs the line checked the result ({reason})",
+                    "timed out": "detected, listed apart"}.get(title, reason)
+            out += ["", f"{len(at)} {title}{'s' if title == 'weak kill' and len(at) != 1 else ''}, {said}: {_some(at, FULL)}"]
+    return out
+
+
+def _weak(r: dict) -> str:
+    return ", ".join(sorted({e["kind"] for e in r["evidence"] if not e.get("after_failure")}))
+
+
+def _edit(r: dict) -> str:
+    name = f" {r['name']}" if r.get("name") else ""
+    return f'{r["kind"]}{name} "{_one_line(r["old"])}" → "{_one_line(r["new"])}" [{r["id"]}]'

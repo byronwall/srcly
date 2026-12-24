@@ -108,6 +108,7 @@ class Mutant:
     tags: tuple[str, ...] = ()
     tag_why: str = ""
     guard: bool = False  # in the condition of a guard that returns, raises, continues or breaks
+    stmt: tuple[int, ...] = ()  # its statement's own lines (`Units`): in scope when the change touches one of them
 
     def apply(self, src: bytes) -> bytes:
         return src[: self.start] + self.new.encode() + src[self.end :]
@@ -839,7 +840,8 @@ def plan(path: Path, symbol: str, shown: str | None = None, start: int | None = 
 
     out.sort(key=lambda m: (ORDER[m.kind], m.start, m.new))
     defs = _defs(root, py)
-    out = [_tagged(m, root, py, defs) for m in out]
+    units = Units(root)
+    out = [replace(_tagged(m, root, py, defs), stmt=units.lines(m.start, m.end)) for m in out]
     control = _control(fn, src, py)
     return Plan(
         path=shown,
@@ -853,6 +855,56 @@ def plan(path: Path, symbol: str, shown: str | None = None, start: int | None = 
         skipped=skipped,
         start=fn.start_byte,
     )
+
+
+# What a mutant belongs to: a statement, or the part of one that a reader takes as a line of its own (an `elif`, an
+# expression-bodied arrow in a table of handlers, a `{...}` in JSX). Blocks are units so that a brace is not the header's.
+UNIT_ENDS = ("_statement", "_declaration", "_definition")
+UNIT_NODES = FN | frozenset({
+    "elif_clause", "else_clause", "except_clause", "except_group_clause", "finally_clause", "catch_clause", "case_clause",
+    "switch_case", "switch_default", "block", "statement_block", "class_body", "switch_body", "jsx_element",
+    "jsx_self_closing_element", "jsx_fragment", "jsx_expression",
+})
+
+
+class Units:
+    """
+    Each statement's own lines: those that hold a token of the statement and not of a statement inside it. So an `if`
+    owns its condition's lines, however many, and none of its body's.
+    """
+
+    def __init__(self, root) -> None:
+        self.root, self.src = root, root.text
+        self.rows: dict[int, set[int]] = {}
+        stack = [(root, root.id)]
+        while stack:
+            n, unit = stack.pop()
+            if self.is_unit(n):
+                unit = n.id
+            if n.children:
+                stack.extend((c, unit) for c in n.children)
+            elif n.type != "comment":
+                self.rows.setdefault(unit, set()).update(range(n.start_point.row + 1, n.end_point.row + 2))
+
+    @staticmethod
+    def is_unit(n) -> bool:
+        return n.is_named and (n.type in UNIT_NODES or n.type.endswith(UNIT_ENDS))
+
+    def lines(self, start: int, end: int) -> tuple[int, ...]:
+        """The own lines of the statement around bytes ``start`` to ``end``, and those bytes' lines."""
+        n = self.root.descendant_for_byte_range(start, max(start, end - 1))
+        first = self.src.count(b"\n", 0, start) + 1
+        text = range(first, first + self.src.count(b"\n", start, end) + 1)
+        while n is not None and not self.is_unit(n):
+            n = n.parent
+        return tuple(sorted({*(self.rows.get(n.id, ()) if n is not None else ()), *text}))
+
+
+def statement_lines(path: Path, src: bytes, spans: list[tuple[int, int]]) -> list[tuple[int, ...]]:
+    """The own lines of the statement around each byte span: a caller-written mutant's, as ``Mutant.stmt`` is."""
+    lang = language(path)
+    units = Units(_parse(path, src, lang)) if lang and spans else None
+    return [units.lines(a, b) if units else () for a, b in spans]
 
 
 # --- low-signal tags ----------------------------------------------------------------------------------------------
