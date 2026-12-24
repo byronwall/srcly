@@ -14,9 +14,9 @@ from app.services.scan_workers import (
     cancel_all_scans,
     run_file_analyses,
     track_scan,
+    warm_up,
 )
-from scan_worker_boot_helpers import fake_boot_analyze
-from scan_worker_helpers import fake_analyze
+from scan_worker_helpers import broken_boot, fake_analyze, slow_boot
 
 
 def _paths(tmp_path: Path, *names: str) -> list[str]:
@@ -40,7 +40,7 @@ def test_pool_returns_results_and_reports_errors(tmp_path: Path) -> None:
         timeout_seconds=10,
         max_workers=2,
         analyze_fn=fake_analyze,
-        on_file_done=lambda completed, total, path, failure: done.append((completed, path, failure)),
+        on_file_done=lambda completed, total, path, result, failure: done.append((completed, path, failure)),
     )
 
     assert sorted(path for path, _ in outcome.results) == sorted([files[0], files[2]])
@@ -72,6 +72,30 @@ def test_pool_survives_worker_crash(tmp_path: Path) -> None:
     _assert_no_live_workers()
 
 
+def test_a_crash_is_blamed_on_the_file_the_worker_was_on(tmp_path: Path) -> None:
+    """The worker is already dead when the next file is queued to it: that file did not crash."""
+    files = _paths(tmp_path, "a.py", "crash.py", "b.py", "c.py")
+
+    outcome = run_file_analyses(
+        files, timeout_seconds=10, max_workers=1, analyze_fn=fake_analyze,
+        on_file_start=lambda index, total, path: time.sleep(0.3) if path == files[1] else None,
+    )
+
+    assert [(f.path, f.reason) for f in outcome.failures] == [(files[1], "crash")]
+    assert [path for path, _ in outcome.results] == [files[0], files[2], files[3]]
+
+
+def test_pool_spawns_workers_where_no_fork_server_can_start(monkeypatch, tmp_path: Path) -> None:
+    """Codex's sandbox refuses the fork server's Unix socket."""
+    def refused():
+        raise PermissionError(1, "Operation not permitted")
+
+    monkeypatch.setattr("multiprocessing.forkserver.ensure_running", refused)
+    assert warm_up().get_start_method() == "spawn"
+    outcome = run_file_analyses(_paths(tmp_path, "a.py"), timeout_seconds=10, max_workers=1, analyze_fn=fake_analyze)
+    assert len(outcome.results) == 1
+
+
 def test_pool_reuses_and_recycles_workers(tmp_path: Path) -> None:
     files = _paths(tmp_path, *(f"f{i}.py" for i in range(6)))
 
@@ -97,7 +121,7 @@ def test_pool_cancel_stops_promptly_and_cleans_up(tmp_path: Path) -> None:
     files = _paths(tmp_path, *(f"slow{i}.py" for i in range(20)))
     token = CancelToken()
 
-    def cancel_after_first(completed, total, path, failure) -> None:
+    def cancel_after_first(completed, total, path, result, failure) -> None:
         token.cancel()
 
     started = time.monotonic()
@@ -223,23 +247,21 @@ def test_pool_returns_results_larger_than_pipe_buffer(tmp_path: Path) -> None:
     assert len(outcome.results[0][1]["payload"]) == 1024 * 1024
 
 
-def test_worker_startup_does_not_count_against_timeout(monkeypatch, tmp_path: Path) -> None:
+def test_worker_startup_does_not_count_against_timeout(tmp_path: Path) -> None:
     """
     The timeout clock starts only once a worker has booted. Spawning a fresh
     interpreter and importing the analyzers can take longer than a short
     timeout; that must not fail the first file a (replacement) worker gets.
     """
-    monkeypatch.setenv("SRCLY_TEST_BOOT", "slow")
     files = _paths(tmp_path, "hang.py", "a.py", "b.py")
-    outcome = run_file_analyses(files, timeout_seconds=0.3, max_workers=1, analyze_fn=fake_boot_analyze)
+    outcome = run_file_analyses(files, timeout_seconds=0.3, max_workers=1, analyze_fn=fake_analyze, worker_init=(slow_boot, ()))
     assert [(Path(f.path).name, f.reason) for f in outcome.failures] == [("hang.py", "timeout")]
     assert sorted(Path(path).name for path, _ in outcome.results) == ["a.py", "b.py"]
 
 
-def test_pool_gives_up_when_workers_cannot_start(monkeypatch, tmp_path: Path) -> None:
-    monkeypatch.setenv("SRCLY_TEST_BOOT", "broken")
+def test_pool_gives_up_when_workers_cannot_start(tmp_path: Path) -> None:
     with pytest.raises(RuntimeError, match="during startup"):
         run_file_analyses(
-            _paths(tmp_path, "a.py"), timeout_seconds=5, max_workers=1, analyze_fn=fake_boot_analyze
+            _paths(tmp_path, "a.py"), timeout_seconds=5, max_workers=1, analyze_fn=fake_analyze, worker_init=(broken_boot, ())
         )
     _assert_no_live_workers()

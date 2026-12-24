@@ -196,14 +196,15 @@ def test_real_scan_job_end_to_end(fresh_manager, tmp_path: Path) -> None:
     (tmp_path / "a.py").write_text("def f(x):\n    return x\n")
     (tmp_path / "b.ts").write_text("export const y = 1;\n")
     (tmp_path / "c.js").write_text("export const z = 1;\n")
+    # Listed, then found minified by a worker: not one of the files the progress counts.
+    (tmp_path / "bundle.js").write_text("x" * 5000)
 
     job = fresh_manager.start(tmp_path)
 
     assert job.wait(60)
     snapshot = job.snapshot()
     assert snapshot["phase"] == "complete", snapshot
-    assert snapshot["files_total"] == 3
-    assert snapshot["files_done"] == 3
+    assert (snapshot["files_discovered"], snapshot["files_total"], snapshot["files_done"]) == (3, 3, 3)
     assert sorted(child["name"] for child in json.loads(job.result)["children"]) == ["a.py", "b.ts", "c.js"]
     # #876: with no data-flow run, the TS file's data-flow metrics are N/A with how to get them; others get none.
     tree = json.loads(job.result_json_overlaid(None))
