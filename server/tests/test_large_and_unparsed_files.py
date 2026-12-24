@@ -66,17 +66,18 @@ def test_file_with_lizard_reader_still_uses_lizard(monkeypatch, tmp_path: Path) 
 
 
 @pytest.mark.parametrize("levels", [200, 201, 254, 3000])
-def test_deeply_nested_file_does_not_stop_the_scan(tmp_path: Path, levels: int) -> None:
+def test_deeply_nested_file_does_not_stop_the_scan(monkeypatch, tmp_path: Path, levels: int) -> None:
+    monkeypatch.setattr(analysis, "MAX_ANALYSIS_WORKERS", 1)  # one worker reads deep.ts, then small.ts
     root = tmp_path / "repo"
     root.mkdir()
     (root / "deep.ts").write_text("".join(f"function f{i}(){{" for i in range(levels)) + "}" * levels + "\n")
-    (root / "small.py").write_text("def f(): return 1\n")
+    (root / "small.ts").write_text("function f() { return 1; }\n")
     out = tmp_path / "scan.json"
 
     write_scan(root, out)
 
     files = {f["name"]: f["metrics"] for f in json.loads(out.read_text())["children"]}
-    assert files["small.py"]["function_count"] == 1
+    assert (files["small.ts"]["function_count"], files["small.ts"]["analysis_error"]) == (1, "")
     assert files["deep.ts"]["function_count"] == levels  # every function counts, also the ones that are not listed
     assert files["deep.ts"]["analysis_status"] == "ok"
     hidden = levels - 200
