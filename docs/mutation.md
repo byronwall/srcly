@@ -30,10 +30,10 @@ With the same `--tests`, each function's verdicts equal those of a run of its ow
 
 With a base (`--base`, or the one `--changed` finds for the branch), srcly plans and runs its own mutants only on statements the change touches. On 146 saved runs, 67% of the survivors were on other lines, and reviewers wrote a test for about 0.7% of those.
 
-- A mutant is in scope when the change adds or edits one of its statement's own lines. A statement owns the lines that hold its own text, not those of a statement inside it: every line of a long condition counts for the `if`, and no line of its body does. So `a || b` runs when the change edits `c === d` two lines below it in the same condition. An `elif`, a one-line arrow in a table of handlers and a `{...}` in JSX count as statements.
+- A mutant is in scope when the change adds or edits one of its statement's own lines, or deletes one of them (an operand of a long condition, the last call of a chain, its `else`). A statement owns the lines that hold its own text, not those of a statement inside it: every line of a long condition counts for the `if`, and no line of its body does. So `a || b` runs when the change edits `c === d` two lines below it in the same condition. An `elif`, a one-line arrow in a table of handlers and a `{...}` in JSX count as statements. `delete-call` removes a whole call, so a change anywhere in that call, a callback's body too, puts it in scope.
 - `--whole-function` runs every mutant of each function, as a run with no base does. The report's `Scope` line says which of these ran, and how many mutants were left out.
 - Mutants you write (`--patch`, `--replace`) and `--replay` always run.
-- A function whose changed lines hold no mutant is N/A, never a pass: `change-not-mutable` when no operator can change those lines, `no-changed-line` when the change only deletes lines in it (a deleted line has no mutant; `--whole-function` tests what is left).
+- A function whose changed lines hold no mutant is N/A, never a pass: `change-not-mutable` when no operator can change those lines, `no-changed-line` when the change only deletes whole statements in it (a deleted line has no mutant; `--whole-function` tests what is left).
 - The lines come from `git diff` against the merge base, uncommitted edits included. When Git cannot give them, the run stops.
 
 ## The report

@@ -647,17 +647,35 @@ def _innermost(stmts: list[tuple[int, int]], line: int) -> tuple[int, int]:
     return min(holding, key=lambda s: s[1] - s[0]) if holding else (line, line)
 
 
-def _changed_lines(top: Path, merge_base: str, rel: str) -> set[int]:
+@dataclass
+class Change:
+    """What the change did to one file, in the lines the file has now."""
+
+    lines: set[int] = field(default_factory=set)  # added or edited
+    outlived: set[int] = field(default_factory=set)  # what is left of each statement that lost a line (`gen.outlived`)
+    gaps: set[int] = field(default_factory=set)  # the line after each place it only deleted at
+
+    def touches(self, stmt) -> bool:
+        """
+        Whether it adds or edits a line of the statement that owns the lines ``stmt``, or deleted one of that statement's
+        (an operand of a long condition, the last call of a chain, its `else`), or a line between two of them (in the body of
+        a callback, for `delete-call`). A statement deleted from between two others touches neither.
+        """
+        return (not (self.lines.isdisjoint(stmt) and self.outlived.isdisjoint(stmt))
+                or any(n in stmt and n - 1 in stmt for n in self.gaps))
+
+
+def _change(top: Path, merge_base: str, rel: str) -> Change:
     """
-    The lines of ``rel`` (as it is now, uncommitted edits included) that the change added or changed since
-    ``merge_base``; every line of a file Git does not track yet. These lines decide which mutants run, so a Git failure
+    What the change did to ``rel`` (as it is now, uncommitted edits included) since ``merge_base``; every line of a file
+    Git does not track yet is new. This decides which mutants run, so a Git failure
     stops the run, and nothing in the user's Git setup may change them: a path is a name, never a pattern
     (``[slug].tsx``), and a file marked ``-diff`` still has lines.
     """
     diff = ["-c", "diff.interHunkContext=0", "diff", "-M", "--no-ext-diff", "--no-textconv"]
     try:
         if not _git(top, "--literal-pathspecs", "ls-files", "-z", "--", rel):
-            return set(range(1, (top / rel).read_bytes().count(b"\n") + 2))
+            return Change(set(range(1, (top / rel).read_bytes().count(b"\n") + 2)))
         # A renamed file diffs against its old path, or every line would read as new.
         paths = [rel]
         parts = _git(top, *diff, "--name-status", "-z", merge_base).split("\0")
@@ -669,17 +687,28 @@ def _changed_lines(top: Path, merge_base: str, rel: str) -> set[int]:
             i += 3 if two else 2
         out = subprocess.run(["git", "--literal-pathspecs", *diff, "-U0", "--no-color", "--text", merge_base, "--", *paths],
                              cwd=top, capture_output=True, check=True).stdout.decode("utf-8", errors="replace")
+        # Only a file with a deleted line had a text to delete it from.
+        before = subprocess.run(["git", "cat-file", "blob", f"{merge_base}:{paths[0]}"], cwd=top, capture_output=True,
+                                check=True).stdout if re.search(r"^@@ -\d+(,[1-9]\d*)? ", out, re.M) else b""
     except (subprocess.CalledProcessError, OSError) as e:
         raise SystemExit(f"srcly mutate: git could not say which lines of {rel} the change touches "
                          f"({_one_line(str(getattr(e, 'stderr', None) or e), 160)})") from None
-    lines: set[int] = set()
-    for m in re.finditer(r"^@@ -\S+ \+(\d+)(?:,(\d+))? @@", out, re.M):
-        a, n = int(m.group(1)), int(m.group(2) if m.group(2) is not None else 1)
-        lines.update(range(a, a + n))
-    return lines
+    got, gone, moved = Change(), set(), []
+    for m in re.finditer(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@", out, re.M):
+        old, k, new, n = (int(x) if x is not None else 1 for x in m.groups())
+        got.lines.update(range(new, new + n))
+        gone.update(range(old, old + k))
+        if not n:
+            got.gaps.add(new + 1)
+        moved.append((old + k if k else old + 1, new + n if n else new + 1))  # the first line after the hunk, then and now
+    if gone:
+        for line in gen.outlived(top / rel, before, gone):
+            then, now = next(((a, b) for a, b in reversed(moved) if a <= line), (0, 0))
+            got.outlived.add(line - then + now)
+    return got
 
 
-def _scope(own: list, plan, changed: set[int], res: dict, whole: bool, replay: bool = False) -> list:
+def _scope(own: list, plan, change: Change, res: dict, whole: bool, replay: bool = False) -> list:
     """
     srcly's own mutants that run, the control always. With a change to limit to (``merge_base`` in ``res``), only those
     whose statement the change touches; ``whole`` keeps them all. ``res["scope"]`` says what was limited: the changed
@@ -691,8 +720,8 @@ def _scope(own: list, plan, changed: set[int], res: dict, whole: bool, replay: b
         res["scope"] = {"mutants": "function", "why": "no base"}
         return own
     a, b = plan.lines
-    here = {n for n in changed if a <= n <= b}
-    kept = [m for m in own if m.kind == "control" or whole or changed.intersection(m.stmt)]
+    here = {n for n in change.lines if a <= n <= b}
+    kept = [m for m in own if m.kind == "control" or whole or change.touches(m.stmt)]
     held = {n for m in own if m.kind != "control" for n in m.stmt}
     res["scope"] = {"mutants": "function" if whole else "changed lines", "changed_lines": _ranges(here),
                     "without_mutant": _ranges(here - held), "left_out": len(own) - len(kept)}
@@ -850,13 +879,13 @@ def _run(result: dict, at, cmd, tests, cold, timeout, limit, fmt, list_only, pat
         return _sid(rel_top, src, m)
 
     own = plan.mutants
-    changed: set[int] = set()
+    change = Change()
     if base:
         merge_base = _merge_base(top, base)
-        changed = _changed_lines(top, merge_base, rel_top)
-        result.update(base=base, merge_base=merge_base, changed_lines=_ranges(changed))
+        change = _change(top, merge_base, rel_top)
+        result.update(base=base, merge_base=merge_base, changed_lines=_ranges(change.lines))
     if at:
-        own = _scope(own, plan, changed, result, whole, replay=record is not None)
+        own = _scope(own, plan, change, result, whole, replay=record is not None)
     if specs and not at:
         own = own[:1]  # the control only: the caller named the mutants
     elif limit is not None:
@@ -934,8 +963,7 @@ def _run(result: dict, at, cmd, tests, cold, timeout, limit, fmt, list_only, pat
         mid = m.id if cm else sid(m)
         out = asdict(Row(m.kind, m.line, m.old, m.new, "", "", 0.0, mid, None, m.kind if cm else "srcly",
                          m.name if cm else "", groups.get(mid)))
-        lines = {n for s in stmts[m.id] for n in s} if cm else set(m.stmt)
-        _place(out, stmts[m.id][0] if cm else m.stmt, lines, changed if base else None)
+        _place(out, stmts[m.id] if cm else [m.stmt], change if base else None)
         if cm:
             # Each edit's smallest change: a mutant of several hunks shows its first in line, old and new.
             out["edits"] = [dict(zip(("line", "col", "old", "new"), e.key)) for e in m.edits]
@@ -1080,24 +1108,24 @@ def changed_functions(cwd: Path, base: str | None) -> tuple[list[dict], dict]:
                  "includes_worktree": sel.get("includesWorktree", sel.get("includes_worktree"))}
 
 
-def _place(row: dict, stmt, lines: set[int], changed: set[int] | None) -> None:
+def _place(row: dict, stmts: list, change: Change | None) -> None:
     """A row's statement, and with a base whether the change touches it: what the scope and the rank go by."""
-    row["statement"] = min(stmt, default=row["line"])
-    if changed is not None and row["kind"] != "control":
-        row["on_change"] = not changed.isdisjoint(lines)
+    row["statement"] = min(stmts[0] if stmts else (), default=row["line"])
+    if change is not None and row["kind"] != "control":
+        row["on_change"] = any(map(change.touches, stmts))
 
 
 def _own_target(path: Path, top: Path, cwd: Path, plan, limit: int | None, session: dict, ctx: dict,
                 whole: bool = False) -> _Target:
     """A function of a whole-diff run: srcly's own mutants, with the control first."""
     src, rel_top, shown = plan.src, path.relative_to(top).as_posix(), os.path.relpath(path, cwd)
-    changed: set[int] = set()
+    change = Change()
     res: dict = {}
     based = bool(session.get("merge_base"))
     if based:
-        changed = _changed_lines(top, session["merge_base"], rel_top)
-        res.update(base=session["base"], merge_base=session["merge_base"], changed_lines=_ranges(changed))
-    own = _scope(plan.mutants, plan, changed, res, whole)
+        change = _change(top, session["merge_base"], rel_top)
+        res.update(base=session["base"], merge_base=session["merge_base"], changed_lines=_ranges(change.lines))
+    own = _scope(plan.mutants, plan, change, res, whole)
     if limit is not None:
         own = [m for m in own if m.kind == "control"] + [m for m in own if m.kind != "control"][:limit]
     fn_name = plan.symbol if plan.start >= 0 else None
@@ -1105,7 +1133,7 @@ def _own_target(path: Path, top: Path, cwd: Path, plan, limit: int | None, sessi
 
     def row(m) -> dict:
         out = asdict(Row(m.kind, m.line, m.old, m.new, "", "", 0.0, _sid(rel_top, src, m), None, "srcly", "", fn_name))
-        _place(out, m.stmt, set(m.stmt), changed if based else None)
+        _place(out, [m.stmt], change if based else None)
         if getattr(m, "tags", ()):
             out["tags"], out["tag_why"] = list(m.tags), m.tag_why
         return out
@@ -1265,7 +1293,8 @@ def _run_many(result: dict, ats: list[str], changed: bool, base: str | None, max
     else:
         from app.services import affected
 
-        rels = sorted({t.rel_top for t in live})
+        # Of every changed function with a mutant, one that the scope left with none too: its tests may reach the others.
+        rels = sorted({t.rel_top for t in targets if t in live or t.result["scope"].get("left_out")})
         imported = sorted(affected.importers(top, rels))
         inside, outside = callers.in_folder(imported, top, run_dir)
         if outside:
@@ -1963,7 +1992,7 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
         touched_files.clear()
         if merge_base:
             for t in _test_files(top, cand.tests):
-                if lines := _changed_lines(top, merge_base, t):
+                if lines := _change(top, merge_base, t).lines:
                     touched[t] = sorted(lines)
         if cand.callers:
             result["callers"] = cand.callers
