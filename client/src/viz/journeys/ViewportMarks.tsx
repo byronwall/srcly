@@ -46,10 +46,13 @@ export const onWhat = (a: { do: string; object: string | null }) => {
 /** A way back that is a key, drawn as one. */
 export const wayBackKey = (back: string) => (/^(Esc|(Cmd|Ctrl|Shift|Alt)-\S+|\w)$/.test(back) ? `key ${back}` : null);
 
+/** A result's letter; a result with none (across objects) is a quiet mark, never a letter of its own. */
 export const Letter = (p: { r: Result }) => (
-  <span class={`vp-letter vp-letter-${p.r.dead ? "dead" : p.r.no % 5}`} aria-hidden="true">
-    {p.r.letter}
-  </span>
+  <Show when={p.r.letter} fallback={<span class="vp-here" aria-hidden="true" />}>
+    <span class={`vp-letter vp-letter-${p.r.dead ? "dead" : p.r.no % 5}`} aria-hidden="true">
+      {p.r.letter}
+    </span>
+  </Show>
 );
 
 export const sayText = (m: PaneSay) => (m.kind === "on" ? `shows ${m.text}` : m.kind === "none" ? "does not mark the pick" : m.kind === "ask" ? "the map does not say what it marks" : "nothing is picked");
@@ -88,7 +91,7 @@ export function ResultCells(p: { r: Reading; results: Result[]; untried?: Map<st
   const at = () => p.r.byPane(p.results);
   // One result everywhere has nothing to tell apart: a quiet mark, so a letter always means a second meaning.
   const one = () => p.results.length === 1 && !p.results[0].dead;
-  const letters = (rs: Result[]) => <For each={rs}>{(x) => one() ? <span class="vp-here" /> : <span class={`vp-letter-${x.dead ? "dead" : x.no % 5}`}>{x.letter}</span>}</For>;
+  const letters = (rs: Result[]) => <For each={rs}>{(x) => one() || !x.letter ? <span class="vp-here" /> : <span class={`vp-letter-${x.dead ? "dead" : x.no % 5}`}>{x.letter}</span>}</For>;
   // A pane can answer in one view and be untried in another: the cell then holds both.
   const say = (pane: string) => {
     const gap = p.untried?.get(pane);

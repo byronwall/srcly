@@ -1,7 +1,7 @@
 import { For, Show, createMemo } from "solid-js";
 import type { JourneyMap, ViewFinding } from "./model";
 import { hover, reading, setHover, tier } from "./viewport";
-import { Gesture, PaneCell, ResultCells, Value, onWhat, paneHover, sayText } from "./ViewportMarks";
+import { Gesture, Letter, PaneCell, ResultCells, Value, onWhat, paneHover, sayText } from "./ViewportMarks";
 
 // Every window by every pane: a row is a window, a column is a pane, a block of color is what that pane says is
 // picked. A break in a column's color is a pane that lost the pick or shows another. The changes under it keep the
@@ -66,6 +66,9 @@ export function FindingRow(props: { map: JourneyMap; f: ViewFinding; picked?: bo
     return all.size === 1 ? [...all][0] || a.do.replace(/^key /, "") : a.do;
   };
   const panes = createMemo(() => new Set(acts().flatMap((a) => r().panesOf(a))));
+  const results = createMemo(() => r().results(acts()));
+  /** Letters stand in the row only when the gesture has two results; under it, what each letter means. */
+  const lettered = () => tier(props.f.rule) === 1 && props.f.rule !== "pick-lost" && results().length > 1;
   return (
     <button
       type="button"
@@ -101,10 +104,15 @@ export function FindingRow(props: { map: JourneyMap; f: ViewFinding; picked?: bo
               <For each={r().v.panes}>{(p) => <span class={`vp-result ${panes().has(p.id) ? "" : "vp-result-off"}`} data-pane={p.id}><Show when={panes().has(p.id)}><span class="vp-here" /></Show></span>}</For>
             </Show>
           }>
-            <ResultCells r={r()} results={r().results(acts())} />
+            <ResultCells r={r()} results={results()} />
           </Show>
         </Show>
       </Show>
+      <span class="vp-find-key" data-journey-finding-key="">
+        <Show when={lettered()} fallback={<span class="vp-cut">{props.f.text}</span>}>
+          <For each={results()}>{(x) => <span class="vp-find-say"><Letter r={x} /><span>{x.does}</span></span>}</For>
+        </Show>
+      </span>
     </button>
   );
 }
