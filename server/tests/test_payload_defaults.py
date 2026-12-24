@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 from app.main import app
 from app.models import Metrics, Node, Witness
 from app.services import scan_jobs
+from tree_helpers import serialize_tree
 
 NORMALIZE_TS = Path(__file__).resolve().parents[2] / "client/src/utils/normalizeTree.ts"
 
@@ -64,8 +65,8 @@ def _sample_tree() -> Node:
 
 def test_compact_tree_drops_defaults_and_derivable_paths_only() -> None:
     tree = _sample_tree()
-    full = json.loads(scan_jobs.serialize_tree(tree))
-    raw = scan_jobs.compact_tree(json.loads(scan_jobs.serialize_tree(tree)))
+    full = json.loads(serialize_tree(tree))
+    raw = scan_jobs.compact_tree(json.loads(serialize_tree(tree)))
 
     src_raw = raw["children"][0]
     file_raw = src_raw["children"][0]
@@ -89,7 +90,7 @@ def test_compact_tree_drops_defaults_and_derivable_paths_only() -> None:
 def test_overlaid_result_is_compact_and_round_trips(tmp_path: Path) -> None:
     child = _node("a.py", "file", str(tmp_path / "a.py"), metrics=Metrics(loc=3))
     job = scan_jobs.ScanJob(root_path=tmp_path, phase="complete")
-    job.result = _node("root", "folder", str(tmp_path), [child])
+    job.result = serialize_tree(_node("root", "folder", str(tmp_path), [child]))
 
     raw = json.loads(job.result_json_overlaid())
     assert raw["children"][0]["name"] == "a.py" and "path" not in raw["children"][0]
@@ -104,7 +105,7 @@ def test_overlaid_result_is_compact_and_round_trips(tmp_path: Path) -> None:
 
 def test_result_routes_gzip_when_accepted(monkeypatch, tmp_path: Path) -> None:
     job = scan_jobs.ScanJob(root_path=tmp_path, phase="complete")
-    job.result = _node("root", "folder", str(tmp_path), [_node("a.py", "file", str(tmp_path / "a.py"), metrics=Metrics(loc=1))])
+    job.result = serialize_tree(_node("root", "folder", str(tmp_path), [_node("a.py", "file", str(tmp_path / "a.py"), metrics=Metrics(loc=1))]))
     monkeypatch.setattr(scan_jobs.manager, "get", lambda job_id: job if job_id == job.id else None)
 
     client = TestClient(app)

@@ -15,22 +15,13 @@ sys.path[:] = [p for p in sys.path if p in _sys_path_before_lizard]
 del _sys_path_before_lizard
 import re
 from concurrent.futures import ThreadPoolExecutor
-from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
 
-from app.models import OPTIONAL_METRIC_FIELDS, IgnoredRoot, Metrics, Node, Witness
-from app.services.analysis_types import (
-    OVERLAY_METRICS,
-    COMPONENT_METRICS,
-    LANGUAGE_LABELS,
-    MEASURED_FILE_METRICS,
-    MEASURED_SCOPE_METRICS,
-    MEAN_OVER_FUNCTIONS,
-    iter_executable_scopes,
-    scope_kind,
-)
+from app.models import IgnoredRoot, Node
+from app.services import tree_json, tree_layout
+from app.services.analysis_types import COMPONENT_METRICS
 from app.config import (
     BINARY_EXTENSIONS,
     BINARY_SNIFF_BYTES,
@@ -72,6 +63,9 @@ def _default_max_workers() -> int:
 
 
 MAX_ANALYSIS_WORKERS: int = _default_max_workers()
+
+# Every process that imports the analyzers can write nodes.
+tree_json.configure(tree_layout.from_models())
 
 _ts_analyzer = None
 _md_analyzer = None
@@ -120,15 +114,6 @@ def find_repo_root(start_path: Path) -> Path:
         if (parent / ".git").exists(): return parent
     return current
 
-def create_node(name: str, node_type: str, path: str) -> Node:
-    return Node(
-        name=name,
-        type=node_type,
-        path=path,
-        metrics=Metrics(),
-        children=[]
-    )
-
 JS_SUFFIXES = (".js", ".mjs", ".cjs")
 # Component files whose code typescript/template_regions.py finds.
 TEMPLATE_SUFFIXES = (".astro", ".svelte", ".vue")
@@ -159,185 +144,12 @@ def language_for_path(path: str) -> str:
     return "code" if get_reader_for(path) is not None else "text"
 
 
-# Computed here from the executable scopes, not taken from the analyzer, so
-# every language counts functions the same way.
-_FROM_SCOPES = frozenset({"complexity", "cognitive_complexity", "complexity_avg", "function_count", "average_function_length", "parameter_count"})
-
-
 def _scope_value(func, name: str):
     if name == "complexity":
         return func.cyclomatic_complexity
     if name in COMPONENT_METRICS:
         return getattr(func, name, None)  # None unless the scope is a component
     return getattr(func, name, 0) or 0
-
-
-def _sibling_paths(parent_path: str, funcs: list) -> list[str]:
-    """
-    One path per scope: a path names one node, so everything that looks a scope up by path finds that scope.
-    Scopes that share their name with a sibling (``useEffect(ƒ)``, ``object``) each add their first line, as
-    in ``f.tsx::App::useEffect(ƒ)@295``; two on one line add a count (``object@81``, ``object@81.2``).
-    """
-    counts = Counter(func.name for func in funcs)
-    taken = {name for name, n in counts.items() if n == 1}
-    out = []
-    for func in funcs:
-        name = func.name
-        if counts[name] > 1:
-            name = at_line = f"{name}@{getattr(func, 'start_line', 0)}"
-            n = 2
-            while name in taken:
-                name = f"{at_line}.{n}"
-                n += 1
-            taken.add(name)
-        out.append(f"{parent_path}::{name}")
-    return out
-
-
-def _compute_function_body_loc(func_node: Node) -> int:
-    """
-    LOC in a scope that no child scope covers:
-        body_loc = lines_in_parent_scope - union_of(lines_of_all_child_scopes)
-    so visuals like the treemap don't count nested lines twice.
-    """
-    if func_node.start_line <= 0 or func_node.end_line <= 0 or not func_node.children:
-        return 0
-    parent_start = func_node.start_line
-    parent_end = func_node.end_line
-    if parent_end < parent_start:
-        return 0
-
-    covered_lines: set[int] = set()
-    for child in func_node.children:
-        if child.start_line <= 0 or child.end_line <= 0:
-            continue
-        start = max(parent_start, child.start_line)
-        end = min(parent_end, child.end_line)
-        if end < start:
-            continue
-        covered_lines.update(range(start, end + 1))
-
-    return max(0, parent_end - parent_start + 1 - len(covered_lines))
-
-
-def attach_file_metrics(node: Node, file_info) -> None:
-    language = language_for_path(node.path)
-    label = LANGUAGE_LABELS[language]
-    file_measured = MEASURED_FILE_METRICS[language]
-    scope_measured = MEASURED_SCOPE_METRICS[language]
-
-    m = node.metrics
-    m.loc = file_info.nloc
-    m.file_count = 1
-
-    for name in file_measured - _FROM_SCOPES - COMPONENT_METRICS:
-        setattr(m, name, getattr(file_info, name, 0) or 0)
-
-    functions = list(iter_executable_scopes(file_info.function_list))
-    if "function_count" in file_measured:
-        m.function_count = len(functions)
-        m.parameter_count = sum(getattr(f, "parameter_count", 0) or 0 for f in functions)
-        if functions:
-            m.complexity_avg = sum(f.cyclomatic_complexity for f in functions) / len(functions)
-            m.average_function_length = sum(f.nloc for f in functions) / len(functions)
-
-    def convert_function(func, path: str) -> Node:
-        func_node = create_node(func.name, "function", path)
-        func_node.kind = scope_kind(func)
-        func_node.metrics.loc = func.nloc
-        for name in scope_measured:
-            setattr(func_node.metrics, name, _scope_value(func, name))
-        func_node.metrics.na_reason = f"Not measured per scope in {label} files"
-        if COMPONENT_METRICS & scope_measured and func_node.metrics.component_loc is None:
-            func_node.metrics.na_reason += "; component metrics apply to React/Solid components only"
-        func_node.start_line = getattr(func, "start_line", 0)
-        func_node.end_line = getattr(func, "end_line", 0)
-
-        func_node.children.extend(convert_all(getattr(func, "children", None) or [], path))
-
-        # A "(body)" fragment holds the lines no child scope covers, so treemap
-        # areas don't count nested lines twice. Its branches already count
-        # toward the enclosing scope, so it has no metrics of its own.
-        body_loc = _compute_function_body_loc(func_node)
-        if body_loc > 0 and func_node.children:
-            body_node = create_node("(body)", "function_body", f"{func_node.path}::(body)")
-            body_node.metrics.loc = body_loc
-            body_node.metrics.na_reason = "Lines outside nested scopes; their metrics count toward the enclosing scope"
-            body_node.start_line = func_node.start_line
-            body_node.end_line = func_node.end_line
-            func_node.children.append(body_node)
-
-        return func_node
-
-    def convert_all(funcs: list, parent_path: str) -> list[Node]:
-        return [convert_function(func, path) for func, path in zip(funcs, _sibling_paths(parent_path, funcs))]
-
-    node.children.extend(convert_all(file_info.function_list, node.path))
-
-    if "complexity" in file_measured:
-        witness = _most_complex_function(node)
-        m.complexity = witness.metrics.complexity if witness else 0
-        m.complexity_witness = _witness_for(witness) if witness else None
-    cognitive_witness = None
-    if "cognitive_complexity" in file_measured:
-        cognitive_witness = _most_complex_function(node, "cognitive_complexity")
-        m.cognitive_complexity = cognitive_witness.metrics.cognitive_complexity if cognitive_witness else 0
-
-    # Component metrics: the max over the file's components, each naming its
-    # component. N/A when the file has none.
-    components = _components(node) if COMPONENT_METRICS & file_measured else []
-    if components:
-        m.witnesses = {}
-        for name in sorted(COMPONENT_METRICS):
-            top = max(components, key=lambda c: getattr(c.metrics, name))  # first in source order on ties
-            setattr(m, name, getattr(top.metrics, name))
-            m.witnesses[name] = _witness_for(top)
-    if cognitive_witness is not None:
-        m.witnesses = {**(m.witnesses or {}), "cognitive_complexity": _witness_for(cognitive_witness)}
-
-    reasons = []
-    if any(getattr(m, name) is None for name in OPTIONAL_METRIC_FIELDS if name not in file_measured | OVERLAY_METRICS):
-        reasons.append(f"Not measured for {label} files")
-    if any(getattr(m, name) is None for name in MEAN_OVER_FUNCTIONS & file_measured):
-        reasons.append("No functions to average")
-    if COMPONENT_METRICS & file_measured and not components:
-        reasons.append("No React/Solid components in this file")
-    m.na_reason = "; ".join(reasons)
-
-
-def _most_complex_function(node: Node, metric: str = "complexity") -> Node | None:
-    """The executable function with the highest ``metric`` below ``node`` (first in source order on ties)."""
-    best: Node | None = None
-    stack = list(reversed(node.children))
-    while stack:
-        child = stack.pop()
-        value = getattr(child.metrics, metric)
-        if child.kind == "function" and value is not None:
-            if best is None or value > getattr(best.metrics, metric):
-                best = child
-        stack.extend(reversed(child.children))
-    return best
-
-
-def _components(node: Node) -> list[Node]:
-    """Component scopes below ``node``, in source order."""
-    found: list[Node] = []
-    stack = list(reversed(node.children))
-    while stack:
-        child = stack.pop()
-        if child.type == "function" and child.metrics.component_loc is not None:
-            found.append(child)
-        stack.extend(reversed(child.children))
-    return found
-
-
-def _witness_for(func_node: Node) -> Witness:
-    return Witness(
-        path=func_node.path,
-        name=func_node.name,
-        start_line=func_node.start_line,
-        end_line=func_node.end_line,
-    )
 
 
 def _translate_gitignore_pattern(raw_line: str, base_rel: str) -> str | None:
@@ -933,62 +745,6 @@ def _should_log_file_progress(completed_count: int, total_count: int) -> bool:
 
     return False
 
-# How folders roll up each N/A-able metric. N/A children are skipped, so a
-# folder of Markdown and Python files gets the Python files' complexity, and a
-# folder is N/A only when no child measured the metric.
-_MAX_ROLLUP = frozenset({"complexity", "cognitive_complexity", "max_nesting_depth"}) | COMPONENT_METRICS
-# Max metrics that name the scope behind them in ``Metrics.witnesses``.
-_WITNESSED = COMPONENT_METRICS | {"cognitive_complexity"}
-_MEAN_ROLLUP = frozenset({"complexity_avg", "average_function_length"})  # weighted by function_count
-
-
-def aggregate_metrics(node: Node) -> Metrics:
-    if not node.children:
-        return node.metrics
-
-    child_metrics = [aggregate_metrics(child) for child in node.children]
-    if node.type != "folder":
-        return node.metrics
-
-    m = node.metrics
-    m.loc = sum(c.loc for c in child_metrics)
-    # last_modified is the max of children; gitignored_count is assigned
-    # after aggregation from discovery (see _assign_gitignored_counts).
-    m.last_modified = max((c.last_modified for c in child_metrics), default=0.0)
-    m.file_size = sum(c.file_size for c in child_metrics)
-    m.file_count = sum(c.file_count for c in child_metrics)
-    m.analysis_failed_count = sum(c.analysis_failed_count for c in child_metrics)
-
-    for name in OPTIONAL_METRIC_FIELDS:
-        measured = [c for c in child_metrics if getattr(c, name) is not None]
-        if not measured:
-            setattr(m, name, None)
-        elif name in _MAX_ROLLUP:
-            setattr(m, name, max(getattr(c, name) for c in measured))
-        elif name in _MEAN_ROLLUP:
-            weight = sum(c.function_count or 0 for c in measured)
-            setattr(m, name, sum(getattr(c, name) * (c.function_count or 0) for c in measured) / weight if weight else None)
-        else:
-            setattr(m, name, sum(getattr(c, name) for c in measured))
-
-    witness_source = None
-    for c in child_metrics:
-        if c.complexity is not None and c.complexity_witness is not None and c.complexity == m.complexity:
-            witness_source = c
-            break
-    m.complexity_witness = witness_source.complexity_witness if witness_source else None
-
-    witnesses = {}
-    for name in _WITNESSED:
-        value = getattr(m, name)
-        source = next((c for c in child_metrics if c.witnesses and name in c.witnesses and getattr(c, name) == value), None)
-        if source is not None:
-            witnesses[name] = source.witnesses[name]
-    m.witnesses = witnesses or None
-
-    m.na_reason = "No file below measures this" if any(getattr(m, n) is None for n in OPTIONAL_METRIC_FIELDS if n not in OVERLAY_METRICS) else ""
-    return m
-
 
 def analyze_single_file(file_path: str):
     """
@@ -1027,6 +783,27 @@ def analyze_single_file(file_path: str):
         return {"error": str(e), "filename": file_path}
 
 
+def analyze_file_node(file_path: str):
+    """
+    Analyze one file and write its tree node.
+
+    Returns the node as JSON bytes with the file's metrics (``tree_json.write_file``), or the
+    analyzer's error dict. This is what a scan worker does with each file.
+    """
+    file_info = analyze_single_file(file_path)
+    if isinstance(file_info, dict):
+        return file_info
+    try:
+        st = os.stat(file_path)
+        last_modified, file_size = st.st_mtime, st.st_size
+    except OSError:
+        last_modified, file_size = 0.0, 0
+    node, metrics = tree_json.write_file(
+        os.path.basename(file_path), file_path, language_for_path(file_path), file_info, last_modified, file_size
+    )
+    return node.encode(), metrics
+
+
 def _run_file_analyses_with_hard_timeouts(
     files_to_scan: list[str],
     timeout_seconds: float,
@@ -1035,12 +812,12 @@ def _run_file_analyses_with_hard_timeouts(
     verbose: bool = True,
     cancel: Optional[CancelToken] = None,
     observer: ScanObserver = NULL_OBSERVER,
-) -> list:
+) -> tuple[dict[str, tuple[bytes, dict]], list[dict]]:
     """
     Analyze files in a pool of worker processes with a *hard* per-file timeout.
 
-    Returns the successful results followed by one failure dict
-    (``{"filename", "error", "reason"}``) per file that timed out, crashed, or
+    Returns each analyzed file's node and metrics (``analyze_file_node``) by path, and one
+    failure dict (``{"filename", "error", "reason"}``) per file that timed out, crashed, or
     raised, so the tree builder can keep those files as fallback nodes. See
     ``scan_workers`` for the pool mechanics. Raises ``ScanCancelled`` if
     ``cancel`` fires.
@@ -1083,7 +860,7 @@ def _run_file_analyses_with_hard_timeouts(
         {"filename": f.path, "error": f.detail, "reason": f.reason}
         for f in outcome.failures
     ]
-    return [*outcome.results, *failures]
+    return dict(outcome.results), failures
 
 
 # Fallback LOC for files the analyzer could not finish: read at most this many
@@ -1135,20 +912,28 @@ def count_lizard_style_nloc(path: Path) -> int:
     return count
 
 
-def attach_fallback_metrics(node: Node, failure: dict) -> None:
-    """Fill in what we can for a file whose analysis failed."""
-    node.metrics.loc = count_fallback_loc(Path(node.path))
-    node.metrics.file_count = 1
-    node.metrics.analysis_status = str(failure.get("reason") or "error")
-    node.metrics.analysis_error = str(failure.get("error") or "")
+def _failed_file_metrics(path: str, failure: dict) -> dict:
+    """What we can fill in for a file whose analysis failed. Every other metric stays N/A: nothing was measured, so nothing is 0."""
+    status = str(failure.get("reason") or "error")
+    error = str(failure.get("error") or "")
     # A file over the size cap was skipped on purpose, not a failure.
-    skipped = node.metrics.analysis_status == "too_large"
-    node.metrics.analysis_failed_count = 0 if skipped else 1
-    # Every other metric stays None: nothing was measured, so nothing is 0.
-    detail = f": {node.metrics.analysis_error}" if node.metrics.analysis_error else ""
-    node.metrics.na_reason = (
-        f"Skipped{detail}" if skipped else f"Analysis failed ({node.metrics.analysis_status}){detail}"
-    )
+    skipped = status == "too_large"
+    detail = f": {error}" if error else ""
+    try:
+        st = os.stat(path)
+        last_modified, file_size = st.st_mtime, st.st_size
+    except OSError:
+        last_modified, file_size = 0.0, 0
+    return {
+        "loc": count_fallback_loc(Path(path)),
+        "last_modified": last_modified,
+        "file_size": file_size,
+        "file_count": 1,
+        "analysis_status": status,
+        "analysis_error": error,
+        "analysis_failed_count": 0 if skipped else 1,
+        "na_reason": f"Skipped{detail}" if skipped else f"Analysis failed ({status}){detail}",
+    }
 
 
 def split_oversized_files(files: list[str], max_bytes: Optional[int] = None) -> tuple[list[str], list[dict]]:
@@ -1177,13 +962,6 @@ def split_oversized_files(files: list[str], max_bytes: Optional[int] = None) -> 
     return to_analyze, too_large
 
 
-def _result_filename(file_info) -> str | None:
-    if isinstance(file_info, dict):
-        # Only failure dicts are usable; any other dict is skipped.
-        return file_info.get("filename") if "error" in file_info else None
-    return getattr(file_info, "filename", None)
-
-
 def scan_codebase(
     root_path: Path,
     *,
@@ -1191,8 +969,19 @@ def scan_codebase(
     cancel: Optional[CancelToken] = None,
     observer: Optional[ScanObserver] = None,
 ) -> Node:
+    """``scan_codebase_json`` as a ``Node`` tree, for callers that walk it. Reading the JSON back costs more than the scan."""
+    return Node.model_validate_json(scan_codebase_json(root_path, verbose=verbose, cancel=cancel, observer=observer))
+
+
+def scan_codebase_json(
+    root_path: Path,
+    *,
+    verbose: bool = True,
+    cancel: Optional[CancelToken] = None,
+    observer: Optional[ScanObserver] = None,
+) -> bytes:
     """
-    Scan ``root_path`` and return the analysis tree.
+    Scan ``root_path`` and return the analysis tree as JSON, the bytes ``Node.model_dump_json(by_alias=True)`` gives.
 
     Raises ``ScanCancelled`` if ``cancel`` fires (or ``cancel_all_scans`` is
     called) before the scan finishes; worker processes are always cleaned up.
@@ -1207,7 +996,7 @@ def scan_codebase(
 
 def _scan_codebase(
     root_path: Path, *, verbose: bool, cancel: CancelToken, observer: ScanObserver
-) -> Node:
+) -> bytes:
     if verbose:
         print(f"🔍 Scanning: {root_path}", file=sys.stderr, flush=True)
 
@@ -1236,7 +1025,7 @@ def _scan_codebase(
         )
 
     observer.analyzing(len(files_to_scan))
-    analysis_results = _run_file_analyses_with_hard_timeouts(
+    nodes, failures = _run_file_analyses_with_hard_timeouts(
         files_to_scan=files_to_scan,
         timeout_seconds=PER_FILE_ANALYSIS_TIMEOUT_SECONDS,
         max_workers=MAX_ANALYSIS_WORKERS,
@@ -1245,70 +1034,80 @@ def _scan_codebase(
         observer=observer,
     )
     cancel.raise_if_cancelled()
-    analysis_results.extend(oversized)
     observer.building()
+    return _join_tree(root_path, nodes, [*failures, *oversized], discovery.ignored_counts)
 
-    tree_root = create_node("root", "folder", str(root_path))
-    node_map = {str(root_path): tree_root}
 
-    # Workers finish in any order and failures come back last; build the tree
-    # in path order so an unchanged repo always serializes to the same bytes.
-    for file_info in sorted(analysis_results, key=lambda r: str(_result_filename(r) or "")):
-        # Failed files come back as dicts with an "error" key; they stay in the
-        # tree with fallback metrics. Anything else unexpected (e.g. an object
-        # without a ``filename``) is skipped instead of crashing the scan.
-        failure = file_info if isinstance(file_info, dict) and "error" in file_info else None
-        filename = _result_filename(file_info)
-        if not filename:
-            print(f"⚠️ Skipping unexpected analysis result without filename: {file_info!r}", file=sys.stderr, flush=True)
-            continue
+def _join_tree(root_path: Path, nodes: dict[str, tuple[bytes, dict]], failures: list[dict], ignored_counts: dict[str, int]) -> bytes:
+    """Put the files' nodes under their folders and write the whole tree."""
+    files: dict[str, tuple[bytes, dict] | dict] = {**nodes, **{failure["filename"]: failure for failure in failures}}
+    # A folder is [name, path, children]; a child is a folder or a file's (node, metrics).
+    root_str = str(root_path)
+    root: list = ["root", root_str, []]
+    folders = {root_str: root}
+    below_root = root_str if root_str.endswith(os.sep) else root_str + os.sep
 
-        path_obj = Path(filename)
-        try: rel_path = path_obj.relative_to(root_path)
-        except ValueError: continue
-
-        parts = rel_path.parts
-        current_node = tree_root
-        current_path = root_path
-
-        # Build Folder Tree
-        for part in parts[:-1]:
-            next_path = current_path / part
-            next_path_str = str(next_path)
-            if next_path_str not in node_map:
-                new_folder = create_node(part, "folder", next_path_str)
-                current_node.children.append(new_folder)
-                node_map[next_path_str] = new_folder
-            current_node = node_map[next_path_str]
-            current_path = next_path
-
-        # Add File
-        file_node = create_node(parts[-1], "file", str(path_obj))
-        if failure is not None:
-            attach_fallback_metrics(file_node, failure)
+    # Workers finish in any order; build the tree in path order so an unchanged repo always serializes to the same bytes.
+    for filename in sorted(files):
+        path = filename
+        if filename.startswith(below_root):
+            # What ``Path.relative_to`` gives for a path that discovery made, without the cost of a ``Path``.
+            parts = filename[len(below_root):].split(os.sep)
         else:
-            attach_file_metrics(file_node, file_info)
-        # Set last_modified
-        try:
-            st = os.stat(path_obj)
-            file_node.metrics.last_modified = st.st_mtime
-            file_node.metrics.file_size = st.st_size
-        except OSError:
-            file_node.metrics.last_modified = 0.0
-            file_node.metrics.file_size = 0
-            
-        current_node.children.append(file_node)
+            try:
+                parts = Path(filename).relative_to(root_path).parts
+            except ValueError:
+                continue
+            path = str(Path(filename))
 
-    aggregate_metrics(tree_root)
-    _assign_gitignored_counts(tree_root, root_path, discovery.ignored_counts)
-    return tree_root
+        folder = root
+        key = root_str
+        for part in parts[:-1]:
+            key = os.path.join(key, part)
+            if key not in folders:
+                folders[key] = [part, key, []]
+                folder[2].append(folders[key])
+            folder = folders[key]
+
+        file = files[filename]
+        if isinstance(file, dict):
+            # Failed files stay in the tree with fallback metrics.
+            metrics = _failed_file_metrics(path, file)
+            file = tree_json.write_failed_file(parts[-1], path, metrics).encode(), metrics
+        folder[2].append(file)
+
+    gitignored = _gitignored_totals(root_path, ignored_counts)
+    out: list[bytes] = []
+    separator, close = b",", tree_json.FOLDER_CLOSE.encode()
+
+    def write(folder: list) -> dict:
+        """Append the folder's node to ``out`` and return its metrics."""
+        name, path, children = folder
+        at = len(out)
+        out.append(b"")  # the folder's opening, known once its children's metrics are
+        child_metrics = []
+        for i, child in enumerate(children):
+            if i:
+                out.append(separator)
+            if isinstance(child, list):
+                child_metrics.append(write(child))
+            else:
+                out.append(child[0])
+                child_metrics.append(child[1])
+        out.append(close)
+        metrics = tree_json.folder_metrics(child_metrics)
+        out[at] = tree_json.folder_open(name, path, {**metrics, "gitignored_count": gitignored.get(path, 0)}).encode()
+        return metrics
+
+    write(root)
+    return b"".join(out)
 
 
-def _assign_gitignored_counts(tree_root: Node, root_path: Path, ignored_counts: dict[str, int]) -> None:
+def _gitignored_totals(root_path: Path, ignored_counts: dict[str, int]) -> dict[str, int]:
     """
-    Set each folder's ``gitignored_count`` to the ignored files anywhere below
-    it. Counts are rolled up from every directory that had ignored files, even
-    ones with no analyzed files (and so no node of their own).
+    Each folder's ``gitignored_count``: the ignored files anywhere below it. Counts are
+    rolled up from every directory that had ignored files, even ones with no analyzed
+    files (and so no node of their own).
     """
     totals: dict[str, int] = {}
     root_str = str(root_path)
@@ -1320,12 +1119,4 @@ def _assign_gitignored_counts(tree_root: Node, root_path: Path, ignored_counts: 
             if key == root_str or current.parent == current:
                 break
             current = current.parent
-
-    def visit(node: Node) -> None:
-        if node.type != "folder":
-            return
-        node.metrics.gitignored_count = totals.get(node.path, 0)
-        for child in node.children:
-            visit(child)
-
-    visit(tree_root)
+    return totals

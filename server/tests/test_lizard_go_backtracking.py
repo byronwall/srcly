@@ -12,6 +12,7 @@ The blowup needs the next bracket after the placeholders to be another ``<``
 (a closing ``>`` lets the lookahead succeed early), as in the fixture below.
 """
 
+import json
 from pathlib import Path
 
 from app.services.scan_workers import run_file_analyses
@@ -50,7 +51,6 @@ def test_go_file_with_many_sql_placeholders_analyzes_quickly(tmp_path: Path) -> 
     outcome = run_file_analyses([str(path)], timeout_seconds=10, max_workers=1)
 
     assert outcome.failures == []
-    [file_info] = outcome.results
-    names = sorted(f.name for f in file_info.function_list)
-    assert names == ["migrate", "other"]
-    assert max(f.cyclomatic_complexity for f in file_info.function_list) == 2
+    [(_, (node, metrics))] = outcome.results
+    assert sorted(f["name"] for f in json.loads(node)["children"]) == ["migrate", "other"]
+    assert metrics["complexity"] == 2

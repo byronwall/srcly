@@ -12,6 +12,7 @@ from app.models import Metrics, Node
 from app.services import cache, scan_jobs
 from app.services.cache import AnalysisCache, fingerprint
 from app.services.scan_jobs import ScanJobManager
+from tree_helpers import serialize_tree
 
 
 def _touch(path: Path, text: str = "x = 1\n") -> None:
@@ -41,19 +42,19 @@ class CountingScan:
         observer.analyzing(2)
         observer.file_done(1, 2, str(root_path / "a.py"), None)
         observer.file_done(2, 2, str(root_path / "src" / "b.ts"), "timeout", "slow")
-        return Node(
+        return serialize_tree(Node(
             name="root",
             type="folder",
             path=str(root_path),
             metrics=Metrics(loc=self.calls),
             children=[],
-        )
+        ))
 
 
 @pytest.fixture
 def counting_scan(monkeypatch) -> CountingScan:
     fake = CountingScan()
-    monkeypatch.setattr(scan_jobs.analysis, "scan_codebase", fake)
+    monkeypatch.setattr(scan_jobs.analysis, "scan_codebase_json", fake)
     monkeypatch.setattr(scan_jobs, "manager", ScanJobManager())
     return fake
 
@@ -266,7 +267,7 @@ def test_failed_scans_are_not_cached(monkeypatch, repo: Path) -> None:
     def failing_scan(root_path, *, verbose, cancel, observer):
         raise RuntimeError("boom")
 
-    monkeypatch.setattr(scan_jobs.analysis, "scan_codebase", failing_scan)
+    monkeypatch.setattr(scan_jobs.analysis, "scan_codebase_json", failing_scan)
     monkeypatch.setattr(scan_jobs, "manager", ScanJobManager())
     assert scan_jobs.manager.start(repo).wait(10)
     assert cache.analysis_cache.load(repo) is None

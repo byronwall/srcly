@@ -10,10 +10,11 @@ from app.models import Metrics, Node
 from app.services import scan_jobs
 from app.services.dataflow import facts as dataflow_facts
 from app.services.scan_jobs import ScanJobManager
+from tree_helpers import serialize_tree
 
 
 class FakeScan:
-    """Stand-in for analysis.scan_codebase that the test steps through."""
+    """Stand-in for analysis.scan_codebase_json that the test steps through."""
 
     def __init__(self) -> None:
         self.release = threading.Event()
@@ -32,13 +33,13 @@ class FakeScan:
             raise self.fail_with
         observer.file_done(2, 2, str(root_path / "b.py"), "timeout", "exceeded 10s")
         observer.building()
-        return Node(name="root", type="folder", path=str(root_path), metrics=Metrics(), children=[])
+        return serialize_tree(Node(name="root", type="folder", path=str(root_path), metrics=Metrics(), children=[]))
 
 
 @pytest.fixture
 def fake_scan(monkeypatch) -> FakeScan:
     fake = FakeScan()
-    monkeypatch.setattr(scan_jobs.analysis, "scan_codebase", fake)
+    monkeypatch.setattr(scan_jobs.analysis, "scan_codebase_json", fake)
     return fake
 
 
@@ -117,7 +118,7 @@ def test_manager_prunes_old_finished_jobs(fake_scan, tmp_path: Path) -> None:
         assert job.wait(5)
         ids.append(job.id)
     # Pruning happens on start. Wait so the job can't outlive this test and
-    # pick up the next test's patched scan_codebase.
+    # pick up the next test's patched scan_codebase_json.
     assert mgr.start(tmp_path).wait(5)
 
     assert mgr.get(ids[0]) is None
@@ -203,7 +204,7 @@ def test_real_scan_job_end_to_end(fresh_manager, tmp_path: Path) -> None:
     assert snapshot["phase"] == "complete", snapshot
     assert snapshot["files_total"] == 3
     assert snapshot["files_done"] == 3
-    assert sorted(child.name for child in job.result.children) == ["a.py", "b.ts", "c.js"]
+    assert sorted(child["name"] for child in json.loads(job.result)["children"]) == ["a.py", "b.ts", "c.js"]
     # #876: with no data-flow run, the TS file's data-flow metrics are N/A with how to get them; others get none.
     tree = json.loads(job.result_json_overlaid(None))
     reasons = {c["name"]: (c.get("metrics") or {}).get("na_reasons") or {} for c in tree["children"]}

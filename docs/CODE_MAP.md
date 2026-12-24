@@ -17,13 +17,12 @@ Browser
           ── POST /api/scans            ──► routers/scans.py → services/scan_jobs.py (thread per job)
           ── GET  /api/scans/{id}/events (SSE progress) ◄── ScanJob snapshots
           ── GET  /api/scans/{id}/result ──► finished tree
-                                              └─ services/analysis.py:scan_codebase(observer=ScanJob)
+                                              └─ services/analysis.py:scan_codebase_json(observer=ScanJob)
                                                    ├─ discover_files (git ls-files, or walk + .gitignore)
                                                    ├─ per-file analysis in a killable worker pool (scan_workers.py)
-                                                   │    └─ analyze_single_file → language analyzer
-                                                   ├─ build folder/file/function Node tree
-                                                   └─ aggregate_metrics (folder rollups)
-          ◄── Node tree (models.py:Node) ── rendered by Explorer + Treemap
+                                                   │    └─ analyze_single_file → language analyzer → the file's node as JSON (tree_json.write_file)
+                                                   └─ _join_tree: folder rollups (tree_json.folder_metrics), then one join of the bytes
+          ◄── tree JSON (shape: models.py:Node) ── rendered by Explorer + Treemap
 ```
 
 ## Features
@@ -57,13 +56,13 @@ Browser
 
 | Feature | Where |
 | --- | --- |
-| Scan orchestration (walk, filter, analyze, build tree) | `server/app/services/analysis.py` (`scan_codebase`) |
+| Scan orchestration (walk, filter, analyze, build tree) | `server/app/services/analysis.py` (`scan_codebase_json` gives the tree as JSON bytes; `scan_codebase` reads them back as a `Node`) |
 | File discovery: Tree and the landing-page estimate share `discover_files`; Imports and Symbols share its Git candidates, then apply their structural source filters | `server/app/services/analysis.py` (`discover_files`, `git_inventory_files`); `server/app/services/deps/common.py` (`walk_source_files`); estimate in `server/app/routers/analysis.py` (`_estimate_counts`) |
 | Ignore rules: built-in dirs/files/extensions, binary + minified skips | `server/app/config.py`; `analysis.py` (`classify_candidate`) |
 | Ignore rules: nested `.gitignore` translation (walk fallback only) | `server/app/services/analysis.py` (`_load_gitignore_spec`, `_translate_gitignore_pattern`) |
 | Worker pool: reuse, hard per-file timeouts, crash recovery | `server/app/services/scan_workers.py` (`run_file_analyses`), wrapped by `analysis.py` (`_run_file_analyses_with_hard_timeouts`) |
-| Failed files (timeout/crash/error) kept with line-count LOC + `analysis_status` | `server/app/services/analysis.py` (`attach_fallback_metrics`); tooltip line in `client/src/viz/treemap/hooks/useTreemapTooltip.ts` |
-| Size cap: files over `MAX_ANALYZED_FILE_BYTES` skip dispatch, kept as `too_large` (not counted as failed) | `server/app/config.py`; `analysis.py` (`split_oversized_files`, `attach_fallback_metrics`); tooltip in `useTreemapTooltip.ts` (`notAnalyzedLines`) |
+| Failed files (timeout/crash/error) kept with line-count LOC + `analysis_status` | `server/app/services/analysis.py` (`_failed_file_metrics`); tooltip line in `client/src/viz/treemap/hooks/useTreemapTooltip.ts` |
+| Size cap: files over `MAX_ANALYZED_FILE_BYTES` skip dispatch, kept as `too_large` (not counted as failed) | `server/app/config.py`; `analysis.py` (`split_oversized_files`, `_failed_file_metrics`); tooltip in `useTreemapTooltip.ts` (`notAnalyzedLines`) |
 | Scan cancellation (`CancelToken`, `ScanCancelled`, `cancel_all_scans`) | `server/app/services/scan_workers.py` |
 | Scan progress hooks (`ScanObserver`) | `server/app/services/scan_progress.py`; called from `analysis.py` |
 | Background scan jobs, progress snapshots, dedupe by path | `server/app/services/scan_jobs.py` (`ScanJob`, `ScanJobManager`) |
@@ -81,8 +80,8 @@ Browser
 | Everything else lizard has a reader for (Go, PHP, Java, …) | `lizard.analyze_file` fallback in `analyze_single_file` |
 | No reader (YAML, MDX, shell, HTML, dotfiles): streaming line count, no lizard | `analysis.py` (`count_lizard_style_nloc`) |
 | Analyzer result dataclasses; scope kinds (`scope_kind`, executable vs display scopes); which metrics each language measures (`MEASURED_FILE_METRICS`, `MEASURED_SCOPE_METRICS`) | `server/app/services/analysis_types.py` |
-| Folder rollups of metrics (N/A children skipped; complexity and component witnesses carried up) | `server/app/services/analysis.py` (`aggregate_metrics`) |
-| Function/scope → Node conversion (`Node.kind`), `(body)` nodes, N/A metrics + `na_reason`, `complexity_witness` | `server/app/services/analysis.py` (`attach_file_metrics`, `language_for_path`, `_most_complex_function`) |
+| Folder rollups of metrics (N/A children skipped; complexity and component witnesses carried up) | `server/app/services/tree_json.py` (`folder_metrics`) |
+| Analyzer result → node JSON, written as text by the worker that analyzed the file (`Node.kind`), `(body)` nodes, N/A metrics + `na_reason`, witnesses | `server/app/services/tree_json.py` (`write_file`); field order and defaults from the models (`tree_layout.py`); `analysis.py` (`analyze_file_node`, `language_for_path`); `tests/test_tree_json.py` holds it to pydantic's bytes |
 | Cache input record: what a cached result was built from (srcly's code stamp, the scan fingerprint, and the stamp of every other path the build read or looked for) and whether it still holds; every cache (findings, symbol index, links, import graph) asks it | `server/app/services/inputs.py` (`recording`, `note`, `unchanged`, `carry`, `bound` for tool threads) |
 | Analysis cache (user cache dir, fingerprint invalidation); derived results saved beside it (`load_derived`/`save_derived`: the symbol index, checked against the fingerprint, srcly's code and the configs the resolver read) | `server/app/services/cache.py`, used by `server/app/services/scan_jobs.py` and `server/app/services/symbols/index.py` |
 | Git activity (`commit_count`, `churn_lines`): one `git log --numstat` pass per HEAD + window (30d/90d/1y/all), renames followed, N/A on no repo / shallow / timeout, dirty tree as a note; laid over the served tree so windows never invalidate the AST cache | `server/app/services/activity.py` (`collect`, `apply_to_tree`, `recent_commits`); overlay in `scan_jobs.py` (`result_json_overlaid`), `reporting.py` (`scan_tree`), `compare/service.py` (`build_compare`) |
@@ -168,7 +167,7 @@ A metric is its analyzer plus one catalog entry; the step-by-step checklist is `
 | --- | --- |
 | Compute | language analyzer (see above) + `server/app/services/analysis_types.py` |
 | API model | `server/app/models.py` (`Metrics`) |
-| Copy into nodes / roll up | `server/app/services/analysis.py` (`attach_file_metrics`, `aggregate_metrics`) |
+| Copy into nodes / roll up | `server/app/services/tree_json.py` (`write_file`, `folder_metrics`) |
 | **Metric catalog** (label, unit, group, direction, aggregation, description, witness, color stops, profile weights; languages and scope derived from `analysis_types`) | `server/app/services/metric_catalog.py` (`METRICS`, `profile_weights`, `catalog_payload`); served by `GET /api/metrics/catalog` (`server/app/routers/metrics.py`) |
 | Report profile weights + metrics schema | `server/app/services/reporting.py` (`PROFILE_WEIGHTS`, `build_metrics_schema`), both from the catalog |
 | Client catalog store (fetched before render; lookups, unit formatting, the one selected metric) | `client/src/utils/metricsStore.tsx` (`loadMetricCatalog`, `metricDefs`, `metricDef`, `formatMetricWithUnit`, `useMetricsStore().metric`); bootstrapped in `client/src/index.tsx` |

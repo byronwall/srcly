@@ -124,7 +124,7 @@ class Metrics(BaseModel):
 
 
 # Metrics that can be N/A, in display order. Rollup rules live in
-# ``analysis.aggregate_metrics``.
+# ``tree_json.folder_metrics``.
 OPTIONAL_METRIC_FIELDS: tuple[str, ...] = tuple(
     name for name, field in Metrics.model_fields.items()
     if name not in ("complexity_witness", "witnesses", "na_reasons", "partial_reasons") and field.default is None

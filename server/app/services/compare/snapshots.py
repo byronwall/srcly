@@ -27,7 +27,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Iterator, Optional
 
-from app.models import Node
 from app.services import analysis, cache, findings
 from app.services.compare.git_refs import GitError, ResolvedRef, run_git
 from app.services.deps.graph import build_dependency_graph
@@ -218,10 +217,6 @@ def graph_json(root: Path, *, keep_abs_paths: bool, use_cache: bool) -> dict[str
     return graph
 
 
-def _tree_json(tree: Node) -> dict[str, Any]:
-    return json.loads(tree.model_dump_json(by_alias=True))
-
-
 def _with_checks(tree_json: dict[str, Any], root: Path, *, fingerprint: Optional[str]) -> dict[str, Any]:
     """
     Lay findings over a side's tree (paths still absolute). Compare uses only
@@ -317,9 +312,10 @@ def _scan_commit(
     on_step("checkout")
     with snapshot_checkout(repo, ref.sha) as checkout:
         on_step("scan")
-        tree = analysis.scan_codebase(checkout, verbose=False, cancel=cancel, observer=observer)
+        tree_json = json.loads(analysis.scan_codebase_json(checkout, verbose=False, cancel=cancel, observer=observer))
+        files_total = int(tree_json["metrics"]["file_count"])
         on_step("checks")
-        tree_json = _with_checks(_tree_json(tree), checkout, fingerprint=None)
+        tree_json = _with_checks(tree_json, checkout, fingerprint=None)
         on_step("graph")
         graph = graph_json(checkout, keep_abs_paths=False, use_cache=False)
         tree_json = relativize_tree(tree_json, checkout, repo.name)
@@ -328,7 +324,7 @@ def _scan_commit(
         ref=ref,
         tree=tree_json,
         graph=graph,
-        files_total=int(tree.metrics.file_count),
+        files_total=files_total,
         scan_seconds=round(time.monotonic() - started, 3),
         cached=False,
     )
@@ -356,13 +352,12 @@ def _load_worktree(
     else:
         fingerprint = cache.fingerprint(repo)
         on_step("scan")
-        tree = analysis.scan_codebase(repo, verbose=False, cancel=cancel, observer=observer)
-        data = tree.model_dump_json(by_alias=True).encode()
-        files_total = int(tree.metrics.file_count)
+        data = analysis.scan_codebase_json(repo, verbose=False, cancel=cancel, observer=observer)
+        tree_json, cached = json.loads(data), False
+        files_total = int(tree_json["metrics"]["file_count"])
         cache.analysis_cache.save(
             repo, fingerprint, data, files_total=files_total, scan_seconds=time.monotonic() - started
         )
-        tree_json, cached = json.loads(data), False
     on_step("checks")
     tree_json = _with_checks(tree_json, repo, fingerprint=fingerprint)
     on_step("graph")

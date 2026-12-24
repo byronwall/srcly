@@ -281,7 +281,7 @@ class FileMetrics:
     classes_count: int = 0
     
     # TS/TSX Specific Metrics. Component metrics are computed from the
-    # component scopes in ``analysis.attach_file_metrics``.
+    # component scopes in ``tree_json.write_file``.
     ts_any_usage_count: int = 0
     ts_ignore_count: int = 0
     ts_import_coupling_count: int = 0

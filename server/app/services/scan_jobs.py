@@ -1,7 +1,7 @@
 """
 Background scan jobs with pollable progress, used by the SSE progress API.
 
-A job runs ``analysis.scan_codebase`` on its own thread and records progress
+A job runs ``analysis.scan_codebase_json`` on its own thread and records progress
 in a snapshot guarded by a lock. Every change bumps ``version``; readers (the
 SSE stream, the polling endpoint) compare versions to decide whether there is
 anything new to send. Nothing here touches asyncio, so the scan thread never
@@ -44,11 +44,6 @@ MAX_FINISHED_JOBS = 4
 MAX_REPORTED_FAILURES = 20
 # Longest-running in-flight files included in snapshots.
 MAX_REPORTED_IN_PROGRESS = 5
-
-
-def serialize_tree(tree: Node) -> bytes:
-    """Encode a tree exactly as FastAPI would for ``response_model=Node``."""
-    return tree.model_dump_json(by_alias=True).encode()
 
 
 def _field_defaults(model: type[BaseModel]) -> dict[str, Any]:
@@ -157,7 +152,8 @@ class ScanJob(ScanObserver):
     created_at: float = field(default_factory=time.time)
     started_monotonic: Optional[float] = None
     finished_monotonic: Optional[float] = None
-    result: Optional[Node] = None
+    # The analysis tree as JSON bytes, as the scan wrote it or the cache held it.
+    result: Optional[bytes] = None
     version: int = 0
     # True when the result came from the analysis cache instead of a scan.
     cached: bool = False
@@ -171,7 +167,6 @@ class ScanJob(ScanObserver):
     _in_progress: dict = field(default_factory=dict)
     _lock: threading.Lock = field(default_factory=threading.Lock)
     _done: threading.Event = field(default_factory=threading.Event)
-    _result_json: Optional[bytes] = None
     _result_json_lock: threading.Lock = field(default_factory=threading.Lock)
     _file_paths: Optional[frozenset[str]] = None
     _projection: Optional[tuple] = None
@@ -231,19 +226,15 @@ class ScanJob(ScanObserver):
 
     def result_json(self) -> bytes:
         """
-        The result tree as JSON bytes, encoded once and shared by every reader.
+        The result tree as JSON bytes, shared by every reader.
 
-        Large repos produce trees of tens of MB. Letting FastAPI serialize a
-        ``Node`` response runs the encoding on the event loop, which stalls
-        every other request for seconds. Callers run this in a worker thread
-        (a plain ``def`` endpoint) and return the bytes as-is.
+        Large repos produce trees of tens of MB, and ``result_json_overlaid``
+        reads and writes one. Callers run that in a worker thread (a plain
+        ``def`` endpoint): on the event loop it stalls every other request.
         """
-        with self._result_json_lock:
-            if self._result_json is None:
-                if self.result is None:
-                    raise ValueError(f"Scan {self.id} has no result (phase: {self.phase})")
-                self._result_json = serialize_tree(self.result)
-            return self._result_json
+        if self.result is None:
+            raise ValueError(f"Scan {self.id} has no result (phase: {self.phase})")
+        return self.result
 
     def result_json_overlaid(self, window: Optional[str] = None) -> bytes:
         """
@@ -411,8 +402,8 @@ class ScanJob(ScanObserver):
             cached=True,
             cached_at=entry.created_at,
             fingerprint=entry.fingerprint,
+            result=entry.data,
         )
-        job._result_json = entry.data
         job._done.set()
         job.start_findings()
         # The data-flow check fills the tree's data-flow metrics in the background; the result never waits for it.
@@ -427,7 +418,7 @@ class ScanJob(ScanObserver):
             self.fingerprint = cache.fingerprint(self.root_path)
             # Checks run beside the analyzers; the result waits for neither.
             self.start_findings()
-            tree = analysis.scan_codebase(
+            data = analysis.scan_codebase_json(
                 self.root_path, verbose=False, cancel=self.cancel_token, observer=self
             )
         except ScanCancelled:
@@ -438,7 +429,7 @@ class ScanJob(ScanObserver):
             # Before the result is published: the client fetches the tree the moment the scan reports done, and that
             # tree must already say the check runs, or the client never polls it.
             dataflow_checks.auto_start(self.root_path, self.fingerprint)
-            self._finish("complete", result=tree)
+            self._finish("complete", result=data)
             self._save_to_cache()
 
     def _save_to_cache(self) -> None:

@@ -600,9 +600,9 @@ def test_scan_tree_reuses_the_cached_analysis_until_files_change(tmp_path: Path,
     root = tmp_path / "repo"
     root.mkdir()
     (root / "a.py").write_text("def f():\n    return 1\n", encoding="utf-8")
-    real_scan = analysis.scan_codebase
+    real_scan = analysis.scan_codebase_json
     scans: list[Path] = []
-    monkeypatch.setattr(analysis, "scan_codebase", lambda path, **kw: scans.append(path) or real_scan(path, **kw))
+    monkeypatch.setattr(analysis, "scan_codebase_json", lambda path, **kw: scans.append(path) or real_scan(path, **kw))
 
     assert reporting.scan_tree(root)._analysis.reused is False
     assert reporting.scan_tree(root)._analysis.reused is True

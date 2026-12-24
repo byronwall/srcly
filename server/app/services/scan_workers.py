@@ -61,7 +61,7 @@ class FileFailure:
 
 @dataclass
 class PoolOutcome:
-    results: list[Any] = field(default_factory=list)
+    results: list[tuple[str, Any]] = field(default_factory=list)  # (path, what ``analyze_fn`` returned)
     failures: list[FileFailure] = field(default_factory=list)
 
 
@@ -84,7 +84,7 @@ def _worker_main(conn, analyze_fn: Optional[Callable[[str], Any]] = None) -> Non
     if analyze_fn is None:
         # Imported here so the parent can import this module without pulling in
         # every analyzer, and to avoid a circular import with analysis.py.
-        from app.services.analysis import analyze_single_file as analyze_fn
+        from app.services.analysis import analyze_file_node as analyze_fn
 
     try:
         conn.send(_READY)
@@ -190,7 +190,7 @@ def run_file_analyses(
     returning so no orphan processes outlive the scan.
 
     ``analyze_fn`` must be a picklable module-level function; it defaults to
-    ``analysis.analyze_single_file`` and exists so tests can inject behavior.
+    ``analysis.analyze_file_node`` and exists so tests can inject behavior.
     """
     outcome = PoolOutcome()
     total = len(files)
@@ -216,7 +216,7 @@ def run_file_analyses(
         if failure is not None:
             outcome.failures.append(failure)
         else:
-            outcome.results.append(result)
+            outcome.results.append((path, result))
         if on_file_done is not None:
             on_file_done(completed, total, path, failure)
 

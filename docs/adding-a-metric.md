@@ -14,10 +14,10 @@ For a metric that flows end to end (analyzer → API → treemap, Hot Spots, exp
 **2. Wire into API models and node construction**
 
 - Extend the `Metrics` Pydantic model in `server/app/models.py` with the new field as `int | None = None` (or `float | None`). `None` is N/A: the metric doesn't apply, the file was skipped or failed, or a mean has nothing to average. Never report N/A as 0; a measured zero stays 0.
-- In `server/app/services/analysis_types.py`, add the metric id to `MEASURED_FILE_METRICS` (and `MEASURED_SCOPE_METRICS` if measured per scope) for each language whose analyzer computes it. `attach_file_metrics` and `convert_function` copy exactly those fields (same name on `file_info` / the scope object) and leave the rest `None` with an `na_reason`.
+- In `server/app/services/analysis_types.py`, add the metric id to `MEASURED_FILE_METRICS` (and `MEASURED_SCOPE_METRICS` if measured per scope) for each language whose analyzer computes it. `tree_json.write_file` copies exactly those fields (same name on `file_info` / the scope object) and leaves the rest `None` with an `na_reason`. A field that is not an int, float or string needs a writer in `tree_json.configure`.
 - Function counts, means and the max-complexity witness use executable scopes only (`iter_executable_scopes`, `scope_kind`); classes, types, object literals and JSX containers are display scopes.
-- A max-type metric whose file value comes from one scope (complexity, `component_*`) names that scope: `complexity_witness`, or an entry in `Metrics.witnesses` (set in `attach_file_metrics`, carried up in `aggregate_metrics`). Set `witness=True` on its catalog entry so the explorer, Hot Spots, tooltip and code viewer show and open it.
-- In `aggregate_metrics`, folders sum by default and skip N/A children. Add the id to `_MAX_ROLLUP` or `_MEAN_ROLLUP` when a sum is wrong.
+- A max-type metric whose file value comes from one scope (complexity, `component_*`) names that scope: `complexity_witness`, or an entry in `Metrics.witnesses` (set in `tree_json.write_file`, carried up in `tree_json.folder_metrics`). Set `witness=True` on its catalog entry so the explorer, Hot Spots, tooltip and code viewer show and open it.
+- In `tree_json.folder_metrics`, folders sum by default and skip N/A children. Add the id to `_MAX_ROLLUP` or `_MEAN_ROLLUP` when a sum is wrong.
 
 **3. One catalog entry**
 

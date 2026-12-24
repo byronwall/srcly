@@ -1,5 +1,5 @@
 from app.services.typescript.typescript_analysis import TreeSitterAnalyzer
-from app.services.analysis import attach_file_metrics, create_node
+from tree_helpers import file_node as scan_node
 
 
 def test_function_body_loc_does_not_double_count(tmp_path):
@@ -30,9 +30,8 @@ def test_function_body_loc_does_not_double_count(tmp_path):
     analyzer = TreeSitterAnalyzer()
     file_metrics = analyzer.analyze_file(str(ts_file))
 
-    # Attach metrics to a file node as the server would.
-    file_node = create_node(ts_file.name, "file", str(ts_file))
-    attach_file_metrics(file_node, file_metrics)
+    # The file's node as the server writes it.
+    file_node = scan_node(str(ts_file), "ts", file_metrics)
 
     # Find the function node that represents the SORT_FIELD_ACCESSORS object.
     target_func = None

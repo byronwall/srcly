@@ -16,6 +16,7 @@ from app.models import Metrics, Node
 from app.routers import analysis as analysis_router
 from app.services import scan_jobs
 from app.services.scan_jobs import ScanJobManager
+from tree_helpers import serialize_tree
 
 
 class BlockingScan:
@@ -31,13 +32,13 @@ class BlockingScan:
         self.started.set()
         # Bounded wait so a regression fails the test instead of hanging it.
         self.release.wait(10)
-        return Node(name="root", type="folder", path=str(root_path), metrics=Metrics(), children=[])
+        return serialize_tree(Node(name="root", type="folder", path=str(root_path), metrics=Metrics(), children=[]))
 
 
 @pytest.fixture
 def blocking_scan(monkeypatch) -> BlockingScan:
     fake = BlockingScan()
-    monkeypatch.setattr(scan_jobs.analysis, "scan_codebase", fake)
+    monkeypatch.setattr(scan_jobs.analysis, "scan_codebase_json", fake)
     monkeypatch.setattr(scan_jobs, "manager", ScanJobManager())
     return fake
 
@@ -110,13 +111,13 @@ def test_concurrent_analysis_requests_share_one_scan(blocking_scan, monkeypatch,
 
 def test_result_is_encoded_off_the_event_loop(blocking_scan, monkeypatch, tmp_path: Path) -> None:
     encoded_on: list[str] = []
-    real_serialize = scan_jobs.serialize_tree
+    real_compact = scan_jobs.compact_tree
 
-    def recording_serialize(tree):
+    def recording_compact(tree):
         encoded_on.append(threading.current_thread().name)
-        return real_serialize(tree)
+        return real_compact(tree)
 
-    monkeypatch.setattr(scan_jobs, "serialize_tree", recording_serialize)
+    monkeypatch.setattr(scan_jobs, "compact_tree", recording_compact)
     blocking_scan.release.set()
 
     async def scenario():
@@ -130,16 +131,3 @@ def test_result_is_encoded_off_the_event_loop(blocking_scan, monkeypatch, tmp_pa
     assert response.status_code == 200
     assert response.headers["content-type"] == "application/json"
     assert encoded_on and all(name != loop_thread for name in encoded_on)
-
-
-def test_result_json_matches_fastapi_encoding(tmp_path: Path) -> None:
-    child = Node(name="a.py", type="file", path=str(tmp_path / "a.py"), metrics=Metrics(loc=3))
-    tree = Node(name="root", type="folder", path=str(tmp_path), metrics=Metrics(), children=[child])
-    job = scan_jobs.ScanJob(root_path=tmp_path)
-    job.result = tree
-
-    encoded = job.result_json()
-
-    assert Node.model_validate_json(encoded) == tree
-    # Encoded once and reused.
-    assert job.result_json() is encoded
