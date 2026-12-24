@@ -137,7 +137,7 @@ export default function JourneyControls(props: {
           <span class="vb-key"><span class="vb-ticks"><i class="vp-tick-0" /><i class="vp-tick-1" /></span> its findings</span>
           <span class="vb-key"><span class="vb-blank" /> not in that pane</span>
         </div>
-        <p class="vb-status" data-journey-board-status="">
+        <p class="vb-status" data-journey-board-status="" data-journey-board-lit={picked() ? litShown().length : undefined}>
           <Show when={picked()} fallback={<span class="vp-quiet">Click a gesture to open its finding beside the board. A gesture with no finding opens the window it is done in.</span>}>
             {(f) => (
               <>

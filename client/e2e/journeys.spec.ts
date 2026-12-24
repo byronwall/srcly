@@ -438,6 +438,28 @@ test("the States view lights a finding's windows, and opens a state", async ({ p
   await expect(page.locator("[data-journey-mode] [role=radio]")).toHaveCount(3);
 });
 
+test("for every finding and filter, the board counts the lit gestures it shows and names the ones it hides", async ({ page }) => {
+  await page.goto(`/?${new URLSearchParams({ repo, view: "journeys", jmap: "docs/journeys/dense.yaml", jmode: "controls" })}`);
+  await expect(page.locator("[data-journey-controls=ready]")).toBeVisible({ timeout: 30_000 });
+  const ids = await page.locator("[data-journey-finding]").evaluateAll((els) => els.map((e) => e.getAttribute("data-journey-finding")!));
+  expect(ids.length).toBeGreaterThan(1);
+  const status = page.locator("[data-journey-board-status]");
+  for (const id of ids) {
+    await page.goto(`/?${new URLSearchParams({ repo, view: "journeys", jmap: "docs/journeys/dense.yaml", jmode: "controls", jfind: id })}`);
+    await expect(status).toHaveAttribute("data-journey-board-lit", /\d/, { timeout: 30_000 });
+    const all = await page.locator(".vb-gesture.vp-lit").count();
+    for (const f of ["all", "two", "back", "untried"]) {
+      await page.locator(`[data-journey-board-filter="${f}"]`).click();
+      const shown = await page.locator(".vb-gesture.vp-lit").count();
+      await expect(status, `${id}, ${f}`).toHaveAttribute("data-journey-board-lit", String(shown));
+      await expect(status.locator("[data-journey-board-hidden]")).toHaveCount(shown < all ? 1 : 0);
+      if (shown < all) await expect(status.locator("[data-journey-board-hidden]")).toHaveAttribute("data-journey-board-hidden", String(all - shown));
+    }
+    // Only the board counts lit gestures; the finding panel does not repeat it.
+    await expect(page.locator('[data-journey-rail="finding"]')).not.toContainText("Lit on the board");
+  }
+});
+
 test("a window of many charts keeps every pane readable, and lists a gesture by its results", async ({ page }) => {
   await page.goto(`/?${new URLSearchParams({ repo, view: "journeys", jmap: "docs/journeys/wide.yaml", jmode: "states" })}`);
   await expect(page.locator("[data-journey-states=ready]")).toBeVisible({ timeout: 30_000 });
