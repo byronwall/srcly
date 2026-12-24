@@ -1,5 +1,36 @@
 # Changelog
 
+## [1.31.0](https://github.com/byronwall/srcly/compare/v1.30.0...v1.31.0) (2026-12-24)
+
+
+### Features
+
+* **journeys:** draw each move as before, click and after ([#1207](https://github.com/byronwall/srcly/issues/1207)) ([6a05df5](https://github.com/byronwall/srcly/commit/6a05df52c55d9759d99a3a433c647427dc4d87c6))
+* **journeys:** lay out the Controls board: sticky objects, examples, a clear selection ([#1210](https://github.com/byronwall/srcly/issues/1210)) ([5b13201](https://github.com/byronwall/srcly/commit/5b13201fd821eb353c1e91ff4cd07d926c2fa547))
+* **journeys:** list the gestures in the code and name the ones that changed ([#1213](https://github.com/byronwall/srcly/issues/1213)) ([b90ed17](https://github.com/byronwall/srcly/commit/b90ed17431e9a43fec3b8e6011a0cbf4681885a8))
+* **journeys:** open a finding on what to fix, tied to its windows ([#1209](https://github.com/byronwall/srcly/issues/1209)) ([a944523](https://github.com/byronwall/srcly/commit/a94452388f47e922d243613a6f2ceb07ec45268b))
+* **journeys:** say what each letter means, one letter per result ([#1208](https://github.com/byronwall/srcly/issues/1208)) ([f55a2a9](https://github.com/byronwall/srcly/commit/f55a2a9979490841f1d14c3fe69575ca974d892a))
+
+
+### Bug Fixes
+
+* **findings:** run at most 4 checkers at once so a scan stops timing out ([#1205](https://github.com/byronwall/srcly/issues/1205)) ([a44bd34](https://github.com/byronwall/srcly/commit/a44bd34a7aac5fad63deb69e6a7fe6ff2b272000))
+* **scan:** end the workers when their scan is killed ([#1225](https://github.com/byronwall/srcly/issues/1225)) ([74ed23f](https://github.com/byronwall/srcly/commit/74ed23fadb3bf8d724a02affe9fb7bdc93009a56))
+* **scan:** keep one deeply nested file from stopping the scan ([#1224](https://github.com/byronwall/srcly/issues/1224)) ([0a2aaac](https://github.com/byronwall/srcly/commit/0a2aaacddd72a2d30782b90057229e4ef265ea9b))
+
+
+### Performance Improvements
+
+* **scan:** fork the workers from a server with the analyzers loaded ([#1222](https://github.com/byronwall/srcly/issues/1222)) ([46e6c2e](https://github.com/byronwall/srcly/commit/46e6c2e19a35ec7299b06bade09cec3048cf59f3))
+* **scan:** let the workers write the tree JSON ([#1220](https://github.com/byronwall/srcly/issues/1220)) ([b800a92](https://github.com/byronwall/srcly/commit/b800a9242f9028b5f67780b3f892c0cb0172ce71))
+* **scan:** visit only the syntax nodes that are counted ([#1221](https://github.com/byronwall/srcly/issues/1221)) ([b9d0c79](https://github.com/byronwall/srcly/commit/b9d0c7900307bb7a33e2b5f6d831858e4876ad64))
+* **server:** build a big page tree in a process that exits ([#1226](https://github.com/byronwall/srcly/issues/1226)) ([bc30738](https://github.com/byronwall/srcly/commit/bc307389238ef6799fa13e16037f00e4d1c5a401))
+
+
+### Documentation
+
+* **journeys:** ask the map skill for state titles that say what is on screen ([#1211](https://github.com/byronwall/srcly/issues/1211)) ([f7ffd32](https://github.com/byronwall/srcly/commit/f7ffd324db3d7c39e1d142deeeb5e8b96570b040))
+
 ## [1.30.0](https://github.com/byronwall/srcly/compare/v1.29.0...v1.30.0) (2026-12-24)
 
 
