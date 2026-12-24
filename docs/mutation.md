@@ -26,6 +26,28 @@ The run is one session: one copy, one runner start, one baseline (for the warm p
 
 With the same `--tests`, each function's verdicts equal those of a run of its own: each mutant runs with its own function's control and its own file's coverage, and a mutant keeps its ID. Without `--tests`, one function's test list is the union for every file, so a function can get more tests (and kills) than its own `srcly refs` list gives, and none from callers.
 
+## Which of my edits does no test notice? (`--undo`)
+
+```bash
+cd server && srcly mutate --undo -- uv run pytest -q                  # the uncommitted change
+cd app && srcly mutate --undo --base main -- pnpm vitest run          # the branch, uncommitted edits included
+srcly mutate --undo HEAD -- pnpm vitest run                           # one commit
+```
+
+`--undo` puts each edit of a change back to its old text, one at a time, in the scratch copy, and runs the tests. Tests fail: the edit is protected. Tests pass: no test that ran needs the edit, so add a test or delete it. `--undo <commit>` needs the files to be as that commit left them. Like `--changed`, it looks at code files under the current folder, and only at the language the runner runs. A deleted file is not looked at.
+
+An edit is one `git diff -U0` hunk, cut so that each function, class, constant or import that the change adds whole is an edit of its own. The steps:
+
+1. **Skip what no test could notice.** An edit is skipped when the file has the same run-time tokens without it: comments, docstrings, types, formatting, a log call, a sentence for a person, a `className`, or a `..._VERSION` number. A test can still check a style, a message or a version: srcly does not try those. A type on a class field or a decorated Python function counts, because frameworks read it. An edit that only removed code nothing names now, or that is one half of a move, is skipped too.
+2. **Group.** Undoing an edit that adds a module-level or local name (a function, an import, a parameter) also undoes the edits that use the name: in the same file, or in a file that imports it. Undoing an edit whose old text uses a name the change removed also undoes the removal. In Python, undoing a changed parameter list (or a class's `__init__`, or the typed fields of a dataclass or model) also undoes the calls that changed with it, and undoing such a call also undoes the list when the old call does not fit the new one: one half alone is a `TypeError`, which a web route turns into a 500, and a test then seems to need the edit. When the file does not parse, the nearest edits join. The link goes one way: a new helper goes with its call, and the call is tried alone first. When a test needs the call, the helper is protected too, without a run of its own. When a run fails only because a name is gone (`NameError`, `ImportError`, `is not a function`), the edits that share that name join and the tests run again. When nothing is left to join, the edit "could not be undone alone": it is counted, never called protected or missed. This also holds when the test itself imports the name, and when the old text imports a file that the change renamed or deleted, which `--undo` does not put back.
+3. **Baseline.** The test files the change touched (or `--tests`; or, with neither, the first related files) run on the change as it is. A test that already fails or skips can prove nothing: failures are compared by name, and the report counts both. When the runner's count of failures and the names differ, srcly stops with no verdict.
+4. **Control.** The whole change is undone, and the tests must fail. When they pass, the next related files are tried. When none fails, the report is one N/A line: these tests do not cover this change.
+5. **Each group, then the wider tests.** A survivor also runs the other related test files, eight at a time, each step with its own baseline. They import a changed file, or a file that imports it, up to three levels. Files that name the function, class or constant that a survivor changes run first; the rest start with the direct importers. This goes on for `--budget` seconds (default 300, 0 for none). A step slower than 20 seconds is cut into its files, which run last. The report names what ran and counts the files that did not. The budget is checked before each step, so one slow step can pass it.
+6. **All survivors at once.** Two edits can protect the same behavior, so each alone looks unneeded. When the tests fail with all of them undone, the report says so.
+7. **Report by place.** Survivors that one missing test most likely explains are listed together: they share an edit, one names what another adds, or no edit of their file is noticed. The report shows the first two edits of a place and lists the rest by line. Each edit was still tried on its own or with its group.
+
+The report says only what ran: "these tests pass without this edit". A survivor can still be right to keep (a speed-up, a guard for a case that cannot be tested here). Each survivor has an ID: `srcly mutate --replay <id> --tests <new test>` checks that a new test needs the edit. A package of the same repository that the tests load by name (a `node_modules` link, an editable install in the checkout's venv) is the copy's own, so an edit in it is undone for them too. When its entry is a build, srcly does not build it again, and each survivor in it is marked "not certain" (`built` and `why` in the receipt, `not_certain` on the survivor): a test of another package may need it. When every test passes with the whole change undone and such a package is in the change, the N/A line says that srcly cannot tell whether the tests cover it, and names the build. A package that another package bundles into its own build is not seen. Every run is cold (the warm sessions swap one function's code, and an edit can be anywhere), so an edit costs one run of the tests.
+
 ## srcly picks the tests
 
 srcly owns the test list: the files `--tests` names, or else the first of these lists whose control mutant dies (see [The run](#the-run)):
@@ -65,7 +87,7 @@ Why one place: when the command and srcly each picked tests, the run used both l
 
 R15 ([recommendations](research/metrics-2026-10-15/originals/recommendations.md), [reconciliation](research/metrics-2026-10-15/reconciliation.md)) says "do not launch mutation suites from Srcly". On 2026-12-06 Byron allowed one exception, with these limits:
 
-- A person or an agent starts it, on one symbol or on the functions one diff changed (widened from one symbol on 2026-12-10). No scan, `report`, `findings`, `explain` or ranking runs it or reads its results.
+- A person or an agent starts it, on one symbol, on the functions one diff changed (widened from one symbol on 2026-12-10), or on the edits of one change (`--undo`). No scan, `report`, `findings`, `explain` or ranking runs it or reads its results.
 - Survivors are leads. The output gives no mutation score and no survivor rate. A survivor can be equivalent: no input that callers can give tells it apart.
 - The command after `--` is the user's. srcly does not choose, install or configure a test runner.
 

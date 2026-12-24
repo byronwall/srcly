@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pytest
 
-from app.services.mutate import command, lifecycle, mutants, runners
+from app.services.mutate import command, edits, lifecycle, mutants, runners, undo
 
 FIXTURES = Path(__file__).parent / "mutate_fixtures"  # outside fixtures/: the snapshot tests scan that
 
@@ -2576,3 +2576,279 @@ def test_test_runs_get_one_scan_worker_unless_set(tmp_path):
     # Each parallel test run that scans spawned cpu-1 workers; 5 jobs on a 11-core Mac swapped it (about 50 processes).
     assert runners._env(tmp_path, {})["SRCLY_MAX_ANALYSIS_WORKERS"] == "1"
     assert runners._env(tmp_path, {"SRCLY_MAX_ANALYSIS_WORKERS": "4"})["SRCLY_MAX_ANALYSIS_WORKERS"] == "4"
+
+
+# --- --undo -------------------------------------------------------------------------------------
+
+SHOP_OLD = '''\
+"""Prices."""
+
+
+def total(items):
+    return sum(items)
+
+
+def label(x):
+    return f"{x}"
+
+
+def ship(x):
+    return x
+
+
+def tax(x):
+    return x
+'''
+SHOP_NEW = '''\
+"""Prices."""
+
+from math import floor
+
+
+def total(items: list[int]) -> int:
+    return sum(i for i in items if i > 0)
+
+
+def label(x):
+    return f"{x}".strip()
+
+
+def fee(x):
+    return floor(x / 2)
+
+
+def ship(x):
+    return x + fee(x)
+
+
+def tax(x):
+    return x  # none yet
+'''
+SHOP_TEST = '''\
+import pytest
+
+from shop import label, ship, total
+
+
+def test_total():
+    assert total([1, -1]) == 1
+
+
+def test_ship():
+    assert ship(10) == 15
+'''
+
+
+@pytest.fixture
+def shop(repo):
+    for name, text in {"shop.py": SHOP_OLD, "test_shop.py": "from shop import total\n\n\ndef test_total():\n    assert total([1]) == 1\n"}.items():
+        (repo / name).write_text(text)
+    _commit(repo, "old")
+    (repo / "shop.py").write_text(SHOP_NEW)
+    (repo / "test_shop.py").write_text(SHOP_TEST)
+    return repo
+
+
+def _undo(capsys, **kw) -> tuple[int, dict]:
+    code = command.run(None, PYTEST, undo=True, fmt="json", **kw)
+    return code, json.loads(capsys.readouterr().out)
+
+
+def test_undo_groups_an_added_name_with_its_uses_and_skips_what_changes_nothing_at_run_time(shop):
+    change, _ = undo.select(shop, shop, None, None)
+    by = {e.at.old.strip().splitlines()[0]: e for e in change.edits}
+    assert {k for k, e in by.items() if e.inert} == {"return x  # none yet"}
+    unit = lambda start: {k for k, e in by.items() if e in change.unit([by[start]])}  # noqa: E731
+    imp, fee, use = "from math import floor", "def fee(x):", "return x + fee(x)"
+    assert unit(use) == {use}  # the call alone can go: fee stays, unused
+    assert unit(fee) == {fee, use}
+    assert unit(imp) == {imp, fee, use}
+
+
+JOB = "def job(path):\n    return path\n"
+JOB_CLASS = "@dataclass\nclass job:\n    path: str\n"
+
+
+@pytest.mark.parametrize("old, new, removed, call_alone", [
+    (JOB, JOB.replace("path):", "path, root):"), False, False),
+    (JOB, JOB.replace("path):", "path, root=None):"), False, True),
+    (JOB, JOB.replace("path):", "path, root):"), True, False),
+    ("class job:\n    def __init__(self, path):\n        pass\n", "class job:\n    def __init__(self, path, root):\n        pass\n", False, False),
+    (JOB_CLASS, JOB_CLASS + "    root: str\n", False, False),
+    (JOB_CLASS, JOB_CLASS + "    root: str = ''\n", False, True),
+])
+def test_undo_keeps_a_changed_parameter_list_with_the_calls_that_pass_it(repo, old, new, removed, call_alone):
+    # A route turns the TypeError of one half alone into a 500, which reads as a test that needs the edit.
+    route = "\n\ndef route(path, root):\n    return job(path)\n"
+    old, new = old + route, new + route.replace("job(path)", "job(path, root)")
+    old, new = (new, old) if removed else (old, new)
+    (repo / "api.py").write_text(old)
+    _commit(repo, "old")
+    (repo / "api.py").write_text(new)
+    change, _ = undo.select(repo, repo, None, None)
+    sig, call = change.edits
+    assert change.unit([sig]) == {sig, call}
+    assert change.unit([call]) == ({call} if call_alone else {sig, call})
+
+
+@pytest.mark.parametrize("name, old, new, inert", [
+    ("a.py", "def f(x):\n    return x\n", "def f(x: int) -> int:\n    \"\"\"Doc.\"\"\"\n    return (x)\n", True),
+    ("a.py", "class A(B):\n    x: int = 0\n", "class A(B):\n    x: str = 0\n", False),  # a model reads its field types
+    ("a.py", "def f(x):\n    if x:\n        g()\n    h()\n", "def f(x):\n    if x:\n        g()\n        h()\n", False),
+    ("a.py", "CACHE_VERSION = 3\n", "CACHE_VERSION = 4\n", True),
+    ("a.py", 'DATE_FORMAT = "%Y"\n', 'DATE_FORMAT = "%d"\n', False),
+    ("a.py", "LIMIT = 3\n", "LIMIT = 4\n", False),
+    ("a.py", "S = f'{x:.1f}'\n", "S = f'{x:.2f}'\n", False),
+    ("a.ts", "class A { constructor(n: number) {} }\n", "class A { constructor(private n: number) {} }\n", False),  # sets this.n
+    ("a.py", "Q = 'x'\n", "from typing import Any\nQ: Any = 'x'\n", True),
+    ("a.py", "import a\n", "import a\nimport plugins\n", False),  # an unused import can be there for what it runs
+    ("a.ts", "export const f = (x) => x;\n", "import type { T } from './t';\nexport interface P { a: T }\nexport const f = (x: T) => (x as T)\n", True),
+    ("a.ts", "f(1);\n", "f(1)!;\n", True),
+    ("a.ts", "f(a?.b);\n", "f(a.b);\n", False),
+    ("a.py", "S = \"const a = 1; if (b) { c() }\"\n", "S = \"const a = 2; if (b) { c() }\"\n", False),  # a program, not a sentence
+])
+def test_undo_skips_an_edit_only_when_no_run_time_token_changes(name, old, new, inert):
+    a, b = (edits.read(Path(name), t.encode()).tokens for t in (old, new))
+    assert (a == b) is inert
+
+
+def test_undo_reports_the_edit_no_test_needs_and_replays_it(shop, capsys):
+    code, res = _undo(capsys)
+    assert code == 0, res
+    rows = {r["new"].strip().splitlines()[0]: r for r in res["edits"]}
+    assert res["control"]["status"] == "protected"
+    assert rows['return f"{x}".strip()']["status"] == "survived"
+    assert rows["return x + fee(x)"]["status"] == "protected"
+    assert res["counts"]["survived"] == 1 and res["counts"]["skipped"] == 1, res["counts"]
+    assert (shop / "shop.py").read_text() == SHOP_NEW
+    with open(shop / "test_shop.py", "a") as f:
+        f.write("\n\ndef test_label():\n    assert label(' a ') == 'a'\n")
+    uid = res["survivors"][0]["id"]
+    assert command.run(None, [], replay=uid) == 0
+    text = capsys.readouterr().out
+    assert "1 protected" in text and "test_label fails without it" in text
+
+
+def test_undo_says_once_that_the_tests_do_not_cover_the_change(shop, capsys):
+    (shop / "test_shop.py").write_text("from shop import tax\n\n\ndef test_tax():\n    assert tax(1) == 1\n")
+    code, res = _undo(capsys)
+    assert code == command.NA_EXIT
+    assert "do not cover this change" in res["na"] and res["counts"] == {}
+    assert "survivors" not in res
+
+
+def test_undo_runs_wider_tests_before_it_reports_and_counts_a_failing_test_by_name(shop, capsys):
+    # test_wide checks label; test_shop alone would call its edit unneeded. test_old fails before any undo.
+    (shop / "test_wide.py").write_text("from shop import label\n\n\ndef test_label():\n    assert label(' a ') == 'a'\n")
+    _commit(shop, "wide")
+    (shop / "test_shop.py").write_text(SHOP_TEST + "\n\ndef test_old():\n    assert label(1) == 2\n")
+    code = command.run(None, PYTEST, undo=True, base="HEAD~1", fmt="json", tests=["test_shop.py"])
+    res = json.loads(capsys.readouterr().out)
+    assert code == 0 and res["counts"]["survived"] == 0, res
+    row = next(r for r in res["edits"] if "strip" in r["new"])
+    assert (row["status"], row["test"]) == ("protected", "test_wide.py::test_label")
+    # With no time for the wider tests, the survivor says which files did not run, and that a failing test proves nothing.
+    assert command.run(None, PYTEST, undo=True, base="HEAD~1", tests=["test_shop.py"], budget=0) == 0
+    text = capsys.readouterr().out
+    assert "1 more related test file did not run" in text and "1 already failing" in text
+
+
+def test_undo_links_a_name_only_to_the_files_that_import_it(repo):
+    # Joined to an unrelated edit that a test needs, the untested helper read as protected without a run.
+    old = {"util.py": "A = 1\n", "page.py": "def page(p):\n    return p.limit\n", "use.py": "import util\n\n\ndef go():\n    return 1\n"}
+    new = {"util.py": "A = 1\n\n\ndef limit(x):\n    return x\n", "page.py": "def page(p):\n    return p.limit + 1\n",
+           "use.py": "import util\n\n\ndef go():\n    return util.limit(1)\n"}
+    for name, text in old.items():
+        (repo / name).write_text(text)
+    _commit(repo, "old")
+    for name, text in new.items():
+        (repo / name).write_text(text)
+    change, _ = undo.select(repo, repo, None, None)
+    by = {e.file.rel: e for e in change.edits}
+    assert change.unit([by["util.py"]]) == {by["util.py"], by["use.py"]}
+
+
+def test_undo_reaches_a_package_that_an_editable_install_takes_from_the_checkout(repo, capsys):
+    core, app = "def fmt(x):\n    return str(x)\n", "from core.fmt import fmt\n\n\ndef page(x):\n    return fmt(x)\n"
+    test = "from page import page\n\n\ndef test_page():\n    assert page(1) == '{}'\n"
+    for path, text in {"packages/core/core/fmt.py": core, "page.py": app, "test_page.py": test.format("1"), ".gitignore": ".venv\n",
+                       ".venv/pyvenv.cfg": "", ".venv/lib/python3.14/site-packages/_core.pth": f"{repo}/packages/core\n"}.items():
+        (repo / path).parent.mkdir(parents=True, exist_ok=True)
+        (repo / path).write_text(text)
+    _commit(repo, "old")
+    (repo / "packages/core/core/fmt.py").write_text(core.replace("str(x)", "str(x) + '!'"))
+    (repo / "page.py").write_text(app.replace("return fmt(x)", "return fmt(x) + '?'"))
+    (repo / "test_page.py").write_text(test.format("1!?"))
+    code, res = _undo(capsys)
+    assert code == 0 and [r["status"] for r in res["edits"]] == ["protected", "protected"], res
+
+
+def test_undo_does_not_count_a_missing_renamed_module_as_a_test_that_needs_the_edit(repo, capsys):
+    (repo / "labels").mkdir()
+    (repo / "labels/__init__.py").write_text("def a(x):\n    return x\n")
+    go = "def go(x):\n    from labels import a\n    return a(x)\n\n\ndef up(x):\n    return x\n"
+    (repo / "go.py").write_text(go)
+    _commit(repo, "old")
+    (repo / "labels").rename(repo / "words")
+    (repo / "go.py").write_text(go.replace("labels", "words").replace("return x\n", "return x + 1\n"))
+    (repo / "test_go.py").write_text("from go import go, up\n\n\ndef test_go():\n    assert go(1) == 1\n\n\ndef test_up():\n    assert up(1) == 2\n")
+    subprocess.run(["git", "add", "-A"], cwd=repo, check=True)
+    code, res = _undo(capsys)
+    assert code == 0 and [r["status"] for r in res["edits"]] == ["load", "protected"], res
+
+
+def test_undo_runs_the_wider_tests_that_name_the_edited_code_first(shop):
+    texts = {"test_a.py": "import shop\n", "test_b.py": "from shop import tax\n", "test_c.py": "from shop import label\n"}
+    for name, text in texts.items():
+        (shop / name).write_text(text)
+    change, _ = undo.select(shop, shop, None, None)
+    strip = [e for e in change.edits if e.at and "strip" in e.at.old]
+    assert undo.nearest(shop, list(texts), strip) == ["test_c.py", "test_a.py", "test_b.py"]
+
+
+def test_undo_stops_when_the_failure_count_and_the_names_disagree(tmp_path):
+    r = types.SimpleNamespace(kind="pytest", last_output="F\n2 failed, 1 passed in 0.1s\n", plugin=["-p"], evidence=[],
+                              failed_file=tmp_path / "failed.txt", failed=[])
+    r.failed_file.write_text("t.py::test_a\n")
+    with pytest.raises(SystemExit, match="counted 2 failing tests and named 1"):
+        undo.read_failures(r, "killed", "")
+
+
+@needs_vitest
+@pytest.mark.parametrize("exports, built", [('{".": "./dist/index.js"}', "core/dist/index.js"), ('{".": "./dist/*.js"}', "core/dist/*.js")])
+def test_undo_is_not_certain_about_a_package_that_others_load_from_its_build(vrepo, capsys, exports, built):
+    # The undo changes the source only: the build that the app loads still holds the edit, so its test passes either way.
+    fmt = "export const fmt = (x) => String(x);\n"
+    test = 'import {{ fmt }} from "{}";\nimport {{ expect, test }} from "vitest";\ntest("t", () => expect(fmt(1)).toBe("{}"));\n'
+    src, own, app = vrepo / "core/src/index.ts", vrepo / "core/src/index.test.ts", vrepo / "app/page.test.ts"
+    for p in (src, app, vrepo / "core/dist/index.js"):
+        p.parent.mkdir(parents=True, exist_ok=True)
+    (vrepo / ".gitignore").write_text("node_modules\ndist\n")
+    (vrepo / "core/package.json").write_text('{"name": "core", "type": "module", "exports": %s}' % exports)
+    (vrepo / "node_modules/core").symlink_to("../core")
+    src.write_text(fmt)
+    own.write_text(test.format("./index", 1))
+    app.write_text(test.format("../core/dist/index.js" if "*" in exports else "core", 1))
+    _commit(vrepo, "old")
+    new = fmt.replace("String(x)", 'String(x) + "!"')
+    (vrepo / "core/dist/index.js").write_text(new)
+    src.write_text(new)
+    app.write_text(app.read_text().replace('"1"', '"1!"'))
+    vitest, unsure = ["node_modules/.bin/vitest", "run"], f"tests of other packages load the last build, {built}, "
+
+    # Only the app's test runs: it passes with all of the change undone, which proves nothing.
+    assert command.run(None, vitest, undo=True, tests=["app/page.test.ts"], fmt="json") == command.NA_EXIT
+    res = json.loads(capsys.readouterr().out)
+    assert "cannot tell" in res["na"] and unsure in res["na"] and "do not cover" not in res["na"], res
+
+    # Beside an edit that the package's own test needs, the untested one is a survivor, marked in the text and the receipt.
+    own.write_text(test.format("./index", "1!"))
+    src.write_text("export const pad = (x) => x + 1;\n" + new)
+    assert command.run(None, vitest, undo=True, tests=["core/src/index.test.ts"], budget=0, receipt=str(vrepo / "node_modules/r.json")) == 0
+    text = capsys.readouterr().out
+    assert f"? not certain: {unsure}" in text and "1 not needed by these tests (1 not certain)" in text, text
+    res = json.loads((vrepo / "node_modules/r.json").read_text())
+    assert [r["status"] for r in res["edits"]] == ["survived", "protected"] and unsure in res["edits"][0]["why"], res
+    assert unsure in res["survivors"][0]["not_certain"]
+    assert command.run(None, [], replay=res["survivors"][0]["id"], tests=["app/page.test.ts"], fmt="json") == 0
+    assert unsure in json.loads(capsys.readouterr().out)["survivors"][0]["not_certain"]
