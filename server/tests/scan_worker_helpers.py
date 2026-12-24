@@ -29,23 +29,22 @@ def fake_analyze(path: str):
     return {"pid": os.getpid(), "filename": path}
 
 
-def fake_lizard_analyze(path: str):
-    """Like ``fake_analyze`` but returns a lizard-shaped result the tree builder accepts."""
-    from types import SimpleNamespace
+def fake_node_analyze(path: str):
+    """Like ``fake_analyze`` but returns the file's node, as a scan needs."""
+    from app.services.analysis import analyze_file_node
 
     if Path(path).name.startswith("hang"):
         time.sleep(60)
-    return SimpleNamespace(filename=path, nloc=1, average_cyclomatic_complexity=1.0, function_list=[])
-
+    return analyze_file_node(path)
 
 
 def fake_tree_analyze(path: str):
-    """Lizard-shaped results; ``slow*`` files finish late and ``error*`` files fail."""
-    from types import SimpleNamespace
+    """Real nodes; ``slow*`` files finish late and ``error*`` files fail."""
+    from app.services.analysis import analyze_file_node
 
     name = Path(path).name
     if name.startswith("slow"):
         time.sleep(0.3)
     if name.startswith("error"):
         return {"error": "boom", "filename": path}
-    return SimpleNamespace(filename=path, nloc=1, average_cyclomatic_complexity=1.0, function_list=[])
+    return analyze_file_node(path)

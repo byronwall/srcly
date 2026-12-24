@@ -9,6 +9,7 @@ module only selects and ranks. A repo with no ``docs/capabilities/*.yaml`` gets 
 from __future__ import annotations
 
 import difflib
+import json
 import shlex
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple
@@ -297,7 +298,7 @@ def touched(
             # Always a checkout: the live folder can differ from the commit in ways Git status hides.
             with snapshot_checkout(repo, head_sha) as checkout:
                 # Scanned here, not through ``check``, so a temporary folder gets no analysis cache entry.
-                tree = head_tree or analysis.scan_codebase(checkout, verbose=False).model_dump(mode="json", by_alias=True)
+                tree = head_tree or json.loads(analysis.scan_codebase_json(checkout, verbose=False))
                 result = _check_head(checkout, base, tree)
         if result["status"] != "checked":
             return None

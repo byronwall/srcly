@@ -116,7 +116,7 @@ def test_commit_sides_are_cached_by_sha(repo: Path, monkeypatch):
     def no_scan(*_args, **_kwargs):
         raise AssertionError("cached commit sides must not be rescanned")
 
-    monkeypatch.setattr(snapshots.analysis, "scan_codebase", no_scan)
+    monkeypatch.setattr(snapshots.analysis, "scan_codebase_json", no_scan)
     monkeypatch.setattr(snapshots, "snapshot_checkout", no_scan)
     payload = build_compare(repo, "main", "feature")
     assert payload["base"]["cached"] and payload["head"]["cached"]
@@ -126,7 +126,7 @@ def test_checkout_is_removed_when_the_scan_fails(repo: Path, monkeypatch):
     def boom(*_args, **_kwargs):
         raise RuntimeError("scan exploded")
 
-    monkeypatch.setattr(snapshots.analysis, "scan_codebase", boom)
+    monkeypatch.setattr(snapshots.analysis, "scan_codebase_json", boom)
     before = _worktree_count(repo)
     with pytest.raises(RuntimeError):
         build_compare(repo, "main", "feature", force=True)

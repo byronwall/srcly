@@ -2,8 +2,8 @@
 
 from pathlib import Path
 
+from app.models import Node
 from app.services import analysis
-from app.services.scan_jobs import serialize_tree
 
 
 def test_repeat_scans_are_byte_identical(monkeypatch, tmp_path: Path) -> None:
@@ -28,9 +28,9 @@ def test_repeat_scans_are_byte_identical(monkeypatch, tmp_path: Path) -> None:
 
     monkeypatch.setattr(analysis, "run_file_analyses", run_with_fake)
 
-    first = analysis.scan_codebase(root, verbose=False)
-    second = analysis.scan_codebase(root, verbose=False)
-    assert serialize_tree(first) == serialize_tree(second)
+    data = analysis.scan_codebase_json(root, verbose=False)
+    assert analysis.scan_codebase_json(root, verbose=False) == data
+    first = Node.model_validate_json(data)
 
     # The forced failure sorts in with its siblings instead of trailing them.
     assert [c.name for c in first.children] == ["a.py", "b", "c", "error_mid.py", "m.py"]

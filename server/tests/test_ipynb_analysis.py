@@ -2,7 +2,7 @@ from pathlib import Path
 import json
 
 from app.services.ipynb.ipynb_analysis import NotebookAnalyzer
-from app.services.analysis import create_node, attach_file_metrics
+from tree_helpers import file_node as scan_node
 
 
 def _write_notebook(tmp_path: Path) -> Path:
@@ -61,14 +61,13 @@ def test_ipynb_loc_counts_only_source_lines(tmp_path):
     assert any("[code]" in name for name in names)
 
 
-def test_ipynb_integration_with_attach_file_metrics(tmp_path):
+def test_ipynb_file_node(tmp_path):
     path = _write_notebook(tmp_path)
 
     analyzer = NotebookAnalyzer()
     metrics = analyzer.analyze_file(str(path))
 
-    file_node = create_node(path.name, "file", str(path))
-    attach_file_metrics(file_node, metrics)
+    file_node = scan_node(str(path), "notebook", metrics)
 
     # File LOC should match notebook LOC computed from cell sources only.
     assert file_node.metrics.loc == 4

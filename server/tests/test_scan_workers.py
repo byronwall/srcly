@@ -43,7 +43,7 @@ def test_pool_returns_results_and_reports_errors(tmp_path: Path) -> None:
         on_file_done=lambda completed, total, path, failure: done.append((completed, path, failure)),
     )
 
-    assert sorted(r["filename"] for r in outcome.results) == sorted([files[0], files[2]])
+    assert sorted(path for path, _ in outcome.results) == sorted([files[0], files[2]])
     assert [(f.path, f.reason) for f in outcome.failures] == [(files[1], "error")]
     assert [c for c, _, _ in done] == [1, 2, 3]
     _assert_no_live_workers()
@@ -79,7 +79,7 @@ def test_pool_reuses_and_recycles_workers(tmp_path: Path) -> None:
         files, timeout_seconds=10, max_workers=1, max_tasks_per_worker=2, analyze_fn=fake_analyze
     )
 
-    pids = [r["pid"] for r in outcome.results]
+    pids = [r["pid"] for _, r in outcome.results]
     # One worker at a time, recycled every 2 tasks: 3 distinct processes.
     assert len(set(pids)) == 3
     assert pids[0] == pids[1]
@@ -90,7 +90,7 @@ def test_workers_ignore_sigint(tmp_path: Path) -> None:
         _paths(tmp_path, "sigint.py"), timeout_seconds=10, max_workers=1, analyze_fn=fake_analyze
     )
 
-    assert outcome.results[0]["sigint_ignored"] is True
+    assert outcome.results[0][1]["sigint_ignored"] is True
 
 
 def test_pool_cancel_stops_promptly_and_cleans_up(tmp_path: Path) -> None:
@@ -220,7 +220,7 @@ def test_pool_returns_results_larger_than_pipe_buffer(tmp_path: Path) -> None:
     files = _paths(tmp_path, "big.py")
     outcome = run_file_analyses(files, timeout_seconds=5, max_workers=1, analyze_fn=fake_analyze)
     assert outcome.failures == []
-    assert len(outcome.results[0]["payload"]) == 1024 * 1024
+    assert len(outcome.results[0][1]["payload"]) == 1024 * 1024
 
 
 def test_worker_startup_does_not_count_against_timeout(monkeypatch, tmp_path: Path) -> None:
@@ -233,7 +233,7 @@ def test_worker_startup_does_not_count_against_timeout(monkeypatch, tmp_path: Pa
     files = _paths(tmp_path, "hang.py", "a.py", "b.py")
     outcome = run_file_analyses(files, timeout_seconds=0.3, max_workers=1, analyze_fn=fake_boot_analyze)
     assert [(Path(f.path).name, f.reason) for f in outcome.failures] == [("hang.py", "timeout")]
-    assert sorted(Path(r["filename"]).name for r in outcome.results) == ["a.py", "b.py"]
+    assert sorted(Path(path).name for path, _ in outcome.results) == ["a.py", "b.py"]
 
 
 def test_pool_gives_up_when_workers_cannot_start(monkeypatch, tmp_path: Path) -> None:

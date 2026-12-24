@@ -1,6 +1,5 @@
 """Files lizard has no reader for, and files over the analysis size cap."""
 
-import types
 from pathlib import Path
 
 import lizard
@@ -90,12 +89,7 @@ def test_file_over_cap_is_kept_as_too_large_without_dispatch(monkeypatch, tmp_pa
 
     def fake_runner(files_to_scan: list[str], timeout_seconds: float, max_workers: int, **kwargs):
         dispatched.extend(files_to_scan)
-        return [
-            types.SimpleNamespace(
-                filename=f, nloc=1, average_cyclomatic_complexity=1.0, function_list=[]
-            )
-            for f in files_to_scan
-        ]
+        return {path: analysis.analyze_file_node(path) for path in files_to_scan}, []
 
     monkeypatch.setattr(analysis, "_run_file_analyses_with_hard_timeouts", fake_runner)
 

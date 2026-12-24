@@ -14,7 +14,7 @@ from fastapi.testclient import TestClient
 from app.main import app
 from app.services import activity, analysis, metric_catalog, reporting
 from app.services.compare.git_refs import GitTimeout
-from app.services.scan_jobs import ScanJob, serialize_tree
+from app.services.scan_jobs import ScanJob
 
 
 def git(repo: Path, *args: str, env: dict | None = None) -> str:
@@ -224,7 +224,7 @@ def test_parse_handles_renames_and_binary() -> None:
 
 
 def _scan_json(root: Path) -> dict:
-    return json.loads(serialize_tree(analysis.scan_codebase(root, verbose=False)))
+    return json.loads(analysis.scan_codebase_json(root, verbose=False))
 
 
 def _find(node: dict, name: str) -> dict:

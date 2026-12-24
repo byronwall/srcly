@@ -129,7 +129,7 @@ def load_or_scan(root: Path, fingerprint: str, *, refresh: bool = False, verbose
             print(f"♻️  Reusing the cached analysis of {root} (files unchanged)", file=sys.stderr, flush=True)
         return json.loads(entry.data), entry, entry.created_at, entry.scan_seconds
     scanned_at, started = time.time(), time.monotonic()
-    raw = analysis.scan_codebase(root, verbose=verbose).model_dump_json(by_alias=True).encode()
+    raw = analysis.scan_codebase_json(root, verbose=verbose)
     data = json.loads(raw)
     scan_seconds = time.monotonic() - started
     cache.analysis_cache.save(

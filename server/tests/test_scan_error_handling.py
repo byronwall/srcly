@@ -1,6 +1,4 @@
 from pathlib import Path
-import types
-
 
 from app.services import analysis
 
@@ -43,23 +41,9 @@ def test_scan_codebase_skips_error_results(monkeypatch, tmp_path: Path) -> None:
     bad_file.write_text("print('bad')\n")
 
     def fake_runner(files_to_scan: list[str], timeout_seconds: float, max_workers: int, **kwargs):
-        # Return a mix of successful and error results, matching the shapes
-        # scan_codebase expects to be defensive about.
-        out = []
-        for file_path in files_to_scan:
-            path = Path(file_path)
-            if path.name == "good.py":
-                out.append(
-                    types.SimpleNamespace(
-                        filename=str(path),
-                        nloc=1,
-                        average_cyclomatic_complexity=1.0,
-                        function_list=[],
-                    )
-                )
-            else:
-                out.append({"error": "boom", "filename": str(path)})
-        return out
+        nodes = {path: analysis.analyze_file_node(path) for path in files_to_scan if Path(path).name == "good.py"}
+        failures = [{"error": "boom", "filename": path, "reason": "error"} for path in files_to_scan if path not in nodes]
+        return nodes, failures
 
     # Patch the hard-timeout runner so this test stays fast and deterministic.
     monkeypatch.setattr(analysis, "_run_file_analyses_with_hard_timeouts", fake_runner)
@@ -95,9 +79,9 @@ def test_timed_out_file_stays_in_tree_with_fallback_loc(monkeypatch, tmp_path: P
     real_run = analysis.run_file_analyses
 
     def run_with_fake(files, **kwargs):
-        from scan_worker_helpers import fake_lizard_analyze
+        from scan_worker_helpers import fake_node_analyze
 
-        return real_run(files, analyze_fn=fake_lizard_analyze, **kwargs)
+        return real_run(files, analyze_fn=fake_node_analyze, **kwargs)
 
     monkeypatch.setattr(analysis, "run_file_analyses", run_with_fake)
 
