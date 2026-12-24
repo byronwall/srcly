@@ -27,10 +27,14 @@ export default function JourneyStatePanel(props: {
   onState: (id: string | null) => void;
   onFinding: (id: string | null) => void;
   onOpenCite: (file: string, line?: number) => void;
+  /** Beside the Controls board, which lights gestures, not windows. */
+  board?: boolean;
 }) {
   const v = () => props.map.viewport!;
   const r = () => reading(props.map);
   const [all, setAll] = createSignal(false);
+  const [routes, setRoutes] = createSignal(false);
+  const r0 = () => reading(props.map);
   const name = (id: string | null) => (id ? props.map.surfaces.find((s) => s.id === id)?.title ?? id : "Anywhere");
   const stateName = (id: string) => v().states.find((s) => s.id === id)?.title ?? id;
   const state = createMemo(() => v().states.find((s) => s.id === props.state) ?? null);
@@ -106,9 +110,10 @@ export default function JourneyStatePanel(props: {
       <>
         <div>
           <div class="jr-find-nav">
-            <button type="button" class="jr-crumb rail-kicker" onClick={() => props.onFinding(null)} title="Back (Esc)" data-journey-crumb="findings">
+            <button type="button" class="jr-crumb rail-kicker" onClick={() => props.onFinding(null)} title="Back to every finding (Esc)" data-journey-crumb="findings">
               ‹ Every finding
             </button>
+            <span class="rail-kicker vp-find-kind">Finding</span>
             <Show when={at() >= 0}>
               <button type="button" class="jr-tool jr-tool-icon" disabled={at() === 0} onClick={() => props.onFinding(order()[at() - 1])} title="Previous finding (k)" data-journey-finding-prev>
                 <ChevronLeft size={13} />
@@ -123,6 +128,19 @@ export default function JourneyStatePanel(props: {
           <Show when={!lettered()} fallback={<p class="rail-prose vp-gesture-said"><Gesture do={r().actionsOf(p.f)[0].do} /> {actionText(r().actionsOf(p.f)[0])}</p>}>
             <p class="rail-prose">{p.f.text}</p>
           </Show>
+          <Show when={change()} fallback={<p class="rail-prose">Intended: {p.f.meant}</p>}>
+            {(c) => (
+              <div class="vp-fix" data-journey-fix="">
+                <p class="rail-prose">
+                  <b>To fix:</b> {c().text}.{c().findings.length > 1 ? ` It closes ${c().findings.length} findings.` : ""}
+                </p>
+                <button type="button" class="jr-tool jr-copy" onClick={() => copy(c().brief)} data-journey-copy>
+                  {copied() ? "Copied" : "Copy as a task"}
+                </button>
+              </div>
+            )}
+          </Show>
+          <p class="jr-muted jr-small vp-covers" data-journey-covers="">On {p.f.evidence.length > 1 ? "these windows, in order" : "this window"}: {p.f.evidence.map((e) => r().no.get(e.state)).join(", ")}{props.board ? "" : ", numbered on the left"}.</p>
         </div>
         <Show when={lettered()}>
           <section class="vp-results" style={{ "--vp-panes": v().panes.length }} data-journey-results="">
@@ -145,27 +163,19 @@ export default function JourneyStatePanel(props: {
               const s = () => v().states.find((x) => x.id === e.state)!;
               return (
                 <div>
-                  <button type="button" class="jr-evidence-say" onClick={() => props.onState(e.state)} title={`Open ${s().title}`} data-journey-evidence-state={e.state}>
-                    <span class="jr-evidence-no">{i() + 1}</span> {e.say}
-                  </button>
+                  <p class="jr-evidence-say" data-journey-evidence-state={e.state}>
+                    <span class="jr-evidence-no">{i() + 1}</span>
+                    <span>{e.say}</span>
+                    <button type="button" class="jr-at vp-evidence-open" onClick={() => props.onState(e.state)} title={`Open window ${r().no.get(e.state)}, ${s().title}`}>
+                      Window {r().no.get(e.state)} →
+                    </button>
+                  </p>
                   <JourneyMove map={props.map} rootPath={props.rootPath} state={s()} only after={i() > 0 ? p.f.evidence[i() - 1].state : undefined} fallback={<div class="jr-state-big"><StateWindow map={props.map} state={s()} /></div>} />
                 </div>
               );
             }}
           </For>
         </section>
-        <Show when={change()} fallback={<p class="rail-prose">Intended: {p.f.meant}</p>}>
-          {(c) => (
-            <RailSection title="What would close it">
-              <p class="rail-prose">
-                {c().text}.{c().findings.length > 1 ? ` It closes ${c().findings.length} findings.` : ""}
-              </p>
-              <button type="button" class="jr-tool jr-copy" onClick={() => copy(c().brief)} data-journey-copy>
-                {copied() ? "Copied" : "Copy as a task"}
-              </button>
-            </RailSection>
-          )}
-        </Show>
         <Show when={acts().length}>
           <RailSection title="Actions" count={acts().length}>
             <For each={acts()}>{(a) => <Action a={a} />}</For>
@@ -216,26 +226,31 @@ export default function JourneyStatePanel(props: {
             </Show>
             <Show when={v().routes.length}>
               <RailSection title="Several ways to one result" count={v().routes.length} data-journey-routes="">
-                <p class="jr-muted jr-small jr-note">A choice the app gives people, never a finding.</p>
-                <For each={v().routes}>
-                  {(r) => (
-                    <div class="jr-state-action">
-                      <b>{[r.does, r.object].filter(Boolean).join(" · ")}</b>
-                      <For each={r.ways}>
-                        {(w) => (
-                          <div class="jr-small">
-                            {w.do} in {name(w.in)}
-                            <span class="jr-muted">
-                              {" "}
-                              · {w.states.length} of {v().states.length} states · hint: {said(w.hint, "none")}
-                              {w.one_meaning ? "" : " · means other things elsewhere"}
-                            </span>
-                          </div>
-                        )}
-                      </For>
-                    </div>
-                  )}
-                </For>
+                <p class="jr-muted jr-small jr-note">A choice the app gives people, never a finding. Open a way to see the window it starts in.</p>
+                <button type="button" class="vp-more" onClick={() => setRoutes(!routes())} aria-expanded={routes()} data-journey-routes-toggle="">
+                  {routes() ? "Hide them" : `Show ${plural(v().routes.length, "result")}`}
+                </button>
+                <Show when={routes()}>
+                  <For each={v().routes}>
+                    {(r) => (
+                      <div class="jr-state-action">
+                        <b>{[r.does, r.object].filter(Boolean).join(" · ")}</b>
+                        <For each={r.ways}>
+                          {(w) => (
+                            <button type="button" class="vp-way" onClick={() => w.states[0] && props.onState(w.states[0])} title={`Open window ${r0().no.get(w.states[0])}, where this way works`} data-journey-route-way="">
+                              <Gesture do={w.do} /> {w.do} in {name(w.in)}
+                              <span class="jr-muted">
+                                {" "}
+                                · {w.states.length} of {v().states.length} windows · hint: {said(w.hint, "none")}
+                                {w.one_meaning ? "" : " · means other things elsewhere"}
+                              </span>
+                            </button>
+                          )}
+                        </For>
+                      </div>
+                    )}
+                  </For>
+                </Show>
               </RailSection>
             </Show>
             <Show when={meant().length}>
