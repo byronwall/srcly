@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.30.0](https://github.com/byronwall/srcly/compare/v1.29.0...v1.30.0) (2026-12-24)
+
+
+### Features
+
+* **mutate:** list the edits of a change that no test notices (--undo) ([#1204](https://github.com/byronwall/srcly/issues/1204)) ([6bf0662](https://github.com/byronwall/srcly/commit/6bf066201f87635a2c5c82021869df5ede2a9300))
+
+
+### Bug Fixes
+
+* **dataflow:** name awaited library calls and skip constant keys in Python traces ([#1202](https://github.com/byronwall/srcly/issues/1202)) ([8b14933](https://github.com/byronwall/srcly/commit/8b14933f54f078e663df4cb3a6c2419c8f63d607))
+
 ## [1.29.0](https://github.com/byronwall/srcly/compare/v1.28.0...v1.29.0) (2026-12-23)
 
 
