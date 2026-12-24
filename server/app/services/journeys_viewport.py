@@ -106,6 +106,25 @@ def load(
         panes.append({"id": pid, "title": str(p.get("title") or pid), "at": at})
     pane_ids = {p["id"] for p in panes}
 
+    size = re.fullmatch(r"\s*(\d+)\s*x\s*(\d+)\s*", str(raw.get("window") or ""))
+
+    def click(sid: str, at: Any) -> Optional[Dict[str, float]]:
+        """``click: [x, y]`` in window pixels, as shares of the window; None when it is not said or not valid."""
+        if at is None:
+            return None
+        fix = "click: [<x>, <y>]  # pixels in the window it comes from, at viewport.window size"
+        if not size:
+            bad(f"state {sid}: click needs viewport.window, the size the screenshots were taken at", "window: 1440x900")
+            return None
+        if not (isinstance(at, list) and len(at) == 2 and all(isinstance(n, (int, float)) and not isinstance(n, bool) for n in at)):
+            bad(f"state {sid}: click is not [x, y]", fix)
+            return None
+        w, h = int(size.group(1)), int(size.group(2))
+        if not (0 <= at[0] <= w and 0 <= at[1] <= h):
+            bad(f"state {sid}: click {at} is outside the {w}x{h} window", fix)
+            return None
+        return {"x": at[0] / w, "y": at[1] / h}
+
     raws = {k: _dict(v) for k, v in _dict(raw.get("states")).items()}
     if not panes or not raws:
         bad("needs panes and states", "viewport:\n  panes: {main: {title: Main view, at: main}}\n  states:\n    home: {title: Home, shows: {main: <surface id>}}")
@@ -172,6 +191,8 @@ def load(
             "changed": sorted(k for k in pane_ids if shows.get(k) != base["shows"].get(k)) if parent else [],
             "note": r.get("note"),
             "shots": shots(r.get("shot")) + shots(r.get("shots")),
+            # Where the move that opens this state lands, as shares of the window it comes from.
+            "click": click(sid, r.get("click")) if parent else None,
             "meant": meant(r, f"state {sid}"),
         }
         return done[sid]
@@ -271,6 +292,8 @@ def load(
             bad(f"state {s['id']}: no action leads to it", f"actions:\n  - {{in: <surface>, do: click, does: <what happens>, to: {s['id']}}}", "state-unreached", "hint")
         if not s["shots"]:
             bad(f"state {s['id']}: no screenshot shows it", "shot: <image beside the map>", "state-without-shot", "hint")
+        elif s["from"] and not s["click"] and any(a["to"] == s["id"] and not a["do"].startswith("key ") for a in actions):
+            bad(f"state {s['id']}: the map does not say where the move into it lands", "click: [<x>, <y>]  # window pixels, recorded with the screenshot", "state-without-click", "hint")
     for text in out["unsaid"]:
         bad(f"not said: {text}", None, "viewport-unsaid", "hint")
     return out

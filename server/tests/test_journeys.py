@@ -1232,6 +1232,17 @@ def test_viewport_meant_closes_a_finding_and_bad_values_are_named(tmp_path: Path
     messages = " | ".join(p["message"] for p in _viewport(tmp_path, broken)["problems"])
     for part in ("'chrt' is not on the map", "from menu forms a loop", "do 'shake' does not start with a gesture", "YAML reads an unquoted on:", "'menus' is not on the map"):
         assert part in messages
+    # Where a move lands is a share of the window, named when its shape or the window size is wrong.
+    sized = VIEWPORT.replace("viewport:\n  panes:", "viewport:\n  window: 1000x500\n  panes:")
+    clicked = _viewport(tmp_path, sized.replace("from: grid, pick: a folder,", "from: grid, click: [250, 100], pick: a folder,").replace("shows: {over: menu}}", "shows: {over: menu}, shot: menu.png}"))
+    states = {s["id"]: s for s in clicked["viewport"]["states"]}
+    assert states["picked"]["click"] == {"x": 0.25, "y": 0.2}
+    assert "state picked: the map does not say" not in " | ".join(p["message"] for p in clicked["problems"])
+    assert any(p["code"] == "state-without-click" and "state menu:" in p["message"] for p in clicked["problems"])
+    for bad, says in (("[250]", "click is not [x, y]"), ("[2000, 100]", "outside the 1000x500 window")):
+        m = _viewport(tmp_path, sized.replace("from: grid, pick: a folder,", f"from: grid, click: {bad}, pick: a folder,"))
+        assert says in " | ".join(p["message"] for p in m["problems"])
+    assert "click needs viewport.window" in " | ".join(p["message"] for p in _viewport(tmp_path, VIEWPORT.replace("from: grid, pick: a folder,", "from: grid, click: [1, 1], pick: a folder,"))["problems"])
     # A block of any other shape is a named problem, not a crash.
     for junk in ("viewport: 3", "viewport: {panes: [a], states: x, actions: {b: 1}}", "viewport: {panes: {main: 1}, states: {1: null}, actions: [null, {do: click}]}"):
         m = _viewport(tmp_path, VIEWPORT.split("viewport:")[0] + junk)

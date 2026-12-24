@@ -31,7 +31,7 @@ FIELDS = {
     "wrong_turn": {"at", "turn", "cost", "step"},
     "viewport": {"window", "panes", "states", "actions"},
     "pane": {"title", "at"},
-    "state": {"title", "from", "shows", "pick", "about", "shot", "shots", "note", "meant"},
+    "state": {"title", "from", "click", "shows", "pick", "about", "shot", "shots", "note", "meant"},
     "action": {"id", "in", "when", "object", "do", "does", "to", "back", "hint", "uses_pick", "results", "tells", "cite", "note", "meant"},
 }
 
@@ -87,6 +87,7 @@ RULES = {
     "meant-unused": "A viewport meant explains a finding that is no longer there.",
     "state-unreached": "No action leads to a viewport state.",
     "state-without-shot": "A viewport state has no screenshot.",
+    "state-without-click": "A viewport state does not say where the move into it lands.",
     "viewport-unsaid": "A fact a viewport finding needs is not on the map: look it up in the app.",
     "bad-proposal": "A proposal's surfaces or paths are not the shape a proposal file has.",
 }

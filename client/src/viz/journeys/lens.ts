@@ -18,6 +18,14 @@ export interface Lens {
   /** Set on a close-up: the whole window, and the part shown, as shares of it. */
   whole?: HTMLCanvasElement;
   at?: Box;
+  /** The whole window, uncropped, for the before-and-after pair. */
+  full: HTMLCanvasElement;
+  /** The window it came from, drawn the same way, and the changed parts as shares of the whole window. */
+  before?: HTMLCanvasElement;
+  boxes: Box[];
+  /** Height over width of the screenshot, and of the one before: a picture taller than the frame is cut at the foot. */
+  aspect: number;
+  beforeAspect?: number;
 }
 
 const sheet = (w: number, h: number) => {
@@ -42,7 +50,7 @@ const picture = (url: string) => {
     );
   return pictures.get(url)!;
 };
-type Box = { x: number; y: number; w: number; h: number };
+export type Box = { x: number; y: number; w: number; h: number };
 const FULL: Box = { x: 0, y: 0, w: 1, h: 1 };
 /** A part of a window's picture, drawn to the size of a card. */
 const draw = (i: HTMLImageElement, at = FULL) => {
@@ -113,9 +121,9 @@ function boxes(hit: Uint8Array, bw: number, bh: number) {
   return out.map((b) => ({ x: (b.x0 * BLOCK - 3) / W, y: (b.y0 * BLOCK - 3) / H, w: ((b.x1 - b.x0 + 1) * BLOCK + 6) / W, h: ((b.y1 - b.y0 + 1) * BLOCK + 6) / H }));
 }
 
-function compare(img: HTMLImageElement, before: HTMLImageElement): Lens {
+function compare(img: HTMLImageElement, before: HTMLImageElement): Omit<Lens, "aspect"> {
   const [plain, , { data: A }] = draw(img);
-  const [, , { data: B }] = draw(before);
+  const [old, , { data: B }] = draw(before);
   const bw = Math.ceil(W / BLOCK);
   const bh = Math.ceil(H / BLOCK);
   const count = new Uint16Array(bw * bh);
@@ -134,18 +142,25 @@ function compare(img: HTMLImageElement, before: HTMLImageElement): Lens {
     rows[(q / bw) | 0]++;
   });
   // Nearly all of the window is new: a box around everything says nothing.
-  if (!n || n > bw * bh * 0.5) return { canvas: plain, changed: [] };
+  if (!n || n > bw * bh * 0.5) return { canvas: plain, changed: [], full: plain, before: old, boxes: [] };
   const changed = boxes(hit, bw, bh);
+  const pair = { full: plain, before: old, boxes: changed };
   const [x0, x1] = span(cols);
   const [y0, y1] = span(rows);
   const w = Math.max((x1 - x0 + 7) * BLOCK, (y1 - y0 + 7) * BLOCK * RATIO, W * 0.4) / W;
-  if (w > 0.66) return { canvas: plain, changed };
+  if (w > 0.66) return { canvas: plain, changed, ...pair };
   const mid = (lo: number, hi: number, size: number) => Math.max(0, Math.min(1 - w, (((lo + hi + 1) / 2) * BLOCK) / size - w / 2));
   const at = { x: mid(x0, x1, W), y: mid(y0, y1, H), w, h: w };
   const [whole, wx] = sheet(128, 80);
   wx.drawImage(plain, 0, 0, 128, 80);
-  return { canvas: draw(img, at)[0], changed: changed.map((b) => ({ x: (b.x - at.x) / w, y: (b.y - at.y) / w, w: b.w / w, h: b.h / w })), whole, at };
+  return { canvas: draw(img, at)[0], changed: changed.map((b) => ({ x: (b.x - at.x) / w, y: (b.y - at.y) / w, w: b.w / w, h: b.h / w })), whole, at, ...pair };
 }
+
+/** No comparison: a different size, or no window before. The window before is still drawn when there is one. */
+const plainLens = (img: HTMLImageElement, old: HTMLImageElement | null): Omit<Lens, "aspect"> => {
+  const canvas = draw(img)[0];
+  return { canvas, changed: [], full: canvas, before: old ? draw(old)[0] : undefined, boxes: [] };
+};
 
 const lenses = new Map<string, Promise<Lens>>();
 let queue: Promise<unknown> = Promise.resolve();
@@ -154,7 +169,7 @@ export function lens(url: string, before: string | null): Promise<Lens> {
   const key = `${url}\n${before}`;
   if (!lenses.has(key)) {
     const made = Promise.all([picture(url), before ? picture(before).catch(() => null) : null]).then(([img, old]) => {
-      const run = queue.then(() => new Promise((r) => setTimeout(r))).then(() => (old && Math.abs(old.naturalHeight / old.naturalWidth - img.naturalHeight / img.naturalWidth) < 0.01 ? compare(img, old) : { canvas: draw(img)[0], changed: [] }));
+      const run = queue.then(() => new Promise((r) => setTimeout(r))).then(() => (old && Math.abs(old.naturalHeight / old.naturalWidth - img.naturalHeight / img.naturalWidth) < 0.01 ? compare(img, old) : plainLens(img, old))).then((l) => ({ ...l, aspect: img.naturalHeight / img.naturalWidth, beforeAspect: old ? old.naturalHeight / old.naturalWidth : undefined }));
       queue = run.catch(() => {});
       return run;
     });

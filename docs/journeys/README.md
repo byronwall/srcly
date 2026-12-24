@@ -57,7 +57,7 @@ Run every command from `server/` as `uv run srcly journeys <command> ..` (or `sr
 | `inline-proposal` | hint | The map holds proposed screens, moves or paths inline. They load as one proposal, "In the map"; move them into a proposal file. |
 | `bad-user` | warning | A path's `user` is not `regular` or `power`. |
 | `bad-viewport`, `unknown-pane`, `unknown-state` | error | The `viewport` block has a value of the wrong shape, or names a pane or a state it does not list. See [A whole viewport](#a-whole-viewport). |
-| `viewport-unsaid`, `state-unreached`, `state-without-shot`, `meant-unused`, `no-power-walk` | hint | On a map with a `viewport` block: a fact a viewport finding needs is not on the map; no action leads to a state; a state has no screenshot; a `meant` explains a finding that is gone; scenarios no power user walks. |
+| `viewport-unsaid`, `state-unreached`, `state-without-shot`, `state-without-click`, `meant-unused`, `no-power-walk` | hint | On a map with a `viewport` block: a fact a viewport finding needs is not on the map; no action leads to a state; a state has no screenshot; a state does not say where the move into it lands; a `meant` explains a finding that is gone; scenarios no power user walks. |
 | `lonely-surface`, `proposed-step-no-adds`, `odds-without-why`, `screen-without-effort` | hint | Authoring advice; counted, listed with `--verbose`. |
 
 A problem that only one proposal causes is checked against today and carries that proposal's id: `check` prints it as `[<proposal>] …`, and the view opens it with that proposal picked.
@@ -230,7 +230,7 @@ viewport:
     over: {title: Overlay, at: over}
   states:                                  # the first is where the app opens
     grid: {title: Grid, shows: {side: tree, main: grid}, pick: null, shot: shots/grid.png}
-    picked: {title: Folder picked, from: grid, pick: a folder, about: {side: a folder, main: a folder}}
+    picked: {title: Folder picked, from: grid, click: [120, 340], pick: a folder, about: {side: a folder, main: a folder}}
     chart: {title: Chart, from: grid, shows: {main: chart}}
   actions:
     - {in: tree, when: [grid, picked], object: a folder, do: click, does: Picks it, to: picked, back: Esc}
@@ -240,6 +240,7 @@ viewport:
 ```
 
 - **A state inherits.** `from` names the state it comes from, and the state lists only what changed. `shows` maps a pane to a surface; `null` empties the pane.
+- **`click: [x, y]`** is where the move into the state lands, in pixels of the window it comes from, at the `window` size. srcly draws it as a ring on that window's screenshot, beside the screenshot after. Record it when you take the screenshot; a state without it says so in words, and no ring is guessed. A key needs none.
 - **`pick`** is what the person has picked, or `null` for nothing. Say it on the first state; the states that come from it inherit it. **`about`** says what each pane marks as picked: the same words when it marks the pick, other words when it shows something else, `null` when it marks nothing. A pane that shows the same pick in its own words, such as a filter bar that says "10 to 20" for two picked bars, says so with `{pick: 10 to 20}`. A new `pick` clears what the parent state said, so say `about` again.
 - **Several panes can be `at: main`**: a dashboard has one for each chart. **An overlay sits on top**: a state that only fills an `over` pane keeps the panes and the pick beneath it, so opening it loses nothing. What the overlay says it shows (`about`) is still compared with the rest.
 - **An action** is one gesture (`click`, `double-click`, `right-click`, `hover`, `drag`, `type`, `scroll`, or `key <name>`) on one `object` in one surface. Leave `in` out for a key that works anywhere. Without `when`, it works in every state that shows its surface with no overlay over it. Write `object:`, never `on:`, which YAML reads as `true`.
@@ -273,7 +274,7 @@ Every field is something a screenshot or the code can prove wrong. Do not write 
 
 The Journeys view gains **States** and **Controls** for such a map. A pane keeps one column in both, a picked value keeps one color, and a window keeps one number.
 
-- **States** shows every window as its screenshot. A box goes around what changed since the window it opens from; there is no box when nearly all of it is new. Point at a window to mark the way to it and where it leads. Under it: what each pane marks, the way in (`2 →` and the gesture) and the way back (`↩`). A window whose panes disagree is wider and lists each answer. A state without a `shot` is drawn as its panes.
+- **States** shows every window as its screenshot. A box goes around what changed since the window it opens from; there is no box when nearly all of it is new. Pick a window to see the move into it: the window before, with the parts about to change dashed and the click ringed, the gesture, then the window after. Point at a window to mark the way to it and where it leads. Under it: what each pane marks, the way in (`2 →` and the gesture) and the way back (`↩`). A window whose panes disagree is wider and lists each answer. A state without a `shot` is drawn as its panes.
 - **Controls** gives each gesture a row. **A letter is a result**, so two letters in a row are one gesture with two meanings. `×` does nothing, and `?` was not tried.
 - The panel beside them lists the changes that close the findings, worst first. Pick a finding to see its results and screenshots in order (`j` and `k` step through them), or a window to see everything a person can do there.
 

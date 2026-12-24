@@ -3,6 +3,7 @@ import { ChevronLeft, ChevronRight } from "lucide-solid";
 import { RailPanel, RailRow, RailSection } from "../../components/rail/Rail";
 import JourneyOverview, { FindingRow } from "./JourneyOverview";
 import { StateWindow } from "./JourneyStates";
+import JourneyMove from "./JourneyMove";
 import { Gesture, Letter, onWhat, ResultCells } from "./ViewportMarks";
 import { ShotFigure } from "./shots";
 import { FINDING_LABEL, actionText, assetUrl, type JourneyMap, type ViewAction, type ViewFinding } from "./model";
@@ -147,9 +148,7 @@ export default function JourneyStatePanel(props: {
                   <button type="button" class="jr-evidence-say" onClick={() => props.onState(e.state)} title={`Open ${s().title}`} data-journey-evidence-state={e.state}>
                     <span class="jr-evidence-no">{i() + 1}</span> {e.say}
                   </button>
-                  <Show when={s().shots[0]} fallback={<div class="jr-state-big"><StateWindow map={props.map} state={s()} /></div>}>
-                    {(shot) => <ShotFigure shot={shot()} alt={s().title} caption={false} url={(src) => assetUrl(props.rootPath, props.map.file, src)} />}
-                  </Show>
+                  <JourneyMove map={props.map} rootPath={props.rootPath} state={s()} only fallback={<div class="jr-state-big"><StateWindow map={props.map} state={s()} /></div>} />
                 </div>
               );
             }}
@@ -280,9 +279,8 @@ export default function JourneyStatePanel(props: {
                   <p class="rail-prose">{s().note}</p>
                 </Show>
               </div>
-              <Show when={s().shots.length} fallback={<div class="jr-state-big"><StateWindow map={props.map} state={s()} /></div>}>
-                <For each={s().shots}>{(shot) => <ShotFigure shot={shot} alt={s().title} url={(src) => assetUrl(props.rootPath, props.map.file, src)} />}</For>
-              </Show>
+              <JourneyMove map={props.map} rootPath={props.rootPath} state={s()} fallback={<div class="jr-state-big"><StateWindow map={props.map} state={s()} /></div>} />
+              <For each={s().shots.slice(1)}>{(shot) => <ShotFigure shot={shot} alt={s().title} url={(src) => assetUrl(props.rootPath, props.map.file, src)} />}</For>
               <Show when={r().found.get(s().id)!.length || meant().some((f) => f.states.includes(s().id))}>
                 <RailSection title="Findings here" count={r().found.get(s().id)!.length}>
                   <div style={{ "--vp-panes": v().panes.length }}>
