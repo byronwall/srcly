@@ -1,12 +1,14 @@
-import tree_sitter_python as tspython
-from tree_sitter import Language, Parser, Node
+import re
+import textwrap
 from typing import List
 
-import textwrap
+import tree_sitter_python as tspython
+from tree_sitter import Language, Parser, Node
 
 from app.services import comment_noise
-from app.services.analysis_types import FileMetrics, FunctionMetrics, add_cognitive, cognitive_nesting, iter_executable_scopes
+from app.services.analysis_types import FileMetrics, FunctionMetrics, add_cognitive, iter_executable_scopes
 from app.services.markers import MarkerSink
+from app.services.visit import grammar_words, visit_query, visited_nodes
 
 # Load Python grammar
 PYTHON_LANGUAGE = Language(tspython.language())
@@ -23,7 +25,9 @@ _COGNITIVE_STRUCTURAL = {
     'match_statement': 'match', 'conditional_expression': 'if-else expression',
 }
 _COGNITIVE_NESTS = frozenset(_COGNITIVE_STRUCTURAL)
-_FUNCTION_NODES = frozenset({'function_definition', 'async_function_definition', 'lambda', 'class_definition'})
+# The scopes, when the node is named: the `lambda` keyword token has the same type as the lambda (#608).
+_SCOPE_NODES = frozenset({'function_definition', 'async_function_definition', 'lambda', 'class_definition'})
+_IMPORT_NODES = frozenset({'import_statement', 'import_from_statement'})
 
 # Statements only code has, for telling commented-out code from prose.
 _PY_CODE_NODES = frozenset({
@@ -59,25 +63,50 @@ _NESTING_NOTES = {
 }
 
 
+# Every node type the analyzer looks at. A type missing here is never visited.
+_VISIT_QUERY = visit_query(
+    PYTHON_LANGUAGE,
+    frozenset(_COMPLEXITY_NOTES) | frozenset(_NESTING_NOTES) | _COGNITIVE_NESTS | _SCOPE_NODES | _IMPORT_NODES
+    | {'comment', 'boolean_operator', 'else_clause'},
+)
+
+_GRAMMAR_WORDS = grammar_words(PYTHON_LANGUAGE)
+_TWO_WORDS = re.compile(r"(?<!\w)([A-Za-z_]\w*)[ \t]+(?=([A-Za-z_]\w*))", re.ASCII)
+# From the first of these on, two words can be text (a string, a comment) or follow a line break in a statement.
+_MAY_HOLD_TEXT = re.compile(r"""['"#\\]""")
+
+
+def _reads_as_prose(text: str) -> bool:
+    """Two plain words side by side (`the file`) are never valid code, so parsing can be skipped.
+    tree-sitter's error recovery makes a parse of prose cost more than a parse of real code."""
+    stop = _MAY_HOLD_TEXT.search(text)
+    pairs = _TWO_WORDS.finditer(text, 0, stop.start() if stop else len(text))
+    return any(w[1] not in _GRAMMAR_WORDS and w[2] not in _GRAMMAR_WORDS for w in pairs)
+
+
 class PythonTreeSitterAnalyzer:
     def __init__(self):
         self.parser = Parser(PYTHON_LANGUAGE)
         # A MarkerSink records where each metric fires (code viewer overlay).
         self.markers: MarkerSink | None = None
 
-    def _cognitive(self, node: Node, active_scopes: List[dict]) -> None:
-        """Cognitive complexity increments (``add_cognitive``) for one node."""
-        if not active_scopes:
-            return
+    def _cognitive(self, node: Node, active_scopes: List[dict], nesting: int) -> None:
+        """Cognitive complexity increments (``add_cognitive``) for one node. ``nesting`` is the number of
+        structural breaks around it inside its own function (Sonar's nesting level)."""
         node_type = node.type
-        parent = node.parent
-        if node_type == 'elif_clause' or (node_type == 'else_clause' and parent is not None and parent.type == 'if_statement'):
-            amount, note = 1, 'elif' if node_type == 'elif_clause' else 'else'
+        if node_type == 'elif_clause':
+            amount, note = 1, 'elif'
+        elif node_type == 'else_clause':
+            parent = node.parent
+            if parent is None or parent.type != 'if_statement':
+                return
+            amount, note = 1, 'else'
         elif node_type in _COGNITIVE_STRUCTURAL:
-            amount = 1 + cognitive_nesting(node, _COGNITIVE_NESTS, _FUNCTION_NODES, lambda n: False)
+            amount = 1 + nesting
             note = _COGNITIVE_STRUCTURAL[node_type]
         elif node_type == 'boolean_operator':
             op = node.child_by_field_name('operator')
+            parent = node.parent
             # One increment per run of the same operator: `a and b and c` is one.
             if parent is not None and parent.type == 'boolean_operator':
                 parent_op = parent.child_by_field_name('operator')
@@ -119,14 +148,15 @@ class PythonTreeSitterAnalyzer:
 
         # Run single-pass traversal
         top_level_functions = []
-        self._scan_tree(tree.root_node, top_level_functions, [], 0)
+        nodes = visited_nodes(tree.root_node, _VISIT_QUERY)
+        self._scan_nodes(nodes, top_level_functions)
         
         # Every nesting block with its depth from the file root (see the TS analyzer).
         for depth, node in self._nesting_nodes:
             self._mark('max_nesting_depth', node, _NESTING_NOTES[node.type], amount=depth)
 
         # Calculate imports separately (logic is distinct and fast enough to keep separate/clean)
-        import_scope = self._compute_import_scope(tree.root_node, content)
+        import_scope = self._compute_import_scope(nodes, content)
         if import_scope is not None:
              top_level_functions.insert(0, import_scope)
 
@@ -172,6 +202,8 @@ class PythonTreeSitterAnalyzer:
             scopes.append(comment_noise.ScopeSpan(func.start_line, func.end_line, func, doc_start, doc_end))
 
         def looks_like_code(text: str) -> bool:
+            if _reads_as_prose(text):
+                return False
             source = textwrap.dedent(text)
             for candidate in (source, "def __srcly__():\n" + textwrap.indent(source, "    ")):
                 tree = self.parser.parse(candidate.encode('utf-8'))
@@ -182,149 +214,108 @@ class PythonTreeSitterAnalyzer:
         result = comment_noise.analyze(lines, self._comments, scopes, looks_like_code)
         comment_noise.apply(result, file_metrics, scopes, self.markers)
 
-    def _scan_tree(
-        self, 
-        node: Node, 
-        parent_list: List[FunctionMetrics], 
-        active_scopes: List[dict], 
-        current_nesting: int
-    ):
+    def _scan_nodes(self, nodes: List[Node], top_level: List[FunctionMetrics]) -> None:
         """
-        Single-pass visitor to collect metrics.
-        
-        parent_list: List to append new FunctionMetrics to (children of parent scope or top level).
+        Single pass over ``visited_nodes`` to collect metrics.
+
         active_scopes: Stack of dicts: {'metrics': FunctionMetrics, 'base_nesting': int}
-        current_nesting: Current nesting depth relative to file root.
+        nesting: Current nesting depth relative to file root.
+        cognitive: Structural breaks around the node inside its own function.
+        parent_list: Where a new scope goes (the children of the scope around it, or the top level).
         """
-        
-        node_type = node.type
-        
-        # 1. Update File Metrics
-        if node_type == 'class_definition':
-            self._file_classes_count += 1
-        elif node_type in {'import_statement', 'import_from_statement'}:
-            self._file_python_import_count += 1
-            self._mark('python_import_count', node, 'import')
-            
-        # 2. Check Nesting Depth for File
-        # File max nesting is just max of current_nesting encountered
-        # Wait, if we are at 'if' (nesting), current_nesting is passed as incremented.
-        # But we need to record it.
-        # Actually, let's track max seen.
-        is_nesting_node = node_type in {
-            'if_statement', 'for_statement', 'while_statement', 'try_statement', 
-            'with_statement', 'match_statement'
-        }
-        
-        # Update nesting for next recursion
-        next_nesting = current_nesting
-        if is_nesting_node:
-            next_nesting += 1
-            if self.markers is not None:
-                self._nesting_nodes.append((next_nesting, node))
+        active_scopes: List[dict] = []
+        # The open blocks and scopes around the current node: (end byte, then what to restore after it:
+        # nesting, cognitive, parent_list, whether it is a scope).
+        open_nodes: List[tuple[int, int, int, List[FunctionMetrics], bool]] = []
+        nesting, cognitive, parent_list = 0, 0, top_level
+        for node in nodes:
+            start = node.start_byte
+            while open_nodes and open_nodes[-1][0] <= start:
+                _, nesting, cognitive, parent_list, was_scope = open_nodes.pop()
+                if was_scope:
+                    active_scopes.pop()
+            node_type = node.type
 
-        if next_nesting > self._file_max_nesting_depth:
-            self._file_max_nesting_depth = next_nesting
+            # 1. Update File Metrics
+            if node_type == 'class_definition':
+                self._file_classes_count += 1
+            elif node_type in _IMPORT_NODES:
+                self._file_python_import_count += 1
+                self._mark('python_import_count', node, 'import')
 
-        # 3. Update Active Scopes (Nesting & Comments)
-        if node_type == 'comment':
-            lines = (node.end_point.row - node.start_point.row + 1)
-            text = node.text.decode('utf-8', errors='ignore')
-            is_todo = 'TODO' in text or 'FIXME' in text
-            
-            self._file_comment_lines += lines
-            self._comments.append(comment_noise.CommentSpan(
-                node.start_point.row + 1, node.end_point.row + 1, node.start_point.column,
-                text[1:].removeprefix(' '),
-            ))
-            if is_todo:
-                self._file_todo_count += 1
-                self._mark('todo_count', node, 'FIXME' if 'FIXME' in text and 'TODO' not in text else 'TODO')
-                
-            for scope in active_scopes:
-                scope['metrics'].comment_lines += lines
+            # 2. Nesting depth: for the file, the deepest block seen.
+            next_nesting = nesting
+            if node_type in _NESTING_NOTES:
+                next_nesting += 1
+                if self.markers is not None:
+                    self._nesting_nodes.append((next_nesting, node))
+                if next_nesting > self._file_max_nesting_depth:
+                    self._file_max_nesting_depth = next_nesting
+                for scope in active_scopes:
+                    # Depth relative to where the scope started
+                    depth = next_nesting - scope['base_nesting']
+                    if depth > scope['metrics'].max_nesting_depth:
+                        scope['metrics'].max_nesting_depth = depth
+
+            # 3. Comments
+            elif node_type == 'comment':
+                lines = (node.end_point.row - node.start_point.row + 1)
+                text = node.text.decode('utf-8', errors='ignore')
+                is_todo = 'TODO' in text or 'FIXME' in text
+
+                self._file_comment_lines += lines
+                self._comments.append(comment_noise.CommentSpan(
+                    node.start_point.row + 1, node.end_point.row + 1, node.start_point.column,
+                    text[1:].removeprefix(' '),
+                ))
                 if is_todo:
-                    scope['metrics'].todo_count += 1
-        
-        # Update Max Nesting for Scopes
-        if is_nesting_node:
-             for scope in active_scopes:
-                 # Depth relative to where the scope started
-                 depth = next_nesting - scope['base_nesting']
-                 if depth > scope['metrics'].max_nesting_depth:
-                     scope['metrics'].max_nesting_depth = depth
+                    self._file_todo_count += 1
+                    self._mark('todo_count', node, 'FIXME' if 'FIXME' in text and 'TODO' not in text else 'TODO')
 
-        # 4. Complexity (Applies to immediate scope only)
-        # Complexity types
-        if active_scopes:
-            current_scope = active_scopes[-1]['metrics']
-            if node_type in {
-                'if_statement', 'for_statement', 'while_statement', 'except_clause',
-                'with_statement', 'match_statement', 'case_pattern',
-                'elif_clause', 'conditional_expression',
-            }:
-                current_scope.cyclomatic_complexity += 1
-                self._mark('complexity', node, _COMPLEXITY_NOTES[node_type], owner=current_scope, amount=1)
-            elif node_type == 'boolean_operator':
-                # Check text for 'and'/'or'
-                # Optimization: check text content
-                text = node.text.decode('utf-8')
-                if 'and' in text or 'or' in text:
-                     current_scope.cyclomatic_complexity += 1
-                     op = node.child_by_field_name('operator')
-                     self._mark('complexity', node, op.text.decode() if op else 'and/or', owner=current_scope, amount=1)
-            self._cognitive(node, active_scopes)
-        
-        # 5. Handle Scope Creation
-        scope_created = False
-        target_list_for_children = parent_list
-        
-        # Define scope types
-        # `is_named`: the `lambda` keyword token also has the type `lambda` (#608).
-        is_scope = node.is_named and node_type in {
-            'function_definition',
-            'class_definition',
-            'lambda',
-            'async_function_definition'
-        }
-        
-        if is_scope:
-            new_metrics = self._create_scope_metrics(node)
-            parent_list.append(new_metrics)
-            if new_metrics.parameter_count:
-                count = new_metrics.parameter_count
-                self._mark('parameter_count', node, f"{count} param{'s' if count != 1 else ''}", owner=new_metrics, amount=count)
-            
-            # Function complexity default is 1
-            new_metrics.cyclomatic_complexity = 1
-            
-            new_scope_ctx = {
-                'metrics': new_metrics,
-                'base_nesting': current_nesting 
-                # Note: 'base_nesting' is the ambient nesting level AT the function definition.
+                for scope in active_scopes:
+                    scope['metrics'].comment_lines += lines
+                    if is_todo:
+                        scope['metrics'].todo_count += 1
+
+            # 4. Complexity (Applies to immediate scope only)
+            if active_scopes:
+                current_scope = active_scopes[-1]['metrics']
+                if node_type in _COMPLEXITY_NOTES:
+                    current_scope.cyclomatic_complexity += 1
+                    self._mark('complexity', node, _COMPLEXITY_NOTES[node_type], owner=current_scope, amount=1)
+                elif node_type == 'boolean_operator':
+                    # Check text for 'and'/'or'
+                    text = node.text.decode('utf-8')
+                    if 'and' in text or 'or' in text:
+                        current_scope.cyclomatic_complexity += 1
+                        op = node.child_by_field_name('operator')
+                        self._mark('complexity', node, op.text.decode() if op else 'and/or', owner=current_scope, amount=1)
+                self._cognitive(node, active_scopes, cognitive)
+
+            # 5. Handle Scope Creation
+            if node_type in _SCOPE_NODES and node.is_named:
+                new_metrics = self._create_scope_metrics(node)
+                parent_list.append(new_metrics)
+                if new_metrics.parameter_count:
+                    count = new_metrics.parameter_count
+                    self._mark('parameter_count', node, f"{count} param{'s' if count != 1 else ''}", owner=new_metrics, amount=count)
+
+                # Function complexity default is 1
+                new_metrics.cyclomatic_complexity = 1
+
+                # 'base_nesting' is the ambient nesting level AT the function definition.
                 # Content inside will start contributing to depth from there.
-            }
-            active_scopes.append(new_scope_ctx)
-            target_list_for_children = new_metrics.children
-            scope_created = True
-            doc = _docstring(node) if node_type != 'lambda' else None
-            if doc is not None:
-                self._add_docstring(doc)
-                self._docstrings[id(new_metrics)] = doc
-
-        # Recurse
-        for child in node.children:
-            # Optimization: If we just created a scope, we are passing its children list.
-            # But we must treat the child as children of the node.
-            # The 'target_list_for_children' is where the child's *scopes* should act effectively.
-            # Wait, `scan_tree` adds *scopes* to `parent_list`.
-            # If `child` is an `if_statement` (not a scope), it shouldn't be added to `parent_list`.
-            # `scan_tree` ONLY appends to `parent_list` IF `is_scope` is true.
-            # So passing `target_list_for_children` is safe.
-            self._scan_tree(child, target_list_for_children, active_scopes, next_nesting)
-
-        if scope_created:
-            active_scopes.pop()
+                active_scopes.append({'metrics': new_metrics, 'base_nesting': nesting})
+                doc = _docstring(node) if node_type != 'lambda' else None
+                if doc is not None:
+                    self._add_docstring(doc)
+                    self._docstrings[id(new_metrics)] = doc
+                # A function starts its own count of structural breaks.
+                open_nodes.append((node.end_byte, nesting, cognitive, parent_list, True))
+                nesting, cognitive, parent_list = next_nesting, 0, new_metrics.children
+            elif next_nesting != nesting or node_type in _COGNITIVE_NESTS:
+                open_nodes.append((node.end_byte, nesting, cognitive, parent_list, False))
+                nesting, cognitive = next_nesting, cognitive + (node_type in _COGNITIVE_NESTS)
 
     def _create_scope_metrics(self, node: Node) -> FunctionMetrics:
         name = self._get_scope_name(node)
@@ -372,12 +363,12 @@ class PythonTreeSitterAnalyzer:
             return count
         return 0
 
-    def _compute_import_scope(self, root_node: Node, content: bytes) -> FunctionMetrics | None:
+    def _compute_import_scope(self, nodes: List[Node], content: bytes) -> FunctionMetrics | None:
         """
         Create a synthetic top-level scope representing import statements.
         Kept separate as it requires specific logic for contiguous block merging.
         """
-        import_spans: List[tuple[int, int]] = []
+        import_spans = [(n.start_point.row + 1, n.end_point.row + 1) for n in nodes if n.type in _IMPORT_NODES]
         lines = content.splitlines()
 
         def only_blank_lines_between(end_line: int, start_line: int) -> bool:
@@ -389,16 +380,6 @@ class PythonTreeSitterAnalyzer:
                     if lines[idx].strip():
                         return False
             return True
-
-        def traverse(n: Node) -> None:
-            if n.type in {"import_statement", "import_from_statement"}:
-                start_line = n.start_point.row + 1
-                end_line = n.end_point.row + 1
-                import_spans.append((start_line, end_line))
-            for child in n.children:
-                traverse(child)
-
-        traverse(root_node)
 
         if not import_spans:
             return None

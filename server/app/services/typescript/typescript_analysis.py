@@ -1,3 +1,5 @@
+import re
+from bisect import bisect_left
 from pathlib import Path
 
 import tree_sitter_typescript as tstypescript
@@ -11,8 +13,9 @@ TSX_LANGUAGE = Language(tstypescript.language_tsx())
 from app.services import comment_noise
 from app.services.analysis_types import FileMetrics, FunctionMetrics, add_cognitive, cognitive_nesting, is_executable_scope, iter_executable_scopes
 from app.services.markers import MarkerSink
-from app.services.typescript.components import find_components
+from app.services.typescript.components import COMPONENT_NODES, find_components
 from app.services.typescript.template_regions import REGION_SCANNERS, parse_regions
+from app.services.visit import grammar_words, visit_query, visited_nodes
 
 _COMPLEXITY_NOTES = {
     'if_statement': 'if', 'for_statement': 'for', 'for_in_statement': 'for',
@@ -45,6 +48,42 @@ _TS_CODE_NODES = frozenset({
     'function_declaration', 'class_declaration', 'jsx_element', 'jsx_self_closing_element',
     'await_expression', 'new_expression', 'throw_statement', 'try_statement',
 })
+
+_NESTING_NODES = frozenset({
+    'if_statement', 'for_statement', 'for_in_statement', 'for_of_statement',
+    'while_statement', 'do_statement', 'switch_statement', 'try_statement', 'catch_clause',
+})
+_SCOPE_NODES = frozenset({
+    'function_declaration', 'method_definition', 'arrow_function', 'function_expression',
+    'generator_function', 'generator_function_declaration', 'class_declaration',
+    'interface_declaration', 'type_alias_declaration', 'object',
+})
+_JSX_NODES = frozenset({'jsx_element', 'jsx_self_closing_element', 'jsx_fragment'})
+# Every node type the scan looks at. A type missing here is never visited.
+_SCANNED = _NESTING_NODES | _SCOPE_NODES | _JSX_NODES | frozenset({
+    'class_expression', 'export_statement', 'export_declaration', 'import_statement', 'any', 'comment',
+    'ternary_expression', 'switch_case', 'else_clause', 'binary_expression', 'augmented_assignment_expression',
+})
+
+
+_SCAN_QUERIES = {language: visit_query(language, _SCANNED) for language in (TYPESCRIPT_LANGUAGE, TSX_LANGUAGE)}
+# A file that can hold components also needs their nodes: calls, returns and attributes, half of what is visited.
+_COMPONENT_QUERIES = {language: visit_query(language, _SCANNED | COMPONENT_NODES) for language in _SCAN_QUERIES}
+
+# Words that can start or join code when another word follows on the same line (`async function`, `x as T`).
+_GRAMMAR_WORDS = grammar_words(TYPESCRIPT_LANGUAGE) | grammar_words(TSX_LANGUAGE)
+_TWO_WORDS = re.compile(r"(?<![\w$])([A-Za-z_$][\w$]*)[ \t]+(?=([A-Za-z_$][\w$]*))", re.ASCII)
+# From the first of these on, two words can be text (a string, a comment, JSX) or a decorator and a name.
+_MAY_HOLD_TEXT = re.compile(r"""['"`/<#@\\]""")
+
+
+def _reads_as_prose(text: str) -> bool:
+    """Two plain words side by side (`the file`) are never valid code, so parsing can be skipped.
+    tree-sitter's error recovery makes a parse of prose cost more than a parse of real code."""
+    stop = _MAY_HOLD_TEXT.search(text)
+    pairs = _TWO_WORDS.finditer(text, 0, stop.start() if stop else len(text))
+    return any(w[1] not in _GRAMMAR_WORDS and w[2] not in _GRAMMAR_WORDS for w in pairs)
+
 
 _NESTING_NOTES = {
     'if_statement': 'if', 'for_statement': 'for', 'for_in_statement': 'for', 'for_of_statement': 'for',
@@ -92,6 +131,7 @@ class TreeSitterAnalyzer:
         if scan_regions := REGION_SCANNERS.get(Path(file_path).suffix.lower()):
             regions = scan_regions(content)
             roots = list(parse_regions(content, regions, TYPESCRIPT_LANGUAGE, TSX_LANGUAGE))
+            languages = [TYPESCRIPT_LANGUAGE if kind == "body" else TSX_LANGUAGE for _, _, kind in regions]
             # The file is one component: Astro, Svelte and Vue compile the template (with Astro's
             # frontmatter, Svelte's instance script or Vue's <script setup>) into one render
             # function, so every region's branches count on it, as a .tsx component's own body does
@@ -104,6 +144,7 @@ class TreeSitterAnalyzer:
             )
         else:
             roots = [parser.parse(content).root_node]
+            languages = [parser.language]
         
         nloc = len([l for l in lines if l.strip()])
         
@@ -132,6 +173,7 @@ class TreeSitterAnalyzer:
             top_level_functions.append(component)
             scopes = component.children
         active = [{'metrics': component, 'base_nesting': 0, 'visiting_jsx_root': None}] if component else []
+        visited: List[Node] = []
         for i, root in enumerate(roots):
             if component and (block := regions[i][2].partition("branch:")[2]):
                 # A template block such as {#if x} or v-for="x in xs" is one decision on the component.
@@ -139,10 +181,17 @@ class TreeSitterAnalyzer:
                 self._mark('complexity', root, block, owner=owner, amount=1)
                 add_cognitive(active, 1, propagate=True)
                 self._mark('cognitive_complexity', root, f"+1 {block}")
-            self._scan_tree(root, scopes, list(active), 0)
+            if is_tsx:
+                nodes = visited_nodes(root, _COMPONENT_QUERIES[languages[i]])
+                visited.extend(nodes)
+                nodes = [node for node in nodes if node.type in _SCANNED]
+            else:
+                nodes = visited_nodes(root, _SCAN_QUERIES[languages[i]])
+                visited.extend(nodes)
+            self._scan_nodes(nodes, scopes, list(active))
         
         # Compute derived metrics
-        import_scope = self._compute_import_scope(roots, content)
+        import_scope = self._compute_import_scope(visited, content)
         if import_scope is not None:
              scopes.insert(0, import_scope)
              
@@ -158,7 +207,7 @@ class TreeSitterAnalyzer:
         if self.markers is not None:
             self._mark_post_scan()
         if is_tsx:
-            self._attach_components(roots[0], top_level_functions)
+            self._attach_components(visited, top_level_functions)
 
         # Aggregate function metrics
         total_function_length = sum(f.nloc for f in real_functions)
@@ -196,6 +245,8 @@ class TreeSitterAnalyzer:
             scopes.append(comment_noise.ScopeSpan(func.start_line, func.end_line, func, doc_start, doc_end))
 
         def looks_like_code(text: str) -> bool:
+            if _reads_as_prose(text):
+                return False
             for source in (text, f"function __srcly__() {{\n{text}\n}}"):
                 tree = parser.parse(source.encode('utf-8'))
                 if not tree.root_node.has_error:
@@ -205,7 +256,7 @@ class TreeSitterAnalyzer:
         result = comment_noise.analyze(lines, self._comments, scopes, looks_like_code)
         comment_noise.apply(result, file_metrics, scopes, self.markers)
 
-    def _attach_components(self, root: Node, functions: List[FunctionMetrics]) -> None:
+    def _attach_components(self, nodes: List[Node], functions: List[FunctionMetrics]) -> None:
         """Copy component metrics onto the scopes of the components they measure."""
         by_span: Dict[tuple[int, int, str], FunctionMetrics] = {}
         def index(funcs: List[FunctionMetrics]) -> None:
@@ -214,7 +265,7 @@ class TreeSitterAnalyzer:
                 index(f.children)
         index(functions)
 
-        for comp in find_components(root):
+        for comp in find_components(nodes):
             func = by_span.get((comp.start_line, comp.end_line, comp.node.type))
             if func is None:
                 continue
@@ -231,20 +282,37 @@ class TreeSitterAnalyzer:
             for metric, node, note in comp.marks:
                 self._mark(metric, node, note)
 
-    def _scan_tree(
-        self,
-        node: Node,
-        parent_list: List[FunctionMetrics],
-        active_scopes: List[dict],
-        current_nesting: int,
-    ):
+    def _scan_nodes(self, nodes: List[Node], top_level: List[FunctionMetrics], active_scopes: List[dict]) -> None:
         """
-        Single-pass visitor.
+        Single pass over ``visited_nodes``.
         active_scopes: List of dicts with keys:
            'metrics': FunctionMetrics
            'base_nesting': int (nesting level at start of scope)
            'visiting_jsx_root': Node | None (tracks the first/root TSX node found in this scope)
         """
+        self._function_starts = [n.start_byte for n in nodes if n.type in ('arrow_function', 'function_expression')]
+        # The open blocks and scopes around the current node: (end byte, nesting before it, scopes list before it, is a scope).
+        open_nodes: List[tuple[int, int, List[FunctionMetrics], bool]] = []
+        nesting, parent_list = 0, top_level
+        for node in nodes:
+            start = node.start_byte
+            while open_nodes and open_nodes[-1][0] <= start:
+                _, nesting, parent_list, was_scope = open_nodes.pop()
+                if was_scope:
+                    active_scopes.pop()
+            next_nesting, children = self._visit(node, parent_list, active_scopes, nesting)
+            if next_nesting != nesting or children is not parent_list:
+                open_nodes.append((node.end_byte, nesting, parent_list, children is not parent_list))
+                nesting, parent_list = next_nesting, children
+
+    def _visit(
+        self,
+        node: Node,
+        parent_list: List[FunctionMetrics],
+        active_scopes: List[dict],
+        current_nesting: int,
+    ) -> tuple[int, List[FunctionMetrics]]:
+        """Count one node. Returns the nesting level and the scope list for the nodes inside it."""
         node_type = node.type
         
         # --- File Level Metrics ---
@@ -272,10 +340,7 @@ class TreeSitterAnalyzer:
 
         # --- Nesting & Logic ---
         
-        is_nesting_node = node_type in {
-            'if_statement', 'for_statement', 'for_in_statement', 'for_of_statement',
-            'while_statement', 'do_statement', 'switch_statement', 'try_statement', 'catch_clause'
-        }
+        is_nesting_node = node_type in _NESTING_NODES
         # `else if` parses as an if_statement inside the previous if's else_clause;
         # it continues the chain at the same depth rather than nesting deeper.
         if node_type == 'if_statement' and node.parent is not None and node.parent.type == 'else_clause':
@@ -348,9 +413,7 @@ class TreeSitterAnalyzer:
 
         # --- TSX/JSX Specifics ---
         
-        is_jsx_element = node_type in {'jsx_element', 'jsx_self_closing_element', 'jsx_fragment'}
-        
-        if is_jsx_element:
+        if node_type in _JSX_NODES:
             # Update Current Scope TSX Bounds
             if active_scopes:
                 scope_ctx = active_scopes[-1]
@@ -383,22 +446,8 @@ class TreeSitterAnalyzer:
             
         # --- Scope Handling ---
         
-        scope_created = False
-        target_list_for_children = parent_list
-        
         # Check if this node creates a new function/class/container scope
-        is_scope = node_type in {
-            'function_declaration',
-            'method_definition',
-            'arrow_function',
-            'function_expression',
-            'generator_function',
-            'generator_function_declaration',
-            'class_declaration',
-            'interface_declaration',
-            'type_alias_declaration',
-            'object',
-        }
+        is_scope = node_type in _SCOPE_NODES
         
         # JSX Element Scope Check
         if node_type in {'jsx_element', 'jsx_self_closing_element'}:
@@ -419,20 +468,12 @@ class TreeSitterAnalyzer:
                 'visiting_jsx_root': None
             }
             active_scopes.append(new_scope_ctx)
-            target_list_for_children = new_metrics.children
-            scope_created = True
-        
-        # --- Recurse ---
-        for child in node.children:
-            self._scan_tree(child, target_list_for_children, active_scopes, next_nesting)
-            
-        if scope_created:
-            active_scopes.pop()
+            return next_nesting, new_metrics.children
+        return next_nesting, parent_list
 
     def _cognitive(self, node: Node, active_scopes: List[dict]) -> None:
         """Cognitive complexity increments (``add_cognitive``) for one node."""
         node_type = node.type
-        parent = node.parent
         if _else_if(node):
             amount, note = 1, 'else if'
         elif node_type == 'else_clause':
@@ -447,6 +488,7 @@ class TreeSitterAnalyzer:
             if not op or op.text not in {b'&&', b'||', b'??'}:
                 return
             # One increment per run of the same operator: `a && b && c` is one.
+            parent = node.parent
             if parent is not None and parent.type == 'binary_expression':
                 parent_op = parent.child_by_field_name('operator')
                 if parent_op is not None and parent_op.text == op.text:
@@ -553,15 +595,9 @@ class TreeSitterAnalyzer:
         return False
 
     def _expression_defines_function(self, expr_node: Node) -> bool:
-        def has_func(n: Node) -> bool:
-            if n.type in {"arrow_function", "function_expression"}:
-                return True
-            for c in n.children:
-                if has_func(c):
-                    return True
-            return False
-        return has_func(expr_node)
-        
+        i = bisect_left(self._function_starts, expr_node.start_byte)
+        return i < len(self._function_starts) and self._function_starts[i] < expr_node.end_byte
+
     def _count_parameters(self, func_node: Node) -> int:
         if func_node.child_by_field_name('parameter') is not None:
             return 1  # `x => x`: a bare parameter has a field of its own
@@ -574,8 +610,8 @@ class TreeSitterAnalyzer:
             return count
         return 0
 
-    def _compute_import_scope(self, roots: List[Node], content: bytes) -> FunctionMetrics | None:
-        import_spans: List[tuple[int, int]] = []
+    def _compute_import_scope(self, nodes: List[Node], content: bytes) -> FunctionMetrics | None:
+        import_spans = [(n.start_point.row + 1, n.end_point.row + 1) for n in nodes if n.type == 'import_statement']
         lines = content.splitlines()
 
         def only_blank_lines_between(end_line: int, start_line: int) -> bool:
@@ -587,17 +623,6 @@ class TreeSitterAnalyzer:
                     if lines[idx].strip():
                         return False
             return True
-
-        def traverse(n: Node) -> None:
-            if n.type == "import_statement":
-                start_line = n.start_point.row + 1
-                end_line = n.end_point.row + 1
-                import_spans.append((start_line, end_line))
-            for child in n.children:
-                traverse(child)
-
-        for root in roots:
-            traverse(root)
 
         if not import_spans:
             return None

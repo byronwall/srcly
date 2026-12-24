@@ -84,7 +84,7 @@ The analyzer extracts import and export statements to understand module coupling
 
 ### Single-Pass Analysis
 
-The analysis engine uses a **single-pass visitor pattern** to maximize performance. Instead of traversing the AST multiple times for different metrics (which becomes exponentially slower with large files), the `_scan_tree` method visits each node exactly once.
+The analysis engine uses a **single-pass visitor pattern** to maximize performance. Instead of traversing the AST multiple times for different metrics (which becomes exponentially slower with large files), `_scan_nodes` makes one pass over the nodes that some metric counts. A tree-sitter query (`server/app/services/visit.py`) finds those nodes in C, so punctuation and identifiers never become Python objects. The Python and Markdown analyzers work the same way.
 
 During this single traversal, it:
 
@@ -101,7 +101,8 @@ To add a new metric, you must integrate it into the single-pass traversal. Do **
 2. **Initialize**:
     - For file-level metrics: Initialize the counter in `TreeSitterAnalyzer.analyze_file` (e.g. `self._file_new_metric = 0`).
     - For scope-level metrics: Initialize in `_create_scope_metrics`.
-3. **Implement Logic in `_scan_tree`**:
+3. **Visit the node**: If the metric counts a node type that is not in `_SCANNED` (or `COMPONENT_NODES` in `components.py`), add it. A type that is missing there is never visited.
+4. **Implement Logic in `_visit`**:
     - Locate the `node_type` check relevant to your metric.
     - Update the file-level counter or `active_scopes[-1]['metrics'].new_metric`.
-4. **Expose**: Update the return value in `analyze_file` to include your new file-level metric.
+5. **Expose**: Update the return value in `analyze_file` to include your new file-level metric.
