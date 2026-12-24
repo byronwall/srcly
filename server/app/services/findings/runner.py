@@ -26,8 +26,8 @@ MAX_MEMORY_ENTRIES = 8
 MAX_DISK_ENTRIES = 40
 # A thread still running this long after twice its tool's timeout is abandoned (a tool can run more than one process).
 GRACE_SECONDS = 15.0
-# Tools running at once. Several load the whole TypeScript program (1 to 4 GB each): all at once they swap, and
-# time out on work that each finishes alone.
+# Tools running at once. Each reads the whole repo, and several load the TypeScript program: all at once they
+# starve each other and time out on work that each finishes alone.
 MAX_RUNNING_TOOLS = max(1, min(4, (os.cpu_count() or 2) // 2))
 
 
