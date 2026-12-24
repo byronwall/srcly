@@ -2,6 +2,9 @@ import { moved } from "./helpers";
 import { Untyped, createSignal } from "./runtime";
 import { useStore } from "./store";
 
+const STEP: Record<string, number> = { ArrowLeft: -1, ArrowRight: 1 };
+const JUMP = new Set(["Home"]);
+
 type Item = { id: string; folder: boolean };
 
 function Button(props: { label: string; onClick: () => void }) {
@@ -39,6 +42,10 @@ export function List(props: { items: Item[] }) {
   const [opened, setOpened] = createSignal<string | null>(null);
   const [index, setIndex] = createSignal(0);
   const reset = useStore((state) => state.reset);
+  const go = (at: { to: string }) => {
+    const next = at.to;
+    setOpened(next);
+  };
 
   const pick = (item: Item) => {
     if (picked() === item.id) setPicked(null);
@@ -90,6 +97,13 @@ export function List(props: { items: Item[] }) {
         // JSX with no type for the event: the names still say what is read.
         // @gesture key Enter -> index
         <Untyped onKeyDown={(event) => event.key === "Enter" && jump(0)} />
+      }
+      {
+        // The keys of a table, and a write that only its caller explains.
+        // @gesture key ArrowLeft -> opened
+        // @gesture key ArrowRight -> opened
+        // @gesture key Home -> opened
+        <ol onKeyDown={(event: KeyboardEvent) => (event.key in STEP || JUMP.has(event.key)) && go({ to: "next" })} />
       }
       <p>{opened()}</p>
     </section>

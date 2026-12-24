@@ -252,7 +252,7 @@ viewport:
 
 ### Gestures in the code
 
-`srcly journeys gestures --map <map>` reads the event handlers of a React or Solid app in TypeScript. For each component in the map's surfaces it lists each gesture, what it writes and under which conditions. It marks the ones that are not on the map, and for each action with no link it says which components could draw it. `--surface` and `--component` narrow the list, `--all` adds hover, move and change, and `--format json` gives every field. Leave `--map` out to list a repo with no map.
+`srcly journeys gestures --map <map>` reads the event handlers of a React or Solid app in TypeScript. For each component in the map's surfaces it lists each gesture, what it writes and under which conditions. A `+` marks one that is not on the map, and for each action with no link it says which components could draw it. The surfaces that have no viewport action are only counted. `--surface` and `--component` narrow the list, `--all` adds those surfaces, hover, move and change, and `--format json` gives every field. Leave `--map` out to list a repo with no map.
 
 Link an action to its handler with `code`:
 

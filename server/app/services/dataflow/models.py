@@ -532,6 +532,7 @@ class PropertyTargetsResult(BaseModel):
 class GestureEffect(BaseModel):
     target: str
     value: str
+    via: str | None
     when: list[str]
     at: str
 

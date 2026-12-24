@@ -35,10 +35,27 @@ export function eventRules({ ts, checker, strip, declarationsOf, isFn }: Code) {
   const sameKey = (a: string, b: string) => a === b || (a.length === 1 && a.toLowerCase() === b.toLowerCase());
 
   const keysIn = (list: Node): string[] | null => {
-    const n = strip(list);
+    let n = strip(list);
+    if (ts.isIdentifier(n)) {
+      const d = declarationsOf(n)[0];
+      if (!d || !ts.isVariableDeclaration(d) || !isConst(d) || !d.initializer) return null;
+      n = strip(d.initializer);
+    }
+    if (ts.isNewExpression(n) && n.expression.getText() === "Set" && n.arguments?.[0]) return keysIn(n.arguments[0]);
+    if (ts.isObjectLiteralExpression(n)) {
+      const names = n.properties.map((p) => (p.name && (ts.isIdentifier(p.name) || ts.isStringLiteralLike(p.name)) ? p.name.text : null));
+      return names.every((w) => w !== null) ? (names as string[]) : null;
+    }
     if (!ts.isArrayLiteralExpression(n)) return null;
     const words = n.elements.map((e) => (ts.isStringLiteralLike(e) ? e.text : null));
     return words.every((w) => w !== null) ? (words as string[]) : null;
+  };
+
+  /** The keys of `KEYS.includes(e.key)`, `KEYS.has(e.key)` and `e.key in KEYS`. */
+  const keysAsked = (n: Node): string[] | null => {
+    if (ts.isBinaryExpression(n) && n.operatorToken.kind === K.InKeyword && isKey(n.left)) return keysIn(n.right);
+    if (!ts.isCallExpression(n) || !ts.isPropertyAccessExpression(n.expression) || !n.arguments[0] || !isKey(n.arguments[0])) return null;
+    return ["includes", "has"].includes(n.expression.name.text) ? keysIn(n.expression.expression) : null;
   };
 
   const settle = (node: Node, event: Event): boolean | undefined => {
@@ -47,6 +64,8 @@ export function eventRules({ ts, checker, strip, declarationsOf, isFn }: Code) {
       const value = settle(n.operand, event);
       return value === undefined ? undefined : !value;
     }
+    const asked = event.key !== undefined ? keysAsked(n) : null;
+    if (asked) return asked.some((k) => sameKey(k, event.key!));
     if (ts.isBinaryExpression(n)) {
       const op = n.operatorToken.kind;
       if (op === K.AmpersandAmpersandToken || op === K.BarBarToken) {
@@ -65,9 +84,6 @@ export function eventRules({ ts, checker, strip, declarationsOf, isFn }: Code) {
       return undefined;
     }
     if (ts.isPropertyAccessExpression(n) && Object.hasOwn(MODIFIER_FIELDS, n.name.text)) return MODIFIER_FIELDS[n.name.text] === event.mod;
-    if (ts.isCallExpression(n) && event.key !== undefined && ts.isPropertyAccessExpression(n.expression) && n.expression.name.text === "includes" && n.arguments[0] && isKey(n.arguments[0])) {
-      return keysIn(n.expression.expression)?.some((k) => sameKey(k, event.key!));
-    }
     if (ts.isIdentifier(n)) {
       const d = declarationsOf(n)[0];
       if (d && ts.isVariableDeclaration(d) && isConst(d) && d.initializer && !isFn(strip(d.initializer))) return settle(d.initializer, event);
@@ -75,5 +91,5 @@ export function eventRules({ ts, checker, strip, declarationsOf, isFn }: Code) {
     return undefined;
   };
 
-  return { isKey, isEvent, sameKey, keysIn, settle, modifierFields: MODIFIER_FIELDS };
+  return { isKey, isEvent, sameKey, keysAsked, settle, modifierFields: MODIFIER_FIELDS };
 }

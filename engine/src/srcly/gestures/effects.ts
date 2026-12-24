@@ -3,7 +3,8 @@ import type { Code, Fn, Node } from "./code";
 import type { Event, Modifier, eventRules } from "./rules";
 
 type Guard = { node: Node; not: boolean; caseKey?: string };
-export type Effect = { target: string; value: string; guards: Guard[]; node: Node };
+/** `via`: the call on the way that says what is asked for, `go({ code })`, when the write itself is `location = next`. */
+export type Effect = { target: string; value: string; via: string | null; guards: Guard[]; node: Node };
 
 const MAX_EFFECTS = 500;
 const MAX_VISITS = 1500;
@@ -33,6 +34,14 @@ export function effectReader(code: Code, rules: ReturnType<typeof eventRules>) {
     const out: Effect[] = [];
     const open = new Set<Fn>();
     let visits = 0;
+    let via: { text: string; object: boolean } | null = null;
+    /** The outermost call with an object in it, else the outermost with a word in it. */
+    const told = (n: TypeScript.CallExpression) => {
+      const object = n.arguments.some((a) => ts.isObjectLiteralExpression(strip(a)));
+      if (via ? via.object || !object : !object && !n.arguments.some((a) => ts.isStringLiteralLike(strip(a)))) return via;
+      return { text: clip(n.getText(), 100), object };
+    };
+    const add = (target: string, value: string, guards: Guard[], node: Node) => void out.push({ target, value, via: via?.text ?? null, guards, node });
     const enter = (fn: Fn, guards: Guard[], depth: number) => {
       if (open.has(fn) || depth > MAX_DEPTH || out.length > MAX_EFFECTS || visits++ > MAX_VISITS) return;
       open.add(fn);
@@ -77,13 +86,16 @@ export function effectReader(code: Code, rules: ReturnType<typeof eventRules>) {
       const name = ts.isPropertyAccessExpression(n.expression) ? n.expression.name.text : n.expression.getText();
       const cells = setterCells(n.expression);
       const value = n.arguments[0] ? clip(n.arguments[0].getText(), 100) : "";
-      for (const cell of cells) out.push({ target: cell.name, value, guards, node: n });
+      for (const cell of cells) add(cell.name, value, guards, n);
       if (!cells.length) {
         const targets = functionsOf(n.expression).filter(isOwn);
+        const before = via;
+        via = told(n);
         for (const fn of targets.slice(0, MAX_TARGETS)) enter(fn, guards, depth + 1);
+        via = before;
         const on = ts.isPropertyAccessExpression(n.expression) ? n.expression.expression : null;
         const writes = STORE_WRITE.has(name) && !(on && KEYED.test(checker.typeToString(checker.getTypeAtLocation(on))));
-        if (!targets.length && (OUTSIDE.has(name) || writes)) out.push({ target: clip(n.expression.getText(), 50), value, guards, node: n });
+        if (!targets.length && (OUTSIDE.has(name) || writes)) add(clip(n.expression.getText(), 50), value, guards, n);
       }
       for (const a of n.arguments) {
         const arg = strip(a) as Node;
@@ -93,7 +105,7 @@ export function effectReader(code: Code, rules: ReturnType<typeof eventRules>) {
       walk(n.expression, guards, depth);
     };
     for (const fn of functionsOf(handler)) if (isOwn(fn)) enter(fn, [], 0);
-    for (const cell of setterCells(handler)) out.push({ target: cell.name, value: "(the event's value)", guards: [], node: handler });
+    for (const cell of setterCells(handler)) add(cell.name, "(the event's value)", [], handler);
     return out;
   };
 
@@ -105,13 +117,13 @@ export function effectReader(code: Code, rules: ReturnType<typeof eventRules>) {
 
   /** The effects one event can have, each with the conditions the event leaves open, once each. */
   const under = (effects: Effect[], event: Event) => {
-    const seen = new Map<string, { target: string; value: string; when: string[]; node: Node }>();
+    const seen = new Map<string, { target: string; value: string; via: string | null; when: string[]; node: Node }>();
     for (const e of effects) {
       const settled = e.guards.map((g) => settle(g, event));
       if (settled.includes(false)) continue;
       const when = [...new Set(e.guards.filter((_, i) => settled[i] === undefined).map((g) => (g.not ? `not (${clip(g.node.getText(), 120)})` : clip(g.node.getText(), 120))))];
-      const key = JSON.stringify([e.target, e.value, when]);
-      if (!seen.has(key)) seen.set(key, { target: e.target, value: e.value, when, node: e.node });
+      const key = JSON.stringify([e.target, e.value, e.via, when]);
+      if (!seen.has(key)) seen.set(key, { target: e.target, value: e.value, via: e.via, when, node: e.node });
     }
     return [...seen.values()];
   };
@@ -140,8 +152,8 @@ export function effectReader(code: Code, rules: ReturnType<typeof eventRules>) {
       if (ts.isSwitchStatement(n) && rules.isKey(n.expression)) {
         for (const c of n.caseBlock.clauses) if (ts.isCaseClause(c) && ts.isStringLiteralLike(c.expression)) keys.add(c.expression.text);
       }
+      rules.keysAsked(n)?.forEach((k) => keys.add(k));
       if (ts.isCallExpression(n)) {
-        if (ts.isPropertyAccessExpression(n.expression) && n.expression.name.text === "includes" && n.arguments[0] && rules.isKey(n.arguments[0])) rules.keysIn(n.expression.expression)?.forEach((k) => keys.add(k));
         if (n.arguments.some(rules.isEvent)) for (const fn of functionsOf(n.expression)) if (isOwn(fn)) enter(fn, depth + 1);
       }
       ts.forEachChild(n, (c) => visit(c, depth));

@@ -113,6 +113,12 @@
                 "value": {
                   "type": "string"
                 },
+                "via": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
                 "when": {
                   "type": "array",
                   "items": {
@@ -126,6 +132,7 @@
               "required": [
                 "target",
                 "value",
+                "via",
                 "when",
                 "at"
               ],

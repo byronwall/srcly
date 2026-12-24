@@ -11,6 +11,8 @@ export const gestureEffectSchema = z.strictObject({
   target: z.string(),
   /** The value as written, clipped. */
   value: z.string(),
+  /** The call on the way that says what is asked for: `go({ code })` when the write is `location = next`. */
+  via: z.string().nullable(),
   /** The conditions the key and modifier do not settle, as written. */
   when: z.array(z.string()),
   /** `file:line` of the write. */

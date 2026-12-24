@@ -56,6 +56,7 @@ describe("gestures on the annotated fixture", () => {
 
   it("says where a gesture is drawn, on what, and when it acts", () => {
     const row = base.gestures.find((g) => g.component === "Row" && g.do === "double-click")!;
+    expect(base.gestures.find((g) => g.do === "key Home")!.effects).toMatchObject([{ target: "opened", value: "next", via: 'go({ to: "next" })' }]);
     expect(row).toMatchObject({ file: "src/app.tsx", element: "li", item: "Item", hint: "Click picks, Cmd-click opens", effects: [{ target: "opened", value: "item.id", when: ["props.item.folder"] }] });
     expect(base.gestures.filter((g) => g.element === "Button").map((g) => [g.component, g.words])).toEqual([["List", "Show all"], ["List", "Close"]]);
     expect(base.gestures.find((g) => g.do === "alt-click")!.modifiers).toEqual(["alt", "cmd"]);

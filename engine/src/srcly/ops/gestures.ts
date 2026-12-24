@@ -74,7 +74,7 @@ export function gesturesOp(session: EngineSession, params: Record<string, unknow
         ...about,
         handler: name,
         modifiers,
-        effects: found.slice(0, MAX_EFFECTS).map((e) => ({ target: e.target, value: e.value, when: e.when, at: `${prints.rel(e.node)}:${lineOf(e.node)}` })),
+        effects: found.slice(0, MAX_EFFECTS).map((e) => ({ target: e.target, value: e.value, via: e.via, when: e.when, at: `${prints.rel(e.node)}:${lineOf(e.node)}` })),
         effectCount: found.length,
         fingerprint,
         reaches: [...new Set(reached.map(prints.register))].sort((a, b) => a - b),

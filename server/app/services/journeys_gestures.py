@@ -215,14 +215,31 @@ def render_states(states: Dict[str, Dict[str, Any]], failed: Optional[str] = Non
     return out
 
 
+def _short(text: str, most: int) -> str:
+    text = " ".join(text.split())
+    return text if len(text) <= most else text[: most - 1] + "…"
+
+
+# How a write is kept, not what a person sees: listed only when a gesture does nothing else.
+_PLUMBING = re.compile(r"Storage\.|history\.(push|replace)State|\.focus$|\.scrollIntoView$")
+
+
+# A value that says itself what is written.
+_LITERAL = re.compile(r"""["'`{]|=>|^(null|true|false|undefined|-?\d.*)$""")
+
+
 def _effects(g: Gesture, most: int = 3) -> str:
     if not g.effects:
-        return "(a handler; what it does was not read)"
+        return "not read"
     # The same write under several conditions is one write.
     seen: Dict[str, List[str]] = {}
-    for e in g.effects:
-        seen.setdefault(f"{e.target} = {e.value}" if e.value else e.target, []).append(" & ".join(e.when))
-    parts = [text + (f" [{when[0][:90]}]" if len(when) == 1 and when[0] else f" [{len(when)} cases]" if len(when) > 1 else "") for text, when in seen.items()]
+    for e in [e for e in g.effects if not _PLUMBING.search(e.target)] or g.effects:
+        # `location = next` says less than the call that led to it, `go({ code })`.
+        text = _short(e.via, 60) if e.via and not _LITERAL.search(e.value) else f"{e.target} = {_short(e.value, 40)}" if e.value else e.target
+        when = " & ".join(e.when)
+        if when not in seen.setdefault(text, []):
+            seen[text].append(when)
+    parts = [text + (f" [{_short(when[0], 60)}]" if len(when) == 1 and when[0] else f" [{len(when)} cases]" if len(when) > 1 else "") for text, when in seen.items()]
     more = len(parts) - most
     return "; ".join(parts[:most]) + (f"; +{more} more" if more > 0 else "")
 
@@ -239,6 +256,9 @@ def listing(result: GesturesResult, m: Optional[Dict[str, Any]] = None, surface:
             owners.setdefault(f, []).append(s["id"])
     actions = ((m or {}).get("viewport") or {}).get("actions", [])
     dos = [(a, parse_do(a["do"])) for a in actions]
+    # The board draws the surfaces that have an action. The others are counted, not listed, unless one is asked for.
+    drawn = {a["in"] for a in actions if a["in"]} if surface is None and component is None and not everything else set()
+    other: Dict[str, int] = {}
     groups: Dict[tuple, Dict[str, Any]] = {}
     left_out: Dict[str, int] = {}
     for g in result.gestures:
@@ -248,6 +268,10 @@ def listing(result: GesturesResult, m: Optional[Dict[str, Any]] = None, surface:
         if d is None or not everything and d.gesture not in _LISTED:
             kind = d.gesture if d else g.do
             left_out[kind] = left_out.get(kind, 0) + 1
+            continue
+        if drawn and not drawn & set(owners[g.file]):
+            for s_id in owners[g.file]:
+                other[s_id] = other.get(s_id, 0) + 1
             continue
         on_map = None
         if m is not None:
@@ -261,24 +285,50 @@ def listing(result: GesturesResult, m: Optional[Dict[str, Any]] = None, surface:
             continue
         files = {f for s in surfaces if a["in"] in (None, s["id"]) for f in s["files"]}
         could = {f"{g.file}{SEP}{g.component}" for g in result.gestures if g.file in files}
-        unlinked.append({"id": a["id"], "in": a["in"], "object": a["object"], "do": a["do"], "could_be": sorted(c for c in could if find(result.gestures, c, a["do"]))})
-    return {"components": list(groups.values()), "left_out": left_out, "unlinked": unlinked, "read_from": "code, not seen in the app"}
+        unlinked.append({"id": a["id"], "in": a["in"], "object": a["object"], "do": a["do"], "could_be": sorted(c for c in could if find(result.gestures, c, a["do"])), "elsewhere": []})
+        if not unlinked[-1]["could_be"]:
+            others = {f"{g.file}{SEP}{g.component}" for g in result.gestures if not g.global_ and g.file not in files}
+            unlinked[-1]["elsewhere"] = sorted(c for c in others if find(result.gestures, c, a["do"]))
+    return {"components": list(groups.values()), "left_out": left_out, "other_surfaces": other, "unlinked": unlinked, "read_from": "code, not seen in the app"}
+
+
+def _rows(gestures: List[Dict[str, Any]]) -> List[str]:
+    """One line a gesture. Keys of one handler with one result share a line, and a modifier with no known effect is only counted."""
+    rows: Dict[tuple, List[str]] = {}
+    unread: Dict[tuple, int] = {}
+    for g in gestures:
+        about = " ".join(x for x in (f"on a {_short(g['item'], 30)}" if g["item"] else "", f'"{_short(g["words"], 36)}"' if g["words"] else "", "anywhere" if g["global"] else "") if x)
+        at = (g["line"], about)
+        if not g["effectCount"] and g["modifiers"]:
+            unread[at] = unread.get(at, 0) + 1
+            continue
+        does = _effects(Gesture.model_validate(g | {"reaches": []}))
+        rows.setdefault((*at, does, g["on_map"]), []).append(g["do"])
+    out = []
+    for (line, about, does, on_map), dos in rows.items():
+        keys = [d.removeprefix("key ") for d in dos if d.startswith("key ")]
+        what = ", ".join([d for d in dos if not d.startswith("key ")] + ([f"key {' / '.join(keys)}"] if keys else []))
+        more = unread.pop((line, about), 0)
+        out.append(f"  {'+ ' if on_map is False else ''}{what}" + (f" {about}" if about else "") + f" :{line} → {does}" + (f"  ({more} more with a modifier, not read)" if more else ""))
+    out += [f"  {n} with a modifier{f' {about}' if about else ''} :{line} → not read" for (line, about), n in unread.items()]
+    return out
 
 
 def render_listing(data: Dict[str, Any]) -> str:
-    out = ["Read from code, not seen in the app. A gesture that is not listed is unknown, not dead."]
+    marked = any(g["on_map"] is False for c in data["components"] for g in c["gestures"])
+    out = ["Read from code, not seen in the app. A gesture that is not listed is unknown, not dead." + (" + = not on the map." if marked else "")]
     for c in data["components"]:
         out.append(f"\n{c['code']}" + (f"  ({', '.join(c['surfaces'])})" if c["surfaces"] else ""))
-        for g in c["gestures"]:
-            about = " ".join(x for x in (f"on a {g['item']}" if g["item"] else "", f'"{g["words"]}"' if g["words"] else "", "anywhere" if g["global"] else "") if x)
-            new = "  NOT ON THE MAP" if g["on_map"] is False else ""
-            out.append(f"  {g['do']}" + (f" {about}" if about else "") + f"  :{g['line']}{new}")
-            out.append(f"      {_effects(Gesture.model_validate(g | {'reaches': []}))}")
+        out += _rows(c["gestures"])
     if data["left_out"]:
         out.append("\nLeft out (--all lists them): " + ", ".join(f"{n} {k}" for k, n in sorted(data["left_out"].items(), key=lambda kv: -kv[1])))
+    if data["other_surfaces"]:
+        out.append("\nSurfaces with no viewport action (--surface lists one): " + ", ".join(f"{s} {n}" for s, n in data["other_surfaces"].items()))
     if data["unlinked"]:
         out.append("\nMap actions with no `code:` link, and what each could be:")
+        by: Dict[tuple, List[str]] = {}
         for u in data["unlinked"]:
-            what = " · ".join(x for x in (u["in"] or "anywhere", u["object"], u["do"]) if x)
-            out.append(f"  {u['id']}  {what}  → " + (" or ".join(u["could_be"]) or "nothing in the surface's files handles it"))
+            by.setdefault((u["in"] or "anywhere", u["do"], tuple(u["could_be"]), tuple(u["elsewhere"])), []).append(u["id"])
+        for (where, do, could, away), ids in by.items():
+            out.append(f"  {', '.join(ids)}  {where} · {do}  → " + (" or ".join(could) or "nothing in the surface's files handles it" + (f"; elsewhere {', '.join(away[:6])}" + (f" and {len(away) - 6} more" if len(away) > 6 else "") if away else "")))
     return "\n".join(out)

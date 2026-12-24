@@ -911,6 +911,7 @@ export type GesturesResult = {
     effects: {
       target: string;
       value: string;
+      via: string | null;
       when: string[];
       at: string;
     }[];

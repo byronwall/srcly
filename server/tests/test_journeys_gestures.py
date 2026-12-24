@@ -123,7 +123,7 @@ def test_gestures_marks_what_the_map_lacks_and_offers_links(app: Path, capsys) -
     assert [(u["do"], u["could_be"]) for u in data["unlinked"]] == [("double-click", ["src/app.tsx::Row"])]
     run.main(["journeys", "gestures", str(app), "--map", MAP])
     text = capsys.readouterr().out
-    assert "alt-click on a Item" in text and "NOT ON THE MAP" in text
+    assert "+ alt-click on a Item" in text and "+ = not on the map" in text
 
 
 def test_links_that_cannot_be_compared_fall_back_to_their_files(app: Path, capsys, monkeypatch) -> None:
