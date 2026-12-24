@@ -8,6 +8,7 @@ import shutil
 import stat
 import sys
 import textwrap
+import threading
 import time
 from pathlib import Path
 
@@ -484,6 +485,40 @@ def test_a_timed_out_tool_is_na_not_zero(plain_repo: Path) -> None:
     assert util["finding_count"] is None and util["error_count"] is None
     assert util["na_reasons"]["finding_count"] == "slow-lint timed out after 0.5s"
     assert tree["metrics"]["finding_count"] is None
+
+
+class _CountedTool(Tool):
+    lock, now, peak = threading.Lock(), 0, 0
+
+    def check(self):
+        cls = type(self)
+        with cls.lock:
+            cls.now += 1
+            cls.peak = max(cls.peak, cls.now)
+        time.sleep(0.05)
+        with cls.lock:
+            cls.now -= 1
+        return [], None
+
+
+class _StuckTool(Tool):
+    def check(self):
+        time.sleep(3)
+        return [], None
+
+
+def test_tools_queue_behind_a_limit_and_a_stuck_one_frees_its_place(plain_repo: Path, monkeypatch) -> None:
+    monkeypatch.setattr(runner, "MAX_RUNNING_TOOLS", 2)
+    monkeypatch.setattr(runner, "GRACE_SECONDS", 0.1)
+    def tool(cls, name, timeout=60.0):
+        return cls(id=name, tool=name, label=name, source="project", root=plain_repo, extensions=(".py",), timeout=timeout)
+
+    started = time.monotonic()
+    result = run_tools(plain_repo, [*(tool(_StuckTool, f"stuck{i}", 0.1) for i in range(2)), *(tool(_CountedTool, f"t{i}") for i in range(8))])
+    assert time.monotonic() - started < 2.5, "two stuck tools must not hold both places"
+    assert [t.id for t in result.tools] == ["stuck0", "stuck1", *(f"t{i}" for i in range(8))]
+    assert [t.outcome for t in result.tools] == ["timed-out"] * 2 + ["ran"] * 8
+    assert _CountedTool.peak == 2
 
 
 def test_a_crashing_tool_is_na_and_others_still_count(plain_repo: Path) -> None:

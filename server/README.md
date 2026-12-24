@@ -24,7 +24,7 @@ This project is managed with `uv`.
 Start the server with hot-reloading:
 
 ```bash
-uv run uvicorn app.main:app --reload
+uv run uvicorn app.main:app --reload --reload-dir app
 ```
 
 The API will be available at `http://localhost:8000`.

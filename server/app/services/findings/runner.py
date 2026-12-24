@@ -9,9 +9,10 @@ import multiprocessing
 import os
 import sys
 import threading
-from collections import Counter, OrderedDict
+import time
+from collections import Counter, OrderedDict, deque
 from dataclasses import replace
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from pathlib import Path
 from typing import Optional, Sequence
 
@@ -23,8 +24,11 @@ from app.services.findings.tools import SkippedTool, Tool, run, timed_out
 FINDINGS_FORMAT = 9  # 5: Finding.sites; 6: ToolRun.outcome and unread; 7: entries keep the reads of their tools; 8: ToolRun.rules and scopes; 9: ToolRun.home, every unrun config planned as skipped
 MAX_MEMORY_ENTRIES = 8
 MAX_DISK_ENTRIES = 40
-# A thread that outlives its tool's own timeout by this much is abandoned.
+# A thread still running this long after twice its tool's timeout is abandoned (a tool can run more than one process).
 GRACE_SECONDS = 15.0
+# Tools running at once. Each reads the whole repo, and several load the TypeScript program: all at once they
+# starve each other and time out on work that each finishes alone.
+MAX_RUNNING_TOOLS = max(1, min(4, (os.cpu_count() or 2) // 2))
 
 
 def plan_tools(root: Path, *, portable: bool = False, stop: Optional[Path] = None) -> list[Tool]:
@@ -89,23 +93,32 @@ def _dedupe(findings: list[Finding]) -> list[Finding]:
 
 
 def run_tools(root: Path, tools: Sequence[Tool]) -> FindingsResult:
-    """Run every tool at once, each on its own thread with its own timeout."""
-    runs: list[ToolRun] = []
-    findings: list[Finding] = []
+    """Run the tools in order, ``MAX_RUNNING_TOOLS`` at a time. A tool's timeout counts from its own start."""
+    results: dict[int, tuple[ToolRun, list[Finding]]] = {}
     if tools:
+        # A thread per tool, so an abandoned one holds no place in the queue.
         pool = ThreadPoolExecutor(max_workers=len(tools), thread_name_prefix="srcly-findings")
         # Each thread notes its reads into the caller's `inputs.recording`.
-        futures = [(tool, pool.submit(inputs.bound(run), tool)) for tool in tools]
-        for tool, future in futures:
-            try:
-                tool_run, tool_findings = future.result(timeout=tool.timeout + GRACE_SECONDS)
-            except Exception:  # noqa: BLE001 - a stuck thread is a timeout
-                tool_run, tool_findings = tool.new_run(), []
-                timed_out(tool_run, tool)
-            runs.append(tool_run)
-            findings.extend(tool_findings)
+        waiting = deque(enumerate(tools))
+        running: dict[Future, tuple[int, Tool, float]] = {}
+        while waiting or running:
+            while waiting and len(running) < MAX_RUNNING_TOOLS:
+                i, tool = waiting.popleft()
+                deadline = time.monotonic() + 2 * tool.timeout + GRACE_SECONDS
+                running[pool.submit(inputs.bound(run), tool)] = (i, tool, deadline)
+            wait(running, timeout=max(0.0, min(d for _, _, d in running.values()) - time.monotonic()), return_when=FIRST_COMPLETED)
+            for future, (i, tool, deadline) in list(running.items()):
+                if future.done():
+                    results[i] = future.result()  # `run` turns every failure into an N/A run
+                elif time.monotonic() >= deadline:
+                    results[i] = (tool.new_run(), [])
+                    timed_out(results[i][0], tool)
+                else:
+                    continue
+                del running[future]
         pool.shutdown(wait=False)
-    findings = _dedupe(findings)
+    runs = [results[i][0] for i in range(len(tools))]
+    findings = _dedupe([f for i in range(len(tools)) for f in results[i][1]])
     counts: dict[str, list[int]] = {}
     levels: dict[str, Counter] = {}
     for f in findings:
