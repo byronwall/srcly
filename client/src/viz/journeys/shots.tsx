@@ -1,10 +1,20 @@
-import { Show, createSignal, onCleanup, onMount } from "solid-js";
+import { For, Show, createSignal, onCleanup, onMount } from "solid-js";
 import type { Shot } from "./model";
+import type { Box } from "./lens";
 
 // Screenshots a map names, shared by the step lanes and the rail: one look, one lightbox.
 
-const [lightbox, setLightbox] = createSignal<string | null>(null);
-export const openLightbox = (url: string) => setLightbox(url);
+/** What srcly draws over a screenshot: the changed parts (dashed when they are about to change) and the click. */
+export interface Marks {
+  boxes: Box[];
+  soon?: boolean;
+  click?: { x: number; y: number } | null;
+  /** Height over width of the screenshot. */
+  aspect: number;
+}
+const [lightbox, setLightbox] = createSignal<{ url: string; marks?: Marks } | null>(null);
+/** The full screenshot, with the marks its card draws, so the big picture says what the small one says. */
+export const openLightbox = (url: string, marks?: Marks) => setLightbox({ url, marks });
 
 /**
  * A picture that will not load (moved, or never captured) says so by name, so a reader knows a screenshot is
@@ -43,6 +53,33 @@ export function ShotFigure(props: { shot: Shot; alt: string; url: (src: string) 
   );
 }
 
+const W = 880;
+
+/** The marks over one picture, in the 880-wide frame the lens draws: boxes, and a ring where the click lands. */
+export function MarkLayer(p: { marks: Marks; height?: number }) {
+  return (
+    <svg class="vp-changed" viewBox={`0 0 ${W} ${p.height ?? W / 1.6}`} preserveAspectRatio="xMidYMin slice" aria-hidden="true">
+      <For each={p.marks.boxes}>
+        {(b) => (
+          <g classList={{ "vp-box-soon": !!p.marks.soon }}>
+            <rect class="vp-changed-halo" x={b.x * W} y={b.y * (W / 1.6)} width={b.w * W} height={b.h * (W / 1.6)} rx="4" />
+            <rect x={b.x * W} y={b.y * (W / 1.6)} width={b.w * W} height={b.h * (W / 1.6)} rx="4" />
+          </g>
+        )}
+      </For>
+      <Show when={p.marks.click}>
+        {(c) => (
+          <g class="vp-click" data-journey-click="">
+            <circle cx={c().x * W} cy={c().y * W * p.marks.aspect} r="15" class="vp-click-halo" />
+            <circle cx={c().x * W} cy={c().y * W * p.marks.aspect} r="15" />
+            <circle cx={c().x * W} cy={c().y * W * p.marks.aspect} r="3.5" class="vp-click-dot" />
+          </g>
+        )}
+      </Show>
+    </svg>
+  );
+}
+
 export function Lightbox() {
   const onKey = (e: KeyboardEvent) => {
     if (e.key === "Escape" && lightbox()) {
@@ -54,9 +91,12 @@ export function Lightbox() {
   onCleanup(() => window.removeEventListener("keydown", onKey, true));
   return (
     <Show when={lightbox()}>
-      {(src) => (
+      {(box) => (
         <div class="jr-lightbox" onClick={() => setLightbox(null)} data-journey-lightbox>
-          <img src={src()} alt="" />
+          <div class="jr-lightbox-pic">
+            <img src={box().url} alt="" />
+            <Show when={box().marks}>{(m) => <MarkLayer marks={m()} height={880 * m().aspect} />}</Show>
+          </div>
         </div>
       )}
     </Show>

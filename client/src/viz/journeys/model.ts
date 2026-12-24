@@ -328,6 +328,8 @@ export interface ViewState {
   marks: Record<string, PaneMark>;
   /** The panes this state changes against the one it comes from. */
   changed: string[];
+  /** Where the move that opens this state lands, as shares of the window it comes from; null when not said. */
+  click: { x: number; y: number } | null;
   note?: string | null;
   shots: Shot[];
 }

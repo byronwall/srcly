@@ -221,33 +221,39 @@ viewport:
     picked:
       title: Folder picked
       from: treemap
+      click: [80, 478]
       pick: a folder
       about: {side: a folder, main: a folder, detail: a folder}
       shot: shots/srcly-ui/picked.jpg
     zoomed:
       title: Zoomed into a folder
       from: treemap
+      click: [80, 478]
       note: The folder fills the treemap and becomes the sidebar's root; nothing is picked.
       shot: shots/srcly-ui/zoomed.jpg
     tile_menu:
       title: Tile menu
       from: treemap
+      click: [499, 419]
       shows: {over: node_menu}
       shot: shots/srcly-ui/tile_menu.jpg
     code:
       title: Code viewer
       from: treemap
+      click: [490, 450]
       shows: {over: code}
       note: It opens over whichever view is on screen; drawn here over the treemap.
       shot: shots/srcly-ui/code.jpg
     scatter:
       title: 2x2
       from: treemap
+      click: [386, 23]
       shows: {main: scatter}
       shot: shots/srcly-ui/scatter.jpg
     scatter_picked:
       title: Folder picked in 2x2
       from: scatter
+      click: [80, 478]
       pick: a folder
       about: {side: a folder, main: a folder, detail: a folder}
       note: The 2x2 rings every file inside the folder.
@@ -255,11 +261,13 @@ viewport:
     graph:
       title: Import graph
       from: treemap
+      click: [321, 23]
       shows: {main: graph, detail: null}
       shot: shots/srcly-ui/graph.jpg
     graph_in:
       title: Inside a folder in the graph
       from: graph
+      click: [80, 478]
       shot: shots/srcly-ui/graph_in.jpg
     goto:
       title: Go-to palette
@@ -269,11 +277,13 @@ viewport:
     findings:
       title: Findings
       from: treemap
+      click: [711, 23]
       shows: {main: findings, detail: null}
       shot: shots/srcly-ui/findings.jpg
     findings_in:
       title: Findings of one folder
       from: findings
+      click: [80, 478]
       shot: shots/srcly-ui/findings_in.jpg
   actions:
     # A sidebar row: one click, two meanings, by which view is open.

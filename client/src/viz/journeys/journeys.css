@@ -934,3 +934,24 @@ button.jr-props-screen:active, button.jr-props-screen:focus-visible { background
 .vp-changed .vp-changed-halo { stroke: #fff; stroke-width: 3.5px; }
 .vp-key-trouble { box-shadow: inset 0 0 0 1.5px var(--jr-red); }
 .vp-result .vp-gap { flex: 0 1 11px; background: var(--plc-surface-muted); color: var(--plc-on-muted); }
+
+/* A move: the window before with the click, the gesture, the window after with what changed (JourneyMove). */
+.vp-move { display: grid; gap: 4px; margin: 0; }
+.vp-move-step { display: flex; align-items: baseline; gap: 6px; margin: 4px 0 0; font-size: 12px; color: var(--plc-on-surface); white-space: nowrap; }
+.vp-move-kind { flex-shrink: 0; width: 52px; font-size: 11px; font-weight: 600; color: var(--plc-on-muted); }
+.vp-move-pic { position: relative; display: block; width: 100%; aspect-ratio: 1.6; padding: 0; overflow: hidden; border: 0; border-radius: 5px; background: var(--plc-surface); box-shadow: 0 0 0 1px #0f172a1f; outline: none; cursor: zoom-in; }
+.vp-move-pic canvas { display: block; width: 100%; height: 100%; }
+@media (hover: hover) { .vp-move-pic:hover { box-shadow: 0 0 0 2px var(--plc-on-disabled); } }
+.vp-move-pic:active { box-shadow: 0 0 0 2px var(--plc-tertiary); }
+.vp-move-wait { cursor: default; }
+.vp-move-do { display: flex; align-items: baseline; gap: 6px; margin: 2px 0 0 58px; font-size: 12px; color: var(--plc-on-surface); }
+.vp-move-unsaid { margin: 0 0 0 58px; font-size: 12px; color: var(--plc-warning); }
+.vp-move-key { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 2px; font-size: 11px; color: var(--plc-on-muted); }
+.vp-move-key span { display: inline-flex; align-items: center; gap: 4px; }
+.vp-box-soon rect:not(.vp-changed-halo) { stroke-dasharray: 5 4; }
+.vp-click circle { fill: none; stroke: #db2777; stroke-width: 2.5px; vector-effect: non-scaling-stroke; }
+.vp-click .vp-click-halo { stroke: #fff; stroke-width: 6px; }
+.vp-click .vp-click-dot { fill: #db2777; stroke: #fff; stroke-width: 1.5px; }
+.vp-key-click { display: inline-block; width: 10px; height: 10px; border: 2px solid #db2777; border-radius: 50%; }
+.jr-lightbox-pic { position: relative; line-height: 0; }
+.jr-lightbox-pic .vp-changed rect:not(.vp-changed-halo) { stroke-width: 2px; }
