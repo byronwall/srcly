@@ -1,27 +1,16 @@
+from __future__ import annotations
+
 import os
+import re
 import stat
 import subprocess
 import sys
-
-# Importing lizard puts the directory of sys.argv[0] at the front of sys.path.
-# Under ``python -m uvicorn`` that is uvicorn's package directory, and spawned
-# scan workers inherit sys.path, so its logging.py shadows the stdlib in every
-# worker. lizard has finished its own imports by then, so drop what it added.
-_sys_path_before_lizard = list(sys.path)
-import lizard  # noqa: E402
-from lizard_languages import get_reader_for  # noqa: E402
-
-sys.path[:] = [p for p in sys.path if p in _sys_path_before_lizard]
-del _sys_path_before_lizard
-import re
-from concurrent.futures import ThreadPoolExecutor
+import threading
 from dataclasses import dataclass, field
+from functools import cache
 from pathlib import Path
-from typing import Optional
+from typing import TYPE_CHECKING, Optional
 
-from app.models import IgnoredRoot, Node
-from app.services import tree_json, tree_layout
-from app.services.analysis_types import COMPONENT_METRICS
 from app.config import (
     BINARY_EXTENSIONS,
     BINARY_SNIFF_BYTES,
@@ -33,13 +22,20 @@ from app.config import (
     MINIFIED_MIN_AVG_LINE_LENGTH,
     MINIFIED_SNIFF_BYTES,
 )
-from app.services.typescript.typescript_analysis import TreeSitterAnalyzer
-from app.services.markdown.markdown_analysis import MarkdownTreeSitterAnalyzer
-from app.services.ipynb.ipynb_analysis import NotebookAnalyzer
-from app.services.css.css_analysis import CssTreeSitterAnalyzer
+from app.services import scan_workers
+from app.services.analysis_types import COMPONENT_METRICS
 from app.services.scan_progress import NULL_OBSERVER, ScanObserver
 from app.services.scan_workers import CancelToken, FileFailure, run_file_analyses, track_scan
-from pathspec import PathSpec
+
+if TYPE_CHECKING:
+    from pathspec import PathSpec
+
+    from app.models import IgnoredRoot, Node
+
+# The process that runs a scan lists files, hands them to workers and joins their answers. It never
+# analyzes a file, so the analyzers, lizard, pathspec and the pydantic models are imported where they
+# are used: together they cost more to import than the rest of a small scan. Workers get them from
+# ``load_analyzers``.
 
 # Report discovery progress every N directories walked.
 DISCOVERY_REPORT_EVERY_DIRS = 50
@@ -64,49 +60,79 @@ def _default_max_workers() -> int:
 
 MAX_ANALYSIS_WORKERS: int = _default_max_workers()
 
-# Every process that imports the analyzers can write nodes.
-tree_json.configure(tree_layout.from_models())
-
-_ts_analyzer = None
-_md_analyzer = None
-_ipynb_analyzer = None
-_css_analyzer = None
+_analyzers: dict[str, object] = {}
 
 
 def get_ts_analyzer():
-    global _ts_analyzer
-    if _ts_analyzer is None:
-        _ts_analyzer = TreeSitterAnalyzer()
-    return _ts_analyzer
+    if "ts" not in _analyzers:
+        from app.services.typescript.typescript_analysis import TreeSitterAnalyzer
+
+        _analyzers["ts"] = TreeSitterAnalyzer()
+    return _analyzers["ts"]
 
 
 def get_md_analyzer():
-    global _md_analyzer
-    if _md_analyzer is None:
-        _md_analyzer = MarkdownTreeSitterAnalyzer()
-    return _md_analyzer
+    if "md" not in _analyzers:
+        from app.services.markdown.markdown_analysis import MarkdownTreeSitterAnalyzer
+
+        _analyzers["md"] = MarkdownTreeSitterAnalyzer()
+    return _analyzers["md"]
 
 
 def get_ipynb_analyzer():
-    global _ipynb_analyzer
-    if _ipynb_analyzer is None:
-        _ipynb_analyzer = NotebookAnalyzer()
-    return _ipynb_analyzer
+    if "ipynb" not in _analyzers:
+        from app.services.ipynb.ipynb_analysis import NotebookAnalyzer
+
+        _analyzers["ipynb"] = NotebookAnalyzer()
+    return _analyzers["ipynb"]
 
 
 def get_css_analyzer():
-    global _css_analyzer
-    if _css_analyzer is None:
-        _css_analyzer = CssTreeSitterAnalyzer()
-    return _css_analyzer
+    if "css" not in _analyzers:
+        from app.services.css.css_analysis import CssTreeSitterAnalyzer
 
-_python_analyzer = None
+        _analyzers["css"] = CssTreeSitterAnalyzer()
+    return _analyzers["css"]
+
+
 def get_python_analyzer():
-    global _python_analyzer
-    if _python_analyzer is None:
+    if "python" not in _analyzers:
         from app.services.python.python_analysis import PythonTreeSitterAnalyzer
-        _python_analyzer = PythonTreeSitterAnalyzer()
-    return _python_analyzer
+
+        _analyzers["python"] = PythonTreeSitterAnalyzer()
+    return _analyzers["python"]
+
+
+def _lizard():
+    """lizard, imported on first use."""
+    if "lizard" not in _analyzers:
+        # Importing lizard puts the directory of sys.argv[0] at the front of sys.path.
+        # Under ``python -m uvicorn`` that is uvicorn's package directory, and scan
+        # workers inherit sys.path, so its logging.py shadows the stdlib in every
+        # worker. lizard has finished its own imports by then, so drop what it added.
+        before = list(sys.path)
+        import lizard
+
+        sys.path[:] = [p for p in sys.path if p in before]
+        _analyzers["lizard"] = lizard
+    return _analyzers["lizard"]
+
+
+def get_reader_for(path: str):
+    """lizard's reader for ``path``, or None when lizard does not know the language."""
+    _lizard()
+    from lizard_languages import get_reader_for as reader_for
+
+    return reader_for(path)
+
+
+def load_analyzers() -> None:
+    """Import and build everything a worker needs to analyze any file (``scan_worker_boot``)."""
+    from app.services import tree_json  # noqa: F401
+
+    for load in (get_ts_analyzer, get_md_analyzer, get_ipynb_analyzer, get_css_analyzer, get_python_analyzer, _lizard):
+        load()
+
 
 def find_repo_root(start_path: Path) -> Path:
     current = start_path.resolve()
@@ -245,6 +271,8 @@ def _load_gitignore_spec(
             continue
         all_patterns.extend(_read_gitignore_patterns(directory / ".gitignore", rel_of(directory)))
 
+    from pathspec import PathSpec
+
     spec = PathSpec.from_lines("gitwildmatch", all_patterns) if all_patterns else None
 
     for dirpath, dirnames, filenames in os.walk(root_path):
@@ -304,6 +332,8 @@ class DiscoveryResult:
     # True when the listing came from ``git ls-files`` (honoring
     # .git/info/exclude and global excludes), False for the pathspec walk.
     used_git: bool = False
+    # Size of each file in ``files`` that the listing already knows.
+    sizes: dict[str, int] = field(default_factory=dict)
 
     root: str = ""
 
@@ -320,9 +350,11 @@ class DiscoveryResult:
 
 
 def _has_ignored_extension(name: str) -> bool:
-    lower = name.lower()
     # endswith rather than Path.suffix so multi-part entries like ".min.js" match.
-    return any(lower.endswith(ext) for ext in IGNORE_EXTENSIONS)
+    return name.lower().endswith(_IGNORE_EXTENSIONS)
+
+
+_IGNORE_EXTENSIONS = tuple(IGNORE_EXTENSIONS)
 
 
 def _looks_minified(chunk: bytes) -> bool:
@@ -339,13 +371,22 @@ def classify_candidate(path: Path) -> str:
     Returns "ok", "ignored" (built-in ignore lists), "binary", or "minified".
     Only "binary" and "minified" need to read the file, and only its head.
     """
+    return _classify_by_name(path) or _classify_by_content(path)
+
+
+def _classify_by_name(path: Path) -> str | None:
+    """ "ignored" or "binary" when the file's name alone says so."""
     name = path.name
     if name in IGNORE_FILES or _has_ignored_extension(name):
         return "ignored"
-    suffix = path.suffix.lower()
-    if suffix in BINARY_EXTENSIONS:
+    if path.suffix.lower() in BINARY_EXTENSIONS:
         return "binary"
-    check_minified = suffix in MINIFIED_CHECK_EXTENSIONS
+    return None
+
+
+def _classify_by_content(path: Path) -> str:
+    """ "ok", "binary" or "minified", from the head of the file."""
+    check_minified = path.suffix.lower() in MINIFIED_CHECK_EXTENSIONS
     try:
         with open(path, "rb") as f:
             chunk = f.read(MINIFIED_SNIFF_BYTES if check_minified else BINARY_SNIFF_BYTES)
@@ -359,37 +400,65 @@ def classify_candidate(path: Path) -> str:
     return "ok"
 
 
-def _has_pruned_component(rel_parts: tuple[str, ...]) -> bool:
+def _has_pruned_component(rel_parts) -> bool:
     return any(_is_pruned_dir_name(part) for part in rel_parts)
 
 
-def _git_ls_files(root_path: Path, *args: str) -> list[str] | None:
-    """Run ``git ls-files -z`` in ``root_path``; None if git is unavailable or fails."""
+def _start_git_ls_files(root_path: Path, *args: str) -> subprocess.Popen | None:
+    """Start ``git ls-files -z`` in ``root_path``; ``_git_ls_files_output`` reads it."""
     try:
-        proc = subprocess.run(
+        return subprocess.Popen(
             ["git", "-c", "core.quotepath=off", "ls-files", "-z", *args],
             cwd=root_path,
-            capture_output=True,
-            timeout=120,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
         )
     except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def _git_ls_files_output(proc: subprocess.Popen | None) -> list[str] | None:
+    """The paths a ``_start_git_ls_files`` process lists; None if git is unavailable or fails."""
+    if proc is None:
+        return None
+    try:
+        stdout, _ = proc.communicate(timeout=120)
+    except (OSError, subprocess.SubprocessError):
+        proc.kill()
+        proc.communicate()
         return None
     if proc.returncode != 0:
         return None
-    return [p for p in proc.stdout.decode("utf-8", "surrogateescape").split("\0") if p]
+    return [p for p in stdout.decode("utf-8", "surrogateescape").split("\0") if p]
+
+
+def _start_work_tree_check(root_path: Path) -> subprocess.Popen | None:
+    """Start git's answer to "is this folder inside a work tree?"; ``_is_work_tree`` reads it."""
+    try:
+        return subprocess.Popen(
+            ["git", "rev-parse", "--is-inside-work-tree"],
+            cwd=root_path,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def _is_work_tree(proc: subprocess.Popen | None) -> bool:
+    if proc is None:
+        return False
+    try:
+        stdout, _ = proc.communicate(timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        proc.kill()
+        proc.communicate()
+        return False
+    return proc.returncode == 0 and stdout.strip() == b"true"
 
 
 def _is_inside_git_work_tree(root_path: Path) -> bool:
-    try:
-        proc = subprocess.run(
-            ["git", "rev-parse", "--is-inside-work-tree"],
-            cwd=root_path,
-            capture_output=True,
-            timeout=30,
-        )
-    except (OSError, subprocess.SubprocessError):
-        return False
-    return proc.returncode == 0 and proc.stdout.strip() == b"true"
+    return _is_work_tree(_start_work_tree_check(root_path))
 
 
 @dataclass
@@ -407,30 +476,28 @@ class _GitListing:
 
 
 def _list_with_git(
-    root_path: Path, cancel: CancelToken | None = None, *, include_ignored: bool = True
+    root_path: Path, cancel: CancelToken | None = None, *, include_ignored: bool = True, check_work_tree: bool = False
 ) -> _GitListing | None:
     """
     List ``root_path`` with ``git ls-files --cached --others --exclude-standard``.
 
-    Returns None if git cannot list the tree. Nested repositories and
-    submodules show up as directories and are returned in ``nested``.
+    Returns None if git cannot list the tree, or with ``check_work_tree`` if the folder is not
+    inside a work tree. Nested repositories and submodules show up as directories and are
+    returned in ``nested``.
     """
-    if include_ignored:
-        with ThreadPoolExecutor(max_workers=1) as pool:
-            # --directory collapses wholly ignored trees (node_modules, build output)
-            # into one "dir/" entry; listing every file in them costs seconds on big repos.
-            ignored_future = pool.submit(
-                _git_ls_files, root_path, "--others", "--ignored", "--exclude-standard", "--directory"
-            )
-            listed = _git_ls_files(root_path, "--cached", "--others", "--exclude-standard")
-            ignored = ignored_future.result()
-    else:
-        listed = _git_ls_files(root_path, "--cached", "--others", "--exclude-standard")
-        ignored = []
-    if listed is None:
+    # All of git's answers are asked for at once: each call is 15 to 40 ms of waiting.
+    # --directory collapses wholly ignored trees (node_modules, build output) into one
+    # "dir/" entry; listing every file in them costs seconds on big repos.
+    work_tree = _start_work_tree_check(root_path) if check_work_tree else None
+    listing_ignored = _start_git_ls_files(root_path, "--others", "--ignored", "--exclude-standard", "--directory") if include_ignored else None
+    listed = _git_ls_files_output(_start_git_ls_files(root_path, "--cached", "--others", "--exclude-standard"))
+    ignored = _git_ls_files_output(listing_ignored) if include_ignored else []
+    inside = _is_work_tree(work_tree) if check_work_tree else True
+    if listed is None or not inside:
         return None
 
     listing = _GitListing(files=[], stats=[], nested=[], ignored=list(dict.fromkeys(ignored or [])))
+    root_str = str(root_path)
     seen: set[str] = set()
     for rel in listed:
         if cancel is not None:
@@ -440,10 +507,11 @@ def _list_with_git(
         if rel in seen:
             continue
         seen.add(rel)
-        rel_path = Path(rel)
-        if not rel or _has_pruned_component(rel_path.parts[:-1]):
+        # Plain strings: git lists thousands of paths, and a ``Path`` for each costs more than its ``stat``.
+        parts = rel.split("/")
+        if not rel or _has_pruned_component(parts[:-1]):
             continue
-        full = root_path / rel_path
+        full = os.path.join(root_str, *parts)
         # One stat per file: the fingerprint reuses it, and repos list thousands.
         try:
             st = os.stat(full)
@@ -455,15 +523,15 @@ def _list_with_git(
             # into ones that are checked out; an uninitialized submodule is an
             # empty directory that git would resolve back to this repo.
             if (
-                not full.is_symlink()
-                and not _is_pruned_dir_name(rel_path.name)
-                and (full / ".git").exists()
+                not os.path.islink(full)
+                and not _is_pruned_dir_name(parts[-1])
+                and os.path.exists(os.path.join(full, ".git"))
             ):
-                listing.nested.append(full)
+                listing.nested.append(Path(full))
             continue
         if not stat.S_ISREG(st.st_mode):
             continue
-        listing.files.append(str(full))
+        listing.files.append(full)
         listing.stats.append(st)
     return listing
 
@@ -494,6 +562,7 @@ def _discover_with_git(
     result: DiscoveryResult,
     cancel: Optional[CancelToken],
     observer: ScanObserver,
+    sniff: bool,
 ) -> bool:
     """
     Discover files with ``_list_with_git``.
@@ -501,14 +570,16 @@ def _discover_with_git(
     Returns False (leaving ``result`` untouched) if git cannot list the tree,
     so the caller can fall back to the pathspec walk.
     """
-    listing = _list_with_git(root_path, cancel)
+    listing = _list_with_git(root_path, cancel, check_work_tree=True)
     if listing is None:
         return False
 
-    for full_str in listing.files:
-        verdict = classify_candidate(Path(full_str))
+    for full_str, st in zip(listing.files, listing.stats):
+        path = Path(full_str)
+        verdict = _classify_by_name(path) or (_classify_by_content(path) if sniff else "ok")
         if verdict == "ok":
             result.files.append(full_str)
+            result.sizes[full_str] = st.st_size
         elif verdict == "binary":
             result.skipped_binary += 1
         elif verdict == "minified":
@@ -527,7 +598,7 @@ def _discover_with_git(
         result.ignored_counts[parent] = result.ignored_counts.get(parent, 0) + 1
 
     for nested_root in listing.nested:
-        _discover_into(nested_root, result, cancel, observer)
+        _discover_into(nested_root, result, cancel, observer, sniff)
     return True
 
 
@@ -618,6 +689,7 @@ def _discover_with_walk(
     result: DiscoveryResult,
     cancel: Optional[CancelToken],
     observer: ScanObserver,
+    sniff: bool,
 ) -> None:
     """Fallback discovery: os.walk plus translated nested .gitignore files."""
     ignore_root, gitignore_spec = _load_gitignore_spec(root_path, cancel)
@@ -645,7 +717,7 @@ def _discover_with_walk(
             if _is_gitignored(file_path, ignore_root, gitignore_spec):
                 current_ignored_count += 1
                 continue
-            verdict = classify_candidate(file_path)
+            verdict = classify_candidate(file_path) if sniff else (_classify_by_name(file_path) or "ok")
             if verdict == "ok":
                 result.files.append(str(file_path))
             elif verdict == "binary":
@@ -662,11 +734,12 @@ def _discover_into(
     result: DiscoveryResult,
     cancel: Optional[CancelToken],
     observer: ScanObserver,
+    sniff: bool,
 ) -> None:
-    if _is_inside_git_work_tree(root_path) and _discover_with_git(root_path, result, cancel, observer):
+    if _discover_with_git(root_path, result, cancel, observer, sniff):
         result.used_git = True
         return
-    _discover_with_walk(root_path, result, cancel, observer)
+    _discover_with_walk(root_path, result, cancel, observer, sniff)
 
 
 def discover_files(
@@ -674,9 +747,14 @@ def discover_files(
     *,
     cancel: Optional[CancelToken] = None,
     observer: ScanObserver = NULL_OBSERVER,
+    sniff: bool = True,
 ) -> DiscoveryResult:
     """
     Find the files a scan of ``root_path`` will analyze.
+
+    With ``sniff=False`` no file is opened: ``files`` then still holds the binary and minified files
+    that only their content gives away. The scan asks for that, and its workers sniff each file
+    just before they read it (``scan_file``), ten at a time instead of one.
 
     Inside a git work tree this asks git (``ls-files --cached --others
     --exclude-standard``), so .gitignore, .git/info/exclude, and the global
@@ -688,12 +766,14 @@ def discover_files(
     """
     root_path = root_path.resolve()
     result = DiscoveryResult(root=str(root_path))
-    _discover_into(root_path, result, cancel, observer)
+    _discover_into(root_path, result, cancel, observer, sniff)
     return result
 
 
 def ignored_root(root: Path) -> IgnoredRoot | None:
     """The Git ignore rule that hides ``root`` itself, else None. The topmost ignored folder is the one the rule names."""
+    from app.models import IgnoredRoot
+
     root = root.resolve()
     try:
         top = Path(_git_text(root, "rev-parse", "--show-toplevel").strip()).resolve()
@@ -745,7 +825,6 @@ def _should_log_file_progress(completed_count: int, total_count: int) -> bool:
 
     return False
 
-
 def analyze_single_file(file_path: str):
     """
     Wrapper to analyze a single file safely.
@@ -776,11 +855,39 @@ def analyze_single_file(file_path: str):
         # would run its C tokenizer anyway, which finds no functions and can
         # take gigabytes on one long line. A line count gives the same nloc.
         if get_reader_for(file_path) is None:
-            return lizard.FileInformation(file_path, count_lizard_style_nloc(Path(file_path)), [])
-        return lizard.analyze_file(file_path)
+            return _lizard().FileInformation(file_path, count_lizard_style_nloc(Path(file_path)), [])
+        return _lizard().analyze_file(file_path)
     except Exception as e:
         # Return error info instead of crashing
         return {"error": str(e), "filename": file_path}
+
+
+def scan_file(file_path: str):
+    """
+    What a scan worker does with one listed file. Returns "binary" or "minified" for a file
+    the scan skips, else what ``analyze_file_node`` returns.
+    """
+    verdict = _classify_by_content(Path(file_path))
+    if verdict != "ok":
+        return verdict
+    return analyze_file_node(file_path)
+
+
+def _file_size(path: str) -> int:
+    try:
+        return os.path.getsize(path)
+    except OSError:
+        return 0
+
+
+@cache
+def _tree_layout():
+    """The tree models' layout, with ``tree_json`` set up to write it in this process."""
+    from app.services import tree_json, tree_layout
+
+    layout = tree_layout.from_models()
+    tree_json.configure(layout)
+    return layout
 
 
 def analyze_file_node(file_path: str):
@@ -788,8 +895,13 @@ def analyze_file_node(file_path: str):
     Analyze one file and write its tree node.
 
     Returns the node as JSON bytes with the file's metrics (``tree_json.write_file``), or the
-    analyzer's error dict. This is what a scan worker does with each file.
+    analyzer's error dict. A scan worker gets ``tree_json`` configured by its parent; elsewhere
+    the first call does it.
     """
+    from app.services import tree_json
+
+    if not tree_json.FOLDER_CLOSE:
+        _tree_layout()
     file_info = analyze_single_file(file_path)
     if isinstance(file_info, dict):
         return file_info
@@ -812,25 +924,32 @@ def _run_file_analyses_with_hard_timeouts(
     verbose: bool = True,
     cancel: Optional[CancelToken] = None,
     observer: ScanObserver = NULL_OBSERVER,
-) -> tuple[dict[str, tuple[bytes, dict]], list[dict]]:
+    worker_init: Optional[tuple] = None,
+) -> tuple[dict[str, tuple[bytes, dict] | str], list[dict]]:
     """
     Analyze files in a pool of worker processes with a *hard* per-file timeout.
 
-    Returns each analyzed file's node and metrics (``analyze_file_node``) by path, and one
-    failure dict (``{"filename", "error", "reason"}``) per file that timed out, crashed, or
-    raised, so the tree builder can keep those files as fallback nodes. See
-    ``scan_workers`` for the pool mechanics. Raises ``ScanCancelled`` if
+    Returns what ``scan_file`` gave for each file by path (a node and metrics, or why the
+    file was skipped), and one failure dict (``{"filename", "error", "reason"}``) per file
+    that timed out, crashed, or raised, so the tree builder can keep those files as fallback
+    nodes. See ``scan_workers`` for the pool mechanics. Raises ``ScanCancelled`` if
     ``cancel`` fires.
     """
 
     def on_file_start(index: int, total: int, path: str) -> None:
         observer.file_started(path)
-        # Log every file *before* it is processed so we can identify the
+        # Log every file as a worker starts on it so we can identify the
         # last-started file if analysis hangs or crashes.
         if verbose:
             print(f"➡️ [{index}/{total}] Starting analysis: {path}", file=sys.stderr, flush=True)
 
-    def on_file_done(completed: int, total: int, path: str, failure: FileFailure | None) -> None:
+    skipped = 0
+
+    def on_file_done(completed: int, total: int, path: str, result, failure: FileFailure | None) -> None:
+        # A worker found the file binary or minified: it is not one of the files that progress counts.
+        nonlocal skipped
+        skipped += isinstance(result, str)
+        completed, total = completed - skipped, total - skipped
         observer.file_done(
             completed,
             total,
@@ -855,6 +974,7 @@ def _run_file_analyses_with_hard_timeouts(
         cancel=cancel,
         on_file_start=on_file_start,
         on_file_done=on_file_done,
+        worker_init=worker_init,
     )
     failures = [
         {"filename": f.path, "error": f.detail, "reason": f.reason}
@@ -936,30 +1056,13 @@ def _failed_file_metrics(path: str, failure: dict) -> dict:
     }
 
 
-def split_oversized_files(files: list[str], max_bytes: Optional[int] = None) -> tuple[list[str], list[dict]]:
-    """Split ``files`` into those to analyze and failure dicts for files over ``max_bytes``.
-
-    Oversized files keep their place in the tree with fallback metrics and
-    status ``too_large``; they never reach a worker.
-    """
-    if max_bytes is None:
-        max_bytes = MAX_ANALYZED_FILE_BYTES
-    to_analyze: list[str] = []
-    too_large: list[dict] = []
-    for path in files:
-        try:
-            size = os.path.getsize(path)
-        except OSError:
-            size = 0
-        if size > max_bytes:
-            too_large.append({
-                "filename": path,
-                "error": f"{size / 1e6:.1f} MB is over the {max_bytes / 1e6:.1f} MB analysis limit",
-                "reason": "too_large",
-            })
-        else:
-            to_analyze.append(path)
-    return to_analyze, too_large
+def _too_large_failure(path: str, size: int) -> dict:
+    """The failure dict of a file over the size cap: it keeps its place in the tree with fallback metrics and status ``too_large``."""
+    return {
+        "filename": path,
+        "error": f"{size / 1e6:.1f} MB is over the {MAX_ANALYZED_FILE_BYTES / 1e6:.1f} MB analysis limit",
+        "reason": "too_large",
+    }
 
 
 def scan_codebase(
@@ -970,6 +1073,8 @@ def scan_codebase(
     observer: Optional[ScanObserver] = None,
 ) -> Node:
     """``scan_codebase_json`` as a ``Node`` tree, for callers that walk it. Reading the JSON back costs more than the scan."""
+    from app.models import Node
+
     return Node.model_validate_json(scan_codebase_json(root_path, verbose=verbose, cancel=cancel, observer=observer))
 
 
@@ -1000,16 +1105,19 @@ def _scan_codebase(
     if verbose:
         print(f"🔍 Scanning: {root_path}", file=sys.stderr, flush=True)
 
+    scan_workers.warm_up()  # the workers' imports run while the files are listed
+    # So does the import of the models: it needs about as long as this thread waits for git.
+    importing = threading.Thread(target=_tree_layout)
+    importing.start()
     observer.discovering(0, str(root_path))
 
-    discovery = discover_files(root_path, cancel=cancel, observer=observer)
-    files_to_scan, oversized = split_oversized_files(discovery.files)
-    if verbose and (discovery.skipped_binary or discovery.skipped_minified):
-        print(
-            f"⏭️ Skipped {discovery.skipped_binary} binary and {discovery.skipped_minified} minified files",
-            file=sys.stderr,
-            flush=True,
-        )
+    discovery = discover_files(root_path, cancel=cancel, observer=observer, sniff=False)
+    # Largest first: the long analyses start early and the last files are small, so the workers finish together.
+    sizes = {path: discovery.sizes[path] if path in discovery.sizes else _file_size(path) for path in discovery.files}
+    files_to_scan = sorted((path for path, size in sizes.items() if size <= MAX_ANALYZED_FILE_BYTES), key=sizes.__getitem__, reverse=True)
+    # No worker reads a file over the cap, so the few there are get sniffed here.
+    big = {path: _classify_by_content(Path(path)) for path, size in sizes.items() if size > MAX_ANALYZED_FILE_BYTES}
+    oversized = [_too_large_failure(path, sizes[path]) for path, verdict in big.items() if verdict == "ok"]
     if verbose and oversized:
         print(
             f"⏭️ {len(oversized)} files over {MAX_ANALYZED_FILE_BYTES / 1e6:.1f} MB keep a line count only",
@@ -1024,15 +1132,28 @@ def _scan_codebase(
             flush=True,
         )
 
+    from app.services import tree_json
+
+    importing.join()
     observer.analyzing(len(files_to_scan))
-    nodes, failures = _run_file_analyses_with_hard_timeouts(
+    results, failures = _run_file_analyses_with_hard_timeouts(
         files_to_scan=files_to_scan,
         timeout_seconds=PER_FILE_ANALYSIS_TIMEOUT_SECONDS,
         max_workers=MAX_ANALYSIS_WORKERS,
         verbose=verbose,
         cancel=cancel,
         observer=observer,
+        worker_init=(tree_json.configure, (_tree_layout(),)),
     )
+    nodes = {path: result for path, result in results.items() if not isinstance(result, str)}
+    skipped = [*big.values(), *(result for result in results.values() if isinstance(result, str))]
+    binary, minified = discovery.skipped_binary + skipped.count("binary"), discovery.skipped_minified + skipped.count("minified")
+    if verbose and (binary or minified):
+        print(
+            f"⏭️ Skipped {binary} binary and {minified} minified files",
+            file=sys.stderr,
+            flush=True,
+        )
     cancel.raise_if_cancelled()
     observer.building()
     return _join_tree(root_path, nodes, [*failures, *oversized], discovery.ignored_counts)
@@ -1040,6 +1161,8 @@ def _scan_codebase(
 
 def _join_tree(root_path: Path, nodes: dict[str, tuple[bytes, dict]], failures: list[dict], ignored_counts: dict[str, int]) -> bytes:
     """Put the files' nodes under their folders and write the whole tree."""
+    from app.services import tree_json
+
     files: dict[str, tuple[bytes, dict] | dict] = {**nodes, **{failure["filename"]: failure for failure in failures}}
     # A folder is [name, path, children]; a child is a folder or a file's (node, metrics).
     root_str = str(root_path)

@@ -24,7 +24,7 @@ def test_no_reader_file_gets_line_count_without_lizard(monkeypatch, tmp_path: Pa
         "    url: https://example.com\n"
         "#  disabled: true\n"
     )
-    monkeypatch.setattr(analysis.lizard, "analyze_file", _no_lizard)
+    monkeypatch.setattr(lizard, "analyze_file", _no_lizard)
 
     result = analysis.analyze_single_file(str(yaml_file))
 
@@ -54,26 +54,13 @@ def test_file_with_lizard_reader_still_uses_lizard(monkeypatch, tmp_path: Path) 
     go_file = tmp_path / "main.go"
     go_file.write_text("package main\n\nfunc main() {\n\tprintln(1)\n}\n")
     called = []
-    real = analysis.lizard.analyze_file
-    monkeypatch.setattr(analysis.lizard, "analyze_file", lambda p: called.append(p) or real(p))
+    real = lizard.analyze_file
+    monkeypatch.setattr(lizard, "analyze_file", lambda p: called.append(p) or real(p))
 
     result = analysis.analyze_single_file(str(go_file))
 
     assert called == [str(go_file)]
     assert len(result.function_list) == 1
-
-
-def test_split_oversized_files(tmp_path: Path) -> None:
-    small = tmp_path / "small.ts"
-    small.write_text("x\n")
-    big = tmp_path / "big.html"
-    big.write_text("y" * 101)
-
-    to_analyze, too_large = analysis.split_oversized_files([str(small), str(big)], max_bytes=100)
-
-    assert to_analyze == [str(small)]
-    assert [f["filename"] for f in too_large] == [str(big)]
-    assert too_large[0]["reason"] == "too_large"
 
 
 def test_file_over_cap_is_kept_as_too_large_without_dispatch(monkeypatch, tmp_path: Path) -> None:
@@ -83,6 +70,10 @@ def test_file_over_cap_is_kept_as_too_large_without_dispatch(monkeypatch, tmp_pa
     small.write_text("print('ok')\n")
     big = root / "report.html"
     big.write_text("<html>\n\n<body>\n" + "a" * 300 + "\n</body>\n")
+
+    # Left out of the tree at any size.
+    (root / "bundle.js").write_text("x" * 5000)
+    (root / "blob.dat").write_bytes(b"\0" * 5000)
 
     monkeypatch.setattr(analysis, "MAX_ANALYZED_FILE_BYTES", 200)
     dispatched: list[str] = []

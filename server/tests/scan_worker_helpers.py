@@ -1,8 +1,8 @@
 """
 Module-level analyze functions for scan worker tests.
 
-Worker processes are started with the "spawn" method, so the function they run
-must be importable by name from a fresh interpreter (no closures or lambdas).
+Workers get the function by name, so it must be importable from a fresh
+interpreter (no closures or lambdas).
 Behavior is keyed off the file name.
 """
 
@@ -27,6 +27,14 @@ def fake_analyze(path: str):
     if name.startswith("slow"):
         time.sleep(0.3)
     return {"pid": os.getpid(), "filename": path}
+
+
+def slow_boot() -> None:
+    time.sleep(0.6)
+
+
+def broken_boot() -> None:
+    os._exit(7)
 
 
 def fake_node_analyze(path: str):

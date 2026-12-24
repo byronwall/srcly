@@ -196,6 +196,8 @@ def test_real_scan_job_end_to_end(fresh_manager, tmp_path: Path) -> None:
     (tmp_path / "a.py").write_text("def f(x):\n    return x\n")
     (tmp_path / "b.ts").write_text("export const y = 1;\n")
     (tmp_path / "c.js").write_text("export const z = 1;\n")
+    # Listed, then found minified by a worker: not one of the files the progress counts.
+    (tmp_path / "bundle.js").write_text("x" * 5000)
 
     job = fresh_manager.start(tmp_path)
 

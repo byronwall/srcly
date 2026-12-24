@@ -27,7 +27,7 @@ dependencies = [
 ]
 
 [project.scripts]
-srcly = "app.run:main"
+srcly = "app.cli:main"
 
 [build-system]
 requires = ["hatchling"]

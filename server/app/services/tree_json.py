@@ -8,7 +8,8 @@ process only rolls the files up into folders (``folder_metrics``) and joins the 
 
 The field order, names and defaults come from the models in ``app.models``, so a new field
 shows up here without an edit. A field that is assigned a value needs a writer for its type.
-This module does not import the models: ``tree_layout.from_models`` reads them into a ``Layout``
+This module does not import the models: pydantic is half of a worker's start-up. The scan's
+main process reads them (``tree_layout.from_models``) and hands every worker the ``Layout``
 for ``configure``.
 """
 

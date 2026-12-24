@@ -1,4 +1,4 @@
-"""The tree models' fields as plain data, for ``tree_json``. Kept apart from it so that writing nodes does not need pydantic."""
+"""The tree models' fields as plain data, for ``tree_json``. Kept apart from it so that only the process that starts a scan imports pydantic."""
 
 from typing import Any, get_args
 

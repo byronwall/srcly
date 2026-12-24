@@ -40,7 +40,7 @@ Browser
 
 | Feature | Where |
 | --- | --- |
-| CLI entry point, arg parsing, port pick, browser open | `server/app/run.py` (`main`) |
+| CLI entry point, arg parsing, port pick, browser open | `server/app/cli.py` (the `srcly` script; it stays light because every scan worker imports it) → `server/app/run.py` (`main`) |
 | Startup banner and `--version`: version, paths, client build, cache, data-flow engine, `SRCLY_*` overrides | `server/app/startup_info.py` |
 | Headless commands (`scan`, `report`, `hotspots`, `explain`, `changes`, `refs`, `findings`; `report --quadrant <preset>`) | `server/app/run.py` (`_headless_parser`, `_dispatch`) → `server/app/services/reporting.py` |
 | Command list: `srcly --help` and `srcly commands [--json]` (each command, its help, its flags, install from PyPI), both read from the argparse parsers | `server/app/services/commands.py` (`walk`, `listing`, `as_json`); test `server/tests/test_commands.py` |
@@ -60,9 +60,9 @@ Browser
 | File discovery: Tree and the landing-page estimate share `discover_files`; Imports and Symbols share its Git candidates, then apply their structural source filters | `server/app/services/analysis.py` (`discover_files`, `git_inventory_files`); `server/app/services/deps/common.py` (`walk_source_files`); estimate in `server/app/routers/analysis.py` (`_estimate_counts`) |
 | Ignore rules: built-in dirs/files/extensions, binary + minified skips | `server/app/config.py`; `analysis.py` (`classify_candidate`) |
 | Ignore rules: nested `.gitignore` translation (walk fallback only) | `server/app/services/analysis.py` (`_load_gitignore_spec`, `_translate_gitignore_pattern`) |
-| Worker pool: reuse, hard per-file timeouts, crash recovery | `server/app/services/scan_workers.py` (`run_file_analyses`), wrapped by `analysis.py` (`_run_file_analyses_with_hard_timeouts`) |
+| Worker pool: fork server with the analyzers imported, a short queue per worker, hard per-file timeouts, crash recovery | `server/app/services/scan_workers.py` (`run_file_analyses`, `warm_up`), `scan_worker_boot.py` (what the fork server imports), wrapped by `analysis.py` (`_run_file_analyses_with_hard_timeouts`) |
 | Failed files (timeout/crash/error) kept with line-count LOC + `analysis_status` | `server/app/services/analysis.py` (`_failed_file_metrics`); tooltip line in `client/src/viz/treemap/hooks/useTreemapTooltip.ts` |
-| Size cap: files over `MAX_ANALYZED_FILE_BYTES` skip dispatch, kept as `too_large` (not counted as failed) | `server/app/config.py`; `analysis.py` (`split_oversized_files`, `_failed_file_metrics`); tooltip in `useTreemapTooltip.ts` (`notAnalyzedLines`) |
+| Size cap: files over `MAX_ANALYZED_FILE_BYTES` skip dispatch, kept as `too_large` (not counted as failed) | `server/app/config.py`; `analysis.py` (`_too_large_failure`, `_failed_file_metrics`); tooltip in `useTreemapTooltip.ts` (`notAnalyzedLines`) |
 | Scan cancellation (`CancelToken`, `ScanCancelled`, `cancel_all_scans`) | `server/app/services/scan_workers.py` |
 | Scan progress hooks (`ScanObserver`) | `server/app/services/scan_progress.py`; called from `analysis.py` |
 | Background scan jobs, progress snapshots, dedupe by path | `server/app/services/scan_jobs.py` (`ScanJob`, `ScanJobManager`) |
