@@ -148,7 +148,7 @@ export default function JourneyStatePanel(props: {
                   <button type="button" class="jr-evidence-say" onClick={() => props.onState(e.state)} title={`Open ${s().title}`} data-journey-evidence-state={e.state}>
                     <span class="jr-evidence-no">{i() + 1}</span> {e.say}
                   </button>
-                  <JourneyMove map={props.map} rootPath={props.rootPath} state={s()} only fallback={<div class="jr-state-big"><StateWindow map={props.map} state={s()} /></div>} />
+                  <JourneyMove map={props.map} rootPath={props.rootPath} state={s()} only after={i() > 0 ? p.f.evidence[i() - 1].state : undefined} fallback={<div class="jr-state-big"><StateWindow map={props.map} state={s()} /></div>} />
                 </div>
               );
             }}
