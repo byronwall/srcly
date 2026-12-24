@@ -7,6 +7,7 @@ Behavior is keyed off the file name.
 """
 
 import os
+import re
 import signal
 import time
 from pathlib import Path
@@ -26,6 +27,10 @@ def fake_analyze(path: str):
         return {"payload": "x" * (1024 * 1024), "filename": path}
     if name.startswith("slow"):
         time.sleep(0.3)
+    if name.startswith("busy"):
+        end = time.process_time() + 0.2
+        while time.process_time() < end:
+            pass
     return {"pid": os.getpid(), "filename": path}
 
 
@@ -56,3 +61,21 @@ def fake_tree_analyze(path: str):
     if name.startswith("error"):
         return {"error": "boom", "filename": path}
     return analyze_file_node(path)
+
+
+def endless_analyze(path: str):
+    """Never returns. ``native*`` files hang inside C code that holds the interpreter lock, so no other thread runs."""
+    Path(path).write_text(str(os.getpid()))
+    if Path(path).name.startswith("native"):
+        re.match(r"(a+)+$", "a" * 60 + "b")
+    while True:
+        pass
+
+
+if __name__ == "__main__":  # a scan for a test to kill: <file> <timeout>
+    import sys
+
+    from app.services.scan_workers import run_file_analyses
+    from scan_worker_helpers import endless_analyze as analyze
+
+    run_file_analyses([sys.argv[1]], timeout_seconds=float(sys.argv[2]), max_workers=1, analyze_fn=analyze)
