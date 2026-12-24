@@ -128,6 +128,8 @@ def test_a_big_tree_is_built_in_one_child_process(monkeypatch, tmp_path: Path) -
     expected = json.loads(job.result_json_overlaid())
     job._pages.clear()
     job._file_paths = None
+    assert job.file_paths() == {str(tmp_path / "a.py")}, "asked before any page: builds one"
+    job._pages.clear()
 
     def not_here(_inputs):
         raise AssertionError("built in the server")
@@ -141,5 +143,6 @@ def test_a_big_tree_is_built_in_one_child_process(monkeypatch, tmp_path: Path) -
         pages = list(pool.map(lambda _: job.result_gzip_overlaid(), range(2)))
 
     assert json.loads(gzip.decompress(pages[0])) == expected and pages[0] is pages[1]
+    assert job.result_gzip_overlaid() is pages[0], "a kept page is served again"
     assert len(children) == 1
     assert job.file_paths() == {str(tmp_path / "a.py")}
