@@ -26,6 +26,12 @@ its queue goes back to the front of the line.
 Workers are recycled after ``max_tasks_per_worker`` tasks to bound memory growth
 from native parsers.
 
+A killed parent (SIGKILL, ``subprocess.run(timeout=...)``) stops no worker, and a worker stuck on a
+file would hold a core for good. So a thread in each worker ends it when the parent is gone. A native
+parser can hold the interpreter lock and stop that thread, so the kernel also ends a worker that spends
+twice the file timeout in CPU time on one file. CPU time, not wall time: it does not run while the Mac
+sleeps, and it cannot pass the limit before the parent's own timeout does.
+
 Signals: a terminal Ctrl+C sends SIGINT to the whole foreground process group.
 Workers ignore it so the parent alone decides how to shut down. SIGINT is
 blocked in the calling thread while the fork server or a worker is started, so
@@ -36,6 +42,7 @@ KeyboardInterrupt traceback; the child installs SIG_IGN and then unblocks.
 from __future__ import annotations
 
 import multiprocessing
+import os
 import selectors
 import signal
 import threading
@@ -125,8 +132,16 @@ def warm_up():
     return multiprocessing.get_context("spawn")
 
 
-def _worker_main(tasks, results, analyze_fn: Optional[Callable[[str], Any]] = None, init: Optional[tuple] = None) -> None:
+def _exit_with_parent() -> None:
+    multiprocessing.parent_process().join()
+    os._exit(1)
+
+
+def _worker_main(
+    tasks, results, timeout_seconds: float, analyze_fn: Optional[Callable[[str], Any]] = None, init: Optional[tuple] = None
+) -> None:
     """Child-process loop: receive a path, analyze it, send the result back."""
+    threading.Thread(target=_exit_with_parent, daemon=True).start()
     signal.signal(signal.SIGINT, signal.SIG_IGN)
     if hasattr(signal, "pthread_sigmask"):
         signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGINT})
@@ -150,6 +165,8 @@ def _worker_main(tasks, results, analyze_fn: Optional[Callable[[str], Any]] = No
             return
         if path is None:
             return
+        if hasattr(signal, "setitimer"):
+            signal.setitimer(signal.ITIMER_PROF, 2 * timeout_seconds)  # SIGPROF ends the process
         try:
             result = analyze_fn(path)
         except BaseException as exc:  # noqa: BLE001 - report anything back
@@ -164,12 +181,15 @@ def _worker_main(tasks, results, analyze_fn: Optional[Callable[[str], Any]] = No
 
 
 class _Worker:
-    def __init__(self, ctx, analyze_fn: Optional[Callable[[str], Any]] = None, init: Optional[tuple] = None) -> None:
+    def __init__(
+        self, ctx, timeout_seconds: float, analyze_fn: Optional[Callable[[str], Any]] = None, init: Optional[tuple] = None
+    ) -> None:
         # Two one-way pipes. A two-way ``Pipe`` is a socket pair, whose small buffer (8 KB on macOS)
         # made the parent spend three times as long reading the workers' results.
         child_tasks, self.tasks = ctx.Pipe(duplex=False)
         self.conn, child_results = ctx.Pipe(duplex=False)
-        self.proc = ctx.Process(target=_worker_main, args=(child_tasks, child_results, analyze_fn, init), daemon=True)
+        args = (child_tasks, child_results, timeout_seconds, analyze_fn, init)
+        self.proc = ctx.Process(target=_worker_main, args=args, daemon=True)
         with _sigint_blocked():
             self.proc.start()
         child_tasks.close()
@@ -251,7 +271,7 @@ def run_file_analyses(
     max_boot_failures = 3 * worker_count
 
     def add_worker() -> _Worker:
-        worker = _Worker(ctx, analyze_fn, worker_init)
+        worker = _Worker(ctx, timeout_seconds, analyze_fn, worker_init)
         selector.register(worker.conn, selectors.EVENT_READ, (worker, True))
         selector.register(worker.proc.sentinel, selectors.EVENT_READ, (worker, False))
         return worker

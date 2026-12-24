@@ -1,6 +1,8 @@
 import multiprocessing
 import os
 import signal
+import subprocess
+import sys
 import threading
 import time
 from pathlib import Path
@@ -280,3 +282,42 @@ def test_run_in_child_reports_a_dead_child_and_stops_with_the_scans() -> None:
     with pytest.raises(ScanCancelled):
         run_in_child(time.sleep, 30, timeout_seconds=60)
     assert time.monotonic() - started < 10
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="needs SIGKILL")
+@pytest.mark.parametrize("name, timeout", [("loop.py", 60), ("native.py", 1)])
+def test_a_stuck_worker_exits_when_its_scan_is_killed(tmp_path: Path, name: str, timeout: float) -> None:
+    """
+    A killed scan (``subprocess.run(timeout=...)``) runs no cleanup. Its workers once looped on, a core each, until
+    someone noticed. ``loop.py`` must go because its parent did, long before its 60s limit.
+    """
+    target = tmp_path / name
+    target.touch()
+    server = Path(__file__).parent.parent
+    env = {**os.environ, "PYTHONPATH": os.pathsep.join([str(server), str(server / "tests")])}
+    scan = subprocess.Popen([sys.executable, str(server / "tests/scan_worker_helpers.py"), str(target), str(timeout)], env=env)
+    pid = 0
+    try:
+        deadline = time.monotonic() + 20
+        while not target.read_text() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        pid = int(target.read_text())
+        scan.kill()
+        scan.wait()
+        deadline = time.monotonic() + 10
+        while _alive(pid) and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert not _alive(pid)
+    finally:
+        scan.kill()
+        scan.wait()
+        if pid and _alive(pid):
+            os.kill(pid, signal.SIGKILL)
+
+
+def _alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return True
