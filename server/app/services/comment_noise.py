@@ -98,14 +98,20 @@ class LineKinds:
                 self.comment_only.add(c.start_line)
             # Continuation lines of a block comment start inside it.
             self.comment_only.update(range(c.start_line + 1, c.end_line + 1))
+        self._totals: tuple[list[int], list[int]] | None = None
 
     def is_blank(self, line: int) -> bool:
         return not self.lines[line - 1].strip() if 0 < line <= len(self.lines) else True
 
     def counts(self, start: int, end: int, skip: set[int] | None = None) -> tuple[int, int]:
         """(comment-only lines, code lines) in ``start..end``, less ``skip``."""
+        first, last = max(start, 1), min(end, len(self.lines))
+        if not skip:
+            # Every function asks, and functions nest: count each line once, then subtract.
+            comment_total, code_total = self._totals or self._count_all()
+            return (comment_total[last] - comment_total[first - 1], code_total[last] - code_total[first - 1]) if last >= first else (0, 0)
         comments = code = 0
-        for line in range(max(start, 1), min(end, len(self.lines)) + 1):
+        for line in range(first, last + 1):
             if self.is_blank(line) or (skip and line in skip):
                 continue
             if line in self.comment_only:
@@ -113,6 +119,23 @@ class LineKinds:
             else:
                 code += 1
         return comments, code
+
+
+    def _count_all(self) -> tuple[list[int], list[int]]:
+        """Comment-only lines and code lines up to and including each line (index 0 is before the file)."""
+        comments = code = 0
+        comment_total, code_total = [0], [0]
+        comment_only = self.comment_only
+        for number, text in enumerate(self.lines, start=1):
+            if text.strip():
+                if number in comment_only:
+                    comments += 1
+                else:
+                    code += 1
+            comment_total.append(comments)
+            code_total.append(code)
+        self._totals = comment_total, code_total
+        return self._totals
 
 
 def leading_comment_block(kinds: LineKinds, start_line: int) -> tuple[int, int]:

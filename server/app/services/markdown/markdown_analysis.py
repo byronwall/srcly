@@ -5,6 +5,7 @@ import tree_sitter_markdown as tsmarkdown
 from tree_sitter import Language, Node, Parser
 
 from app.services.analysis_types import FileMetrics, FunctionMetrics
+from app.services.visit import visit_query, visited_nodes
 
 
 MARKDOWN_LANGUAGE = Language(tsmarkdown.language())
@@ -16,6 +17,11 @@ DATA_URL = re.compile(
     r"(?<![\w.+-])data:(?:[a-z]+/[\w.+-]+)?(?:;[\w.+-]+(?:=[^;,\s]*)?)*,",
     re.IGNORECASE,
 )
+
+
+_BLOCK_SCOPES = frozenset({"block_quote", "fenced_code_block", "indented_code_block"})
+# The only nodes that become scopes. Paragraphs, lists and their lines are most of a tree, and none is visited.
+_SCOPE_QUERY = visit_query(MARKDOWN_LANGUAGE, _BLOCK_SCOPES | {"section"})
 
 
 class MarkdownTreeSitterAnalyzer:
@@ -96,36 +102,51 @@ class MarkdownTreeSitterAnalyzer:
         """
 
         sections: List[FunctionMetrics] = []
-
-        for child in root.children:
-            if child.type != "section":
+        # The sections that enclose the current node, innermost last: (end byte, node id, children).
+        open_sections: list = []
+        root_id = root.id
+        skip_to = 0  # nodes that start before this byte are inside a node that is no scope's parent
+        for node in visited_nodes(root, _SCOPE_QUERY):
+            start = node.start_byte
+            if start < skip_to:
                 continue
-
-            # Some tree-sitter-markdown versions emit an initial anonymous
-            # `section` node that does not have a heading; skip these so that
-            # the scopes tree starts at the first real heading.
-            title = self._get_section_title(child, content)
-            if title == "(section)":
+            while open_sections and open_sections[-1][0] <= start:
+                open_sections.pop()
+            if node.type != "section":
+                # A block is a scope of the section it sits in, at any depth below it. Nothing inside it is one.
+                skip_to = node.end_byte
+                if open_sections:
+                    open_sections[-1][2].append(self._build_block_scope(node, content))
                 continue
-
-            sections.append(self._build_section_metrics(child, content))
+            parent = node.parent
+            if parent.id == root_id:
+                # Some tree-sitter-markdown versions emit an initial anonymous
+                # `section` node that does not have a heading; skip these so that
+                # the scopes tree starts at the first real heading.
+                if self._get_section_title(node, content) == "(section)":
+                    skip_to = node.end_byte
+                    continue
+                into = sections
+            elif open_sections and parent.id == open_sections[-1][1]:
+                into = open_sections[-1][2]
+            else:
+                skip_to = node.end_byte  # a section that is no direct child of a section is not a scope
+                continue
+            section = self._section_metrics(node, content)
+            into.append(section)
+            open_sections.append((node.end_byte, node.id, section.children))
 
         return sections
 
-    def _build_section_metrics(
-        self, section_node: Node, content: bytes
-    ) -> FunctionMetrics:
-        """
-        Build a FunctionMetrics node for a single markdown `section`, with
-        nested children for subsections, block quotes and code blocks.
-        """
+    def _section_metrics(self, section_node: Node, content: bytes) -> FunctionMetrics:
+        """A FunctionMetrics node for one markdown `section`; ``_extract_sections`` fills its children."""
 
         name = self._get_section_title(section_node, content)
         start_line = section_node.start_point.row + 1
         end_line = section_node.end_point.row + 1
         nloc = max(0, end_line - start_line + 1)
 
-        section_metrics = FunctionMetrics(
+        return FunctionMetrics(
             name=name,
             cyclomatic_complexity=0,
             nloc=nloc,
@@ -140,44 +161,6 @@ class MarkdownTreeSitterAnalyzer:
             origin_type="markdown_section",
             is_jsx_container=False,
         )
-
-        children: List[FunctionMetrics] = []
-
-        for child in section_node.children:
-            if child.type == "section":
-                # Nested heading section – recurse.
-                children.append(self._build_section_metrics(child, content))
-            else:
-                # Look for block-level scopes beneath this section, but avoid
-                # walking into nested `section` nodes (they are handled above).
-                children.extend(self._collect_block_scopes(child, content))
-
-        section_metrics.children = children
-        return section_metrics
-
-    def _collect_block_scopes(
-        self, node: Node, content: bytes
-    ) -> List[FunctionMetrics]:
-        """
-        Recursively collect block-level scopes (block quotes and code blocks)
-        under the given node, stopping at any nested `section` node so that
-        subsections can manage their own block scopes.
-        """
-
-        scopes: List[FunctionMetrics] = []
-
-        if node.type == "section":
-            # Handled separately in _build_section_metrics
-            return scopes
-
-        if node.type in {"block_quote", "fenced_code_block", "indented_code_block"}:
-            scopes.append(self._build_block_scope(node, content))
-            return scopes
-
-        for child in node.children:
-            scopes.extend(self._collect_block_scopes(child, content))
-
-        return scopes
 
     def _build_block_scope(self, node: Node, content: bytes) -> FunctionMetrics:
         """
@@ -320,6 +303,8 @@ class MarkdownTreeSitterAnalyzer:
         """
 
         text = content.decode("utf-8", errors="ignore")
+        if "data:" not in text.lower():
+            return [], 0  # the pattern needs these five letters; most files have none, and the search is slow
 
         matches = list(DATA_URL.finditer(text))
         if not matches:

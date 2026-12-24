@@ -27,13 +27,21 @@ nested components excluded):
 from __future__ import annotations
 
 import re
+from bisect import bisect_left
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 
-from tree_sitter import Node
+import tree_sitter_typescript
+from tree_sitter import Language, Node, Query, QueryCursor
 
 FUNCTION_TYPES = frozenset({"function_declaration", "function_expression", "arrow_function"})
 _ALL_FUNCTION_TYPES = FUNCTION_TYPES | {"method_definition", "generator_function", "generator_function_declaration"}
 JSX_ELEMENT_TYPES = frozenset({"jsx_element", "jsx_self_closing_element", "jsx_fragment"})
+# Every node type this module looks for in a file; the caller's node list must hold them all.
+COMPONENT_NODES = _ALL_FUNCTION_TYPES | JSX_ELEMENT_TYPES | {
+    "interface_declaration", "type_alias_declaration", "return_statement", "call_expression",
+    "jsx_attribute", "ternary_expression", "binary_expression",
+}
 
 _HOOK_RE = re.compile(r"^(use([A-Z0-9]\w*)?|create[A-Z]\w*)$")
 _NOT_HOOKS = frozenset({"createElement", "createPortal", "createRef", "createContext", "createRoot", "createFactory"})
@@ -90,46 +98,60 @@ def component_name(fn: Node) -> str:
     return _text(name) if name is not None else ""
 
 
-def _walk_own(node: Node, *, stop_at_functions: bool):
-    """Descendants of ``node``, not entering nested functions when asked."""
-    stack = list(reversed(node.children))
-    while stack:
-        n = stack.pop()
-        yield n
-        if stop_at_functions and n.type in _ALL_FUNCTION_TYPES:
-            continue
-        stack.extend(reversed(n.children))
+class _Nodes:
+    """A file's nodes in source order, parents before children, with the ones inside a node found by bisection."""
+
+    def __init__(self, nodes: list[Node]) -> None:
+        self.nodes = nodes
+        self.starts = [n.start_byte for n in nodes]
+
+    def inside(self, node: Node, skip: Callable[[Node], bool]) -> Iterator[Node]:
+        """The listed descendants of ``node``. What a node that matches ``skip`` holds is left out, not the node."""
+        i, end, skip_to = bisect_left(self.starts, node.start_byte), node.end_byte, -1
+        while i < len(self.nodes) and self.starts[i] < end:
+            n = self.nodes[i]
+            i += 1
+            # An ancestor can start on the same byte as ``node``.
+            if self.starts[i - 1] < skip_to or n.end_byte > end or n == node:
+                continue
+            yield n
+            if skip(n):
+                skip_to = n.end_byte
 
 
-def _returns_jsx(fn: Node) -> bool:
+def _is_function(n: Node) -> bool:
+    return n.type in _ALL_FUNCTION_TYPES
+
+
+def _has_own_jsx(node: Node, nodes: _Nodes) -> bool:
+    return any(n.type in JSX_ELEMENT_TYPES for n in nodes.inside(node, _is_function))
+
+
+def _returns_jsx(fn: Node, nodes: _Nodes) -> bool:
     body = fn.child_by_field_name("body")
     if body is None:
         return False
     if body.type != "statement_block":  # arrow with an expression body
-        return body.type in JSX_ELEMENT_TYPES or any(n.type in JSX_ELEMENT_TYPES for n in _walk_own(body, stop_at_functions=True))
-    for n in _walk_own(body, stop_at_functions=True):
-        if n.type == "return_statement" and any(c.type in JSX_ELEMENT_TYPES for c in _walk_own(n, stop_at_functions=True)):
-            return True
-    return False
+        return body.type in JSX_ELEMENT_TYPES or _has_own_jsx(body, nodes)
+    return any(n.type == "return_statement" and _has_own_jsx(n, nodes) for n in nodes.inside(body, _is_function))
 
 
-def is_component(fn: Node) -> bool:
+def _is_component(fn: Node, nodes: _Nodes) -> bool:
     if fn.type not in FUNCTION_TYPES:
         return False
     name = component_name(fn)
-    return bool(name) and name[0].isupper() and _returns_jsx(fn)
+    return bool(name) and name[0].isupper() and _returns_jsx(fn, nodes)
 
 
-def find_components(root: Node) -> list[ComponentInfo]:
-    types = _type_declarations(root)
-    found: list[ComponentInfo] = []
-    stack = [root]
-    while stack:
-        n = stack.pop()
-        if n.type in FUNCTION_TYPES and is_component(n):
-            found.append(_measure(n, types))
-        stack.extend(n.children)
-    found.sort(key=lambda c: (c.start_line, c.end_line))
+def find_components(nodes: list[Node]) -> list[ComponentInfo]:
+    """``nodes`` holds the file's ``COMPONENT_NODES`` in source order, parents before children."""
+    listed = _Nodes(nodes)
+    types = _type_declarations(nodes)
+    components = [n for n in nodes if _is_component(n, listed)]
+    ids = {n.id for n in components}
+    found = [_measure(n, types, listed, ids) for n in components]
+    # On a tie the later one on the line goes first, and an outer one before the one it holds.
+    found.sort(key=lambda c: (c.start_line, c.end_line, -c.node.end_byte, c.node.start_byte))
     return found
 
 
@@ -199,7 +221,7 @@ def _jsx_conditional_note(node: Node) -> str | None:
     return None
 
 
-def _measure(fn: Node, types: dict[str, Node]) -> ComponentInfo:
+def _measure(fn: Node, types: dict[str, Node], nodes: _Nodes, components: set[int]) -> ComponentInfo:
     info = ComponentInfo(
         name=component_name(fn),
         node=fn,
@@ -210,15 +232,17 @@ def _measure(fn: Node, types: dict[str, Node]) -> ComponentInfo:
     info.marks.append(("component_loc", fn, f"{info.name}: {info.loc} lines"))
 
     deepest: tuple[int, Node | None] = (0, None)
-    # Iterative walk with JSX depth, skipping nested components.
-    stack: list[tuple[Node, int]] = [(c, 0) for c in reversed(fn.children)]
-    while stack:
-        n, depth = stack.pop()
-        if n.type in FUNCTION_TYPES and is_component(n):
+    open_jsx: list[int] = []  # end byte of each JSX element around the current node
+    is_nested = lambda n: n.id in components  # noqa: E731
+    for n in nodes.inside(fn, is_nested):
+        if is_nested(n):
             continue
+        while open_jsx and open_jsx[-1] <= n.start_byte:
+            open_jsx.pop()
         t = n.type
         if t in JSX_ELEMENT_TYPES:
-            depth += 1
+            open_jsx.append(n.end_byte)
+            depth = len(open_jsx)
             if depth > deepest[0]:
                 deepest = (depth, n)
             if _tag_name(n) in _CONDITIONAL_TAGS:
@@ -241,7 +265,6 @@ def _measure(fn: Node, types: dict[str, Node]) -> ComponentInfo:
             if note:
                 info.jsx_conditional_count += 1
                 info.marks.append(("component_jsx_conditional_count", n, note))
-        stack.extend((c, depth) for c in reversed(n.children))
 
     info.jsx_depth = deepest[0]
     if deepest[1] is not None:
@@ -256,18 +279,11 @@ def _measure(fn: Node, types: dict[str, Node]) -> ComponentInfo:
 # --- declared props ----------------------------------------------------------
 
 
-def _type_declarations(root: Node) -> dict[str, Node]:
-    """Interfaces and type aliases declared anywhere in the file, by name."""
-    found: dict[str, Node] = {}
-    stack = [root]
-    while stack:
-        n = stack.pop()
-        if n.type in {"interface_declaration", "type_alias_declaration"}:
-            name = _text(n.child_by_field_name("name"))
-            if name and name not in found:
-                found[name] = n
-        stack.extend(n.children)
-    return found
+def _type_declarations(nodes: list[Node]) -> dict[str, Node]:
+    """Interfaces and type aliases declared anywhere in the file, by name. The last one of a name counts."""
+    declared = [n for n in nodes if n.type in {"interface_declaration", "type_alias_declaration"}]
+    declared.sort(key=lambda n: (n.end_byte, -n.start_byte))
+    return {name: n for n in declared if (name := _text(n.child_by_field_name("name")))}
 
 
 def _type_members(type_node: Node | None, types: dict[str, Node], depth: int = 0) -> int | None:
@@ -329,6 +345,9 @@ def _declarator_type(fn: Node) -> Node | None:
     return None
 
 
+_MEMBER_READS = Query(Language(tree_sitter_typescript.language_tsx()), "(member_expression object: (identifier) @object property: (_) @property)")
+
+
 def _declared_props(fn: Node, types: dict[str, Node]) -> tuple[int, Node | None]:
     params = fn.child_by_field_name("parameters")
     if params is None:
@@ -360,12 +379,11 @@ def _declared_props(fn: Node, types: dict[str, Node]) -> tuple[int, Node | None]
 
     if pattern.type == "identifier":
         name = _text(pattern)
-        seen: set[str] = set()
         body = fn.child_by_field_name("body")
-        for n in _walk_own(body, stop_at_functions=False) if body is not None else ():
-            if n.type == "member_expression":
-                obj = n.child_by_field_name("object")
-                if obj is not None and obj.type == "identifier" and _text(obj) == name:
-                    seen.add(_text(n.child_by_field_name("property")))
+        seen = set()
+        for _, read in QueryCursor(_MEMBER_READS).matches(body) if body is not None else ():
+            obj = read["object"][0]
+            if _text(obj) == name and obj.parent != body:  # `props => props.x` is the body itself
+                seen.add(_text(read["property"][0]))
         return len(seen), param
     return 0, param
