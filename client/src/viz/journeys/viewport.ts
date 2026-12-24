@@ -126,10 +126,14 @@ export function readViewport(map: JourneyMap) {
     const all = lettered.get(a.object ?? "") ?? [];
     if (!all.includes(a.does)) lettered.set(a.object ?? "", [...all, a.does]);
   }
-  /** What a set of actions does, one letter a result, "×" for nothing; on one object, the object's letters. */
+  /**
+   * What a set of actions does, one result a meaning, "×" for nothing. On one object the letters are the object's own;
+   * across objects a letter would mean one thing here and another on the board, so the results carry none.
+   */
   const results = (actions: ViewAction[]): Result[] => {
     const objects = new Set(actions.map((a) => a.object ?? ""));
-    const order = objects.size === 1 ? lettered.get([...objects][0]) ?? [] : [];
+    const mixed = objects.size > 1;
+    const order = mixed ? [] : lettered.get([...objects][0]) ?? [];
     const out: Result[] = [];
     for (const a of actions) {
       const does = a.dead ? "nothing" : a.does;
@@ -137,7 +141,7 @@ export function readViewport(map: JourneyMap) {
       if (hit) hit.actions.push(a);
       else {
         const n = order.includes(does) ? order.indexOf(does) : out.filter((r) => !r.dead).length;
-        out.push({ does, dead: a.dead, letter: a.dead ? "×" : String.fromCharCode(65 + (n % 26)), no: a.dead ? -1 : n, actions: [a] });
+        out.push({ does, dead: a.dead, letter: a.dead ? "×" : mixed ? "" : String.fromCharCode(65 + (n % 26)), no: a.dead ? -1 : n, actions: [a] });
       }
     }
     // Letters in order, so a row reads A, B, C left to right in its key.
