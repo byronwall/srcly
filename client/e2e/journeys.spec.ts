@@ -401,7 +401,7 @@ test("the States view lights a finding's windows, and opens a state", async ({ p
   ]);
 
   await page.locator('[data-journey-finding^="pick-lost"]').click();
-  await expect(page.locator("[data-journey-state]:not(.vp-off)")).toHaveCount(2);
+  await expect(page.locator("[data-journey-state] [data-journey-evidence-no]")).toHaveCount(2);
   await expect(page).toHaveURL(/jfind=/);
   // It opens on what to look at, in order: the pick, then the view that lost it.
   expect(await page.locator("[data-journey-evidence-state]").evaluateAll((els) => els.map((e) => e.getAttribute("data-journey-evidence-state")))).toEqual(["picked", "chart"]);
@@ -429,7 +429,8 @@ test("the States view lights a finding's windows, and opens a state", async ({ p
   // A link to a state that is gone shows the whole map, not a dimmed one.
   await page.goto(`/?${new URLSearchParams({ repo, view: "journeys", jmap: "docs/journeys/dense.yaml", jmode: "states", jstate: "gone" })}`);
   await expect(page.locator("[data-journey-states=ready]")).toBeVisible({ timeout: 30_000 });
-  await expect(page.locator("[data-journey-state].vp-off")).toHaveCount(0);
+  await expect(page.locator("[data-journey-state]")).toHaveCount(4);
+  await expect(page.locator("[data-journey-evidence-no]")).toHaveCount(0);
 
   // A map without the block has no States, even from a link.
   await page.goto(`/?${new URLSearchParams({ repo, view: "journeys", jmap: "docs/journeys/demo.yaml", jmode: "states" })}`);
