@@ -15,7 +15,7 @@ of the relative path, mtime and size of every file discovery would consider
 pruned directories), plus the srcly version. Checking it is cheap (~50ms for
 2.5k files) compared to a scan, and any edit, add, delete or upgrade
 invalidates the entry. The most recent entries are also kept in memory so a
-reload skips the disk read and gunzip.
+reload skips the disk read.
 
 Results derived from a root's files (the symbol index) live beside them in
 ``derived/``, one pickle per root and kind. Each is valid while the scan
@@ -50,7 +50,7 @@ CACHE_FORMAT = 9
 CACHE_DIR_ENV = "SRCLY_CACHE_DIR"
 # On-disk entries kept; older ones are deleted on save.
 MAX_DISK_ENTRIES = 20
-# In-memory entries kept. Trees for large repos are tens of MB each.
+# In-memory entries kept, gzipped: a few MB each for a large repo.
 MAX_MEMORY_ENTRIES = 2
 # Bump when a derived value's shape changes in a way old entries can't serve.
 DERIVED_FORMAT = 1
@@ -62,12 +62,22 @@ MAX_DERIVED_ENTRIES = 20
 class CachedAnalysis:
     path: str
     fingerprint: str
-    data: bytes
-    """The tree as JSON bytes, ready to send."""
+    packed: bytes
+    """The tree as gzipped JSON (``pack``)."""
     files_total: int
     files_failed: int
     scan_seconds: float
     created_at: float
+
+    @property
+    def data(self) -> bytes:
+        """The tree as JSON bytes."""
+        return gzip.decompress(self.packed)
+
+
+def pack(tree_json: bytes) -> bytes:
+    """A tree's JSON as the cache keeps it, on disk and in memory (156 MB to 6 MB in 0.2 s)."""
+    return gzip.compress(tree_json, compresslevel=1)
 
 
 def write_atomic(path: Path, data: bytes) -> None:
@@ -275,11 +285,12 @@ class AnalysisCache:
                 or meta.get("fingerprint") != expected_fingerprint
             ):
                 return None
-            data = gzip.decompress(data_path.read_bytes())
+            packed = data_path.read_bytes()
+            gzip.decompress(packed)  # a damaged entry is a miss, here and not in its reader
             return CachedAnalysis(
                 path=meta["path"],
                 fingerprint=meta["fingerprint"],
-                data=data,
+                packed=packed,
                 files_total=int(meta.get("files_total", 0)),
                 files_failed=int(meta.get("files_failed", 0)),
                 scan_seconds=float(meta.get("scan_seconds", 0.0)),
@@ -292,7 +303,7 @@ class AnalysisCache:
         self,
         root: Path,
         root_fingerprint: str,
-        data: bytes,
+        packed: bytes,
         *,
         files_total: int = 0,
         files_failed: int = 0,
@@ -301,7 +312,7 @@ class AnalysisCache:
         entry = CachedAnalysis(
             path=str(root.resolve()),
             fingerprint=root_fingerprint,
-            data=data,
+            packed=packed,
             files_total=files_total,
             files_failed=files_failed,
             scan_seconds=scan_seconds,
@@ -332,7 +343,7 @@ class AnalysisCache:
         suffix = f".{os.getpid()}.{threading.get_ident()}.tmp"
         tmp_data = data_path.with_name(data_path.name + suffix)
         tmp_meta = meta_path.with_name(meta_path.name + suffix)
-        tmp_data.write_bytes(gzip.compress(entry.data, compresslevel=1))
+        tmp_data.write_bytes(entry.packed)
         os.replace(tmp_data, data_path)
         tmp_meta.write_text(json.dumps(meta))
         os.replace(tmp_meta, meta_path)

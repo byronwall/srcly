@@ -356,7 +356,7 @@ def _load_worktree(
         tree_json, cached = json.loads(data), False
         files_total = int(tree_json["metrics"]["file_count"])
         cache.analysis_cache.save(
-            repo, fingerprint, data, files_total=files_total, scan_seconds=time.monotonic() - started
+            repo, fingerprint, cache.pack(data), files_total=files_total, scan_seconds=time.monotonic() - started
         )
     on_step("checks")
     tree_json = _with_checks(tree_json, repo, fingerprint=fingerprint)

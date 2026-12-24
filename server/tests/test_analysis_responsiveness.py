@@ -14,7 +14,7 @@ import pytest
 from app.main import app
 from app.models import Metrics, Node
 from app.routers import analysis as analysis_router
-from app.services import scan_jobs
+from app.services import page_tree, scan_jobs
 from app.services.scan_jobs import ScanJobManager
 from tree_helpers import serialize_tree
 
@@ -111,13 +111,13 @@ def test_concurrent_analysis_requests_share_one_scan(blocking_scan, monkeypatch,
 
 def test_result_is_encoded_off_the_event_loop(blocking_scan, monkeypatch, tmp_path: Path) -> None:
     encoded_on: list[str] = []
-    real_compact = scan_jobs.compact_tree
+    real_compact = page_tree.compact_tree
 
     def recording_compact(tree):
         encoded_on.append(threading.current_thread().name)
         return real_compact(tree)
 
-    monkeypatch.setattr(scan_jobs, "compact_tree", recording_compact)
+    monkeypatch.setattr(page_tree, "compact_tree", recording_compact)
     blocking_scan.release.set()
 
     async def scenario():

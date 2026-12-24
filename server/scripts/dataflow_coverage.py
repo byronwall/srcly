@@ -25,7 +25,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 os.environ.setdefault("SRCLY_DATAFLOW_AUTO", "1")
 
-from app.services import dataflow_checks, scan_jobs  # noqa: E402
+from app.services import dataflow_checks, page_tree, scan_jobs  # noqa: E402
 from app.services.analysis_types import FACTS_METRICS, RENDER_METRICS, STATE_METRICS  # noqa: E402
 from app.services.dataflow import engine as dataflow_engine  # noqa: E402
 from app.services.dataflow.saved import TS_SUFFIXES  # noqa: E402
@@ -70,7 +70,7 @@ def main() -> int:
     scanned = time.time() - started
     check = wait_for_check(root, args.timeout)
     checked = time.time() - started - scanned
-    tree = scan_jobs.expand_tree(json.loads(job.result_json_overlaid(None)))
+    tree = page_tree.expand_tree(json.loads(job.result_json_overlaid(None)))
     dataflow_engine.registry.close_all()
 
     files = list(ts_files(tree))
