@@ -1,5 +1,6 @@
 """Files lizard has no reader for, and files over the analysis size cap."""
 
+import json
 from pathlib import Path
 
 import lizard
@@ -7,6 +8,7 @@ import pytest
 from lizard_languages import get_reader_for
 
 from app.services import analysis
+from app.services.reporting import write_scan
 
 
 def _no_lizard(*args, **kwargs):
@@ -61,6 +63,25 @@ def test_file_with_lizard_reader_still_uses_lizard(monkeypatch, tmp_path: Path) 
 
     assert called == [str(go_file)]
     assert len(result.function_list) == 1
+
+
+@pytest.mark.parametrize("levels", [200, 201, 254, 3000])
+def test_deeply_nested_file_does_not_stop_the_scan(tmp_path: Path, levels: int) -> None:
+    root = tmp_path / "repo"
+    root.mkdir()
+    (root / "deep.ts").write_text("".join(f"function f{i}(){{" for i in range(levels)) + "}" * levels + "\n")
+    (root / "small.py").write_text("def f(): return 1\n")
+    out = tmp_path / "scan.json"
+
+    write_scan(root, out)
+
+    files = {f["name"]: f["metrics"] for f in json.loads(out.read_text())["children"]}
+    assert files["small.py"]["function_count"] == 1
+    assert files["deep.ts"]["function_count"] == levels  # every function counts, also the ones that are not listed
+    assert files["deep.ts"]["analysis_status"] == "ok"
+    hidden = levels - 200
+    assert files["deep.ts"]["analysis_error"].startswith(f"{hidden:,} scope" if hidden else "")
+    assert bool(files["deep.ts"]["analysis_error"]) == bool(hidden)
 
 
 def test_file_over_cap_is_kept_as_too_large_without_dispatch(monkeypatch, tmp_path: Path) -> None:

@@ -136,12 +136,18 @@ def is_measured_symbol(name: str, loc, complexity) -> bool:
     return not (one_liner and (name == "(lambda)" or not is_named(name)))
 
 
+def iter_scopes(funcs):
+    """Every scope at any depth, parents first, in source order. No recursion: generated code can nest thousands deep."""
+    stack = list(reversed(funcs))
+    while stack:
+        func = stack.pop()
+        yield func
+        stack.extend(reversed(getattr(func, "children", None) or []))
+
+
 def iter_executable_scopes(funcs):
     """Every executable scope at any depth, display scopes skipped but descended."""
-    for func in funcs:
-        if is_executable_scope(func):
-            yield func
-        yield from iter_executable_scopes(getattr(func, "children", None) or [])
+    return (func for func in iter_scopes(funcs) if is_executable_scope(func))
 
 
 # Which analyzer handled a file, mirroring ``analysis.analyze_single_file``.

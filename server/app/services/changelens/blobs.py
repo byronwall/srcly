@@ -197,43 +197,49 @@ def parse_text(text: str, path: str) -> Parsed:
         parsed.scopes[scope.key] = scope
         return scope
 
-    def walk(funcs, prefix: str, anonymous: bool = False) -> None:
-        for func in funcs or []:
-            start, end = int(getattr(func, "start_line", 0) or 0), int(getattr(func, "end_line", 0) or 0)
-            children = getattr(func, "children", None) or []
-            if language == "markdown":
-                if getattr(func, "origin_type", "") == "markdown_section" and 0 < start <= end:
-                    display.append(add(func.name, func.name, "heading", start, end, {}))
-                walk(children, prefix)
-                continue
-            kind = scope_kind(func)
-            name = _clean(func.name or "")
-            # An object literal with no binding has the analyzer's placeholder name. It is no symbol,
-            # and neither is an object under one of its keys: their lines stay with the scope around them.
-            if kind == "object" and (anonymous or func.name == "object"):
-                walk(children, prefix, anonymous=True)
-                continue
-            if kind == "function":
-                # The functions `srcly explain` measures, callbacks passed to calls among them. A callback
-                # has the name it is bound to (`plates` for `const plates = createMemo(…)`), else `createMemo(ƒ)`.
-                metrics = {m: _scope_value(func, m) for m in measured}
-                name = _clean(getattr(func, "binding", "") or func.name or "")
-                named = bool(name) and "\n" not in name and is_measured_symbol(func.name or "", func.nloc, metrics.get("complexity"))
-            else:
-                named = kind in ("class", "type", "object") and bool(_NAME.match(name))
-            if not named or not 0 < start <= end:
-                walk(children, prefix, anonymous)
-                continue
-            if kind == "function":
-                metrics["loc"] = func.nloc
-                scope = add(prefix + name, name, "function", start, end, metrics)
-                executable.append(scope)
-            else:
-                scope = add(prefix + name, name, "class", start, end, {"loc": func.nloc})
-                display.append(scope)
-            walk(children, scope.key + ".")
+    # The scopes to visit, the next one last, as (scope, key prefix, whether it is under an unbound object).
+    todo: list[tuple] = []
 
-    walk(info.function_list, "")
+    def visit(funcs, prefix: str, anonymous: bool = False) -> None:
+        todo.extend((func, prefix, anonymous) for func in reversed(funcs or []))
+
+    visit(info.function_list, "")
+    while todo:
+        func, prefix, anonymous = todo.pop()
+        start, end = int(getattr(func, "start_line", 0) or 0), int(getattr(func, "end_line", 0) or 0)
+        children = getattr(func, "children", None) or []
+        if language == "markdown":
+            if getattr(func, "origin_type", "") == "markdown_section" and 0 < start <= end:
+                display.append(add(func.name, func.name, "heading", start, end, {}))
+            visit(children, prefix)
+            continue
+        kind = scope_kind(func)
+        name = _clean(func.name or "")
+        # An object literal with no binding has the analyzer's placeholder name. It is no symbol,
+        # and neither is an object under one of its keys: their lines stay with the scope around them.
+        if kind == "object" and (anonymous or func.name == "object"):
+            visit(children, prefix, anonymous=True)
+            continue
+        if kind == "function":
+            # The functions `srcly explain` measures, callbacks passed to calls among them. A callback
+            # has the name it is bound to (`plates` for `const plates = createMemo(…)`), else `createMemo(ƒ)`.
+            metrics = {m: _scope_value(func, m) for m in measured}
+            name = _clean(getattr(func, "binding", "") or func.name or "")
+            named = bool(name) and "\n" not in name and is_measured_symbol(func.name or "", func.nloc, metrics.get("complexity"))
+        else:
+            named = kind in ("class", "type", "object") and bool(_NAME.match(name))
+        if not named or not 0 < start <= end:
+            visit(children, prefix, anonymous)
+            continue
+        if kind == "function":
+            metrics["loc"] = func.nloc
+            scope = add(prefix + name, name, "function", start, end, metrics)
+            executable.append(scope)
+        else:
+            scope = add(prefix + name, name, "class", start, end, {"loc": func.nloc})
+            display.append(scope)
+        visit(children, scope.key + ".")
+
     if language == "markdown":
         # The grammar ends a section on the next heading's line; that line is the next section's.
         starts = {scope.start for scope in display}

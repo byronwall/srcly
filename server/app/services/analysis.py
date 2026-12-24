@@ -832,6 +832,8 @@ def analyze_single_file(file_path: str):
         if get_reader_for(file_path) is None:
             return _lizard().FileInformation(file_path, count_lizard_style_nloc(Path(file_path)), [])
         return _lizard().analyze_file(file_path)
+    except RecursionError:
+        return {"error": "its code is nested too deeply to analyze", "filename": file_path}
     except Exception as e:
         # Return error info instead of crashing
         return {"error": str(e), "filename": file_path}
