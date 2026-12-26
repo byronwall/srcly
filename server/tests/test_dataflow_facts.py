@@ -140,3 +140,8 @@ def test_snapshot_never_checked_older_source_and_the_marks_run(tmp_path, monkeyp
     assert facts.snapshot(tmp_path, "fp").status == "ok"
     monkeypatch.setattr(cache, "code_stamp", lambda: "an edited checkout")
     assert facts.snapshot(tmp_path, "fp").status == "na"
+    monkeypatch.undo()
+    # A result saved before the stamp existed is not known to come from this code.
+    facts.saved.save(facts.KIND, tmp_path, {k: v for k, v in changed.as_dict().items() if k != "code"})
+    facts.saved._memo.clear()
+    assert facts.snapshot(tmp_path, "fp").status == "na"
