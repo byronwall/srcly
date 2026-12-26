@@ -353,13 +353,6 @@ SYNTAX_CODES = tuple(f"TS{n}" for n in (
 # The checker reads a regular expression with the same scanner, so the escape codes (TS1125, TS1487, ...) are here.
 SYNTAX_PARTLY = tuple(f"TS{n}" for n in (
     1003, 1005, 1110, 1125, 1126, 1136, 1142, 1198, 1199, 1228, 1359, 1433, 1487, 1488, 2427, 2457, 18016))
-# The checker's few codes that tsc reports on JavaScript too while ``checkJs`` is not set (TypeScript's ``plainJSErrors``).
-PLAIN_JS_CODES = tuple(f"TS{n}" for n in (
-    1005, 1009, 1013, 1014, 1029, 1030, 1031, 1042, 1044, 1048, 1049, 1053, 1054, 1089, 1090, 1091, 1097, 1100, 1101, 1102,
-    1104, 1105, 1106, 1107, 1111, 1113, 1114, 1115, 1116, 1123, 1155, 1156, 1162, 1171, 1172, 1174, 1182, 1184, 1186, 1188,
-    1189, 1190, 1191, 1193, 1197, 1200, 1210, 1211, 1214, 1215, 1248, 1255, 1258, 1262, 1308, 1312, 1325, 1341, 1344, 1358,
-    1359, 1368, 1450, 1451, 1473, 1474, 2451, 2462, 2480, 2492, 2501, 2528, 2566, 2633, 2752, 2753, 2803, 2839, 2852, 5076,
-    17000, 17001, 17012, 18006, 18007, 18012, 18013, 18016, 18036, 18038, 18041))
 _STRICT = ("noImplicitAny", "strictNullChecks", "strictPropertyInitialization", "noImplicitThis")
 # Resolves a tsconfig with the project's own TypeScript and prints the options that gate codes, effective values.
 _COVERAGE_JS = """
@@ -459,14 +452,14 @@ def tsc_scopes(config: Path, binary: Path, name: str, listed: list[str]) -> Opti
             js.append(f)
         elif f.endswith((".d.ts", ".d.mts", ".d.cts")) and opts.get("skipLibCheck"):
             dts.append(f)
-    for files, checked, why in (
-        (nocheck, (), "The file starts with // @ts-nocheck: tsc checks only its syntax"),
-        (js, PLAIN_JS_CODES if opts.get("checkJs") is None else (), f"checkJs is off in {name}: tsc checks only the syntax of JavaScript"),
-        (dts, (), f"skipLibCheck is on in {name}: tsc checks only the syntax of declaration files"),
+    for files, why in (
+        (nocheck, "The file starts with // @ts-nocheck: tsc checks only its syntax"),
+        (js, f"checkJs is off in {name}: tsc checks only the syntax of JavaScript"),
+        (dts, f"skipLibCheck is on in {name}: tsc checks only the syntax of declaration files"),
     ):
         if files:
-            scopes.append({"files": files, "on": sorted({*SYNTAX_CODES, *SYNTAX_PARTLY, *checked}), "why": why,
-                           "partial": {c: f"{why}, and its type checker reports {c} too" for c in SYNTAX_PARTLY if c not in checked}})
+            scopes.append({"files": files, "on": [*SYNTAX_CODES, *SYNTAX_PARTLY], "why": why,
+                           "partial": {c: f"{why}, and its type checker reports {c} too" for c in SYNTAX_PARTLY}})
     scopes.append({"files": None, "on": None, "off": off, "partial": partial})
     return scopes
 

@@ -79,8 +79,6 @@ def test_tsc_coverage_follows_the_resolved_options_and_each_files_check_mode(tmp
         for code in ("TS2322", "TS1254"):
             state, why = at(name, code)
             assert state == "off" and word in why, (name, code, why)
-    # tsc reports a redeclared `const` on JavaScript with checkJs unset, and not on a declaration file under skipLibCheck.
-    assert at("c.js", "TS2451") == ("measured", "") and at("lib.d.ts", "TS2451")[0] == "off"
     # `// @ts-check` turns a .js file on; a pragma after code is not a pragma.
     assert at("e.js", "TS2322") == ("measured", "")
     assert at("late.ts", "TS2322") == ("measured", "")

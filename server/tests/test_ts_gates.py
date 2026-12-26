@@ -104,5 +104,3 @@ def test_the_syntax_codes_are_the_ones_the_parser_reports():
     regexp_only = {"TS1535", "TS1536", "TS1537", "TS1538"}
     assert set(typescript.SYNTAX_CODES) == parses - checks
     assert set(typescript.SYNTAX_PARTLY) == (parses & checks) - regexp_only
-    plain_js = re.search(r"\nvar plainJSErrors = .*?\]\)", text, re.S)
-    assert set(typescript.PLAIN_JS_CODES) == {f"TS{code[n]}" for n in re.findall(r"Diagnostics\.(\w+)\.code", plain_js[0])}
