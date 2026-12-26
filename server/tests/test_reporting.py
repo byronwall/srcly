@@ -127,7 +127,7 @@ def test_write_report_creates_agent_artifacts(tmp_path: Path, monkeypatch: pytes
     monkeypatch.setattr(reporting, "scan_tree", lambda root_path, **kwargs: tree)
 
     out_dir = tmp_path / ".srcly"
-    written = reporting.write_report(root, out_dir, profile="frontend", limit=5)
+    written = reporting.write_report(root, out_dir, profile="frontend", limit=5, include_tree=True, focus_paths=["Größe"])
 
     expected = {
         "manifest",
@@ -140,8 +140,14 @@ def test_write_report_creates_agent_artifacts(tmp_path: Path, monkeypatch: pytes
         "action_plan",
         "agent_skill",
         "size_budget",
+        "tree",
     }
     assert expected == set(written)
+    assert "Größe" in (out_dir / "report.md").read_text(encoding="utf-8")
+    listed = {a["path"]: a.get("bytes") for a in json.loads((out_dir / "manifest.json").read_text(encoding="utf-8"))["artifacts"]}
+    # The manifest holds this list, so it gives no size for itself.
+    assert listed.pop("manifest.json") is None
+    assert listed == {path: (out_dir / path).stat().st_size for path in listed}
     assert (out_dir / "report.md").exists()
     assert (out_dir / "action-plan.md").exists()
     assert (out_dir / "agent-skill.md").exists()
@@ -571,7 +577,11 @@ def test_report_ranks_code_and_names_what_it_left_out(tmp_path: Path, monkeypatc
     assert "fixture 1 (mostly test snapshot (.snap); top `tests/__snapshots__/golden.snap`)" in report
     # The folder ranks by its worst file, so src/ leads the tree instead of the root README.
     assert payload["tree_summary"]["children"][0]["path"] == "src"
-    assert "| `src/` | 2 |" in report
+    # #1060: the folder column counts files over the threshold; the summary says how many ranked files are listed.
+    assert "| Folder | Files | LOC | Files ≥0.4 | Worst file |" in report
+    assert "| `src/` | 2 | 360 | 1 |" in report
+    assert "- Findings: 2 of 2 ranked files listed, 1 high, 0 medium" in report
+    assert "- Findings: 1 of 2 ranked files listed" in reporting.build_report_payload(root, verbose=False, limit=1)["report_markdown"]
 
 
 def test_explain_drills_from_folder_to_symbol(
@@ -693,6 +703,21 @@ def test_same_named_siblings_have_their_own_paths(tmp_path: Path, capsys: pytest
     assert first["lines"] == [12, 12] and "`App.tsx::show::map(ƒ)@12.2` (lines 12–14)" in first["note"]
     with pytest.raises(SystemExit, match=r"matches 3 symbols.*1 short callback of that name has no row in the tables: `App.tsx::show::map\(ƒ\)@11`"):
         explain("App.tsx::show::map(ƒ)")
+
+    # #1229: one `map` callback has a row, so the name opens it and says which others share the name.
+    (root / "App.tsx").write_text(
+        "function show(xs) {\n  const a = xs.map((x) => x.id);\n  const b = a.map((x) => {\n    return x || 1;\n  });\n"
+        "  return b;\n}\nfunction ids(xs) {\n  return xs.map((x) => x.id);\n}\n",
+        encoding="utf-8",
+    )
+    one = explain("App.tsx::map(ƒ)")
+    assert one["lines"] == [3, 5]
+    assert one["note"] == ("3 functions match `App.tsx::map(ƒ)`; this is the one on lines 3–5. "
+                           "The others: `App.tsx::show::map(ƒ)@2` (line 2), `App.tsx::ids::map(ƒ)` (line 9).")
+    assert explain("App.tsx::show::map(ƒ)")["note"].startswith("2 functions match")
+    # A path that names one function has nothing to add.
+    assert explain("App.tsx::show::map(ƒ)@3")["note"] is None
+    assert explain("App.tsx::show")["note"] is None
 
     # Tied siblings rank in source order, also across a digit boundary (`@10` sorts before `@9` as text).
     ties = root / "ties"
