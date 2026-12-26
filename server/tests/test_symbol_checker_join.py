@@ -204,6 +204,8 @@ def test_the_checker_works_while_the_files_are_read(tmp_path: Path, monkeypatch:
     with pytest.raises(OSError, match="unreadable"):
         build_symbol_index(tmp_path, use_cache=False, binder="checker")
     assert not done.is_set()
+    # A thread that is not a daemon would hold the process open until the engine answers.
+    assert [t.daemon for t in threading.enumerate() if t.name == "symbol-checker"] == [True]
     done.set()
 
 
