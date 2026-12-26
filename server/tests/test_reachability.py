@@ -394,6 +394,12 @@ def test_a_published_library_keeps_its_api_through_its_build_config(tmp_path: Pa
     for name in ("index", "utils", "hooks/use", "panel", "flat/a", "deep/b", "dead"):
         _write(formats / "src" / f"{name}.ts", f"export const {name.split('/')[-1]} = 1;\n")
 
+    # A package with no `src/` (`tldts-core`): its outputs come from the files beside its package.json.
+    flat = root / "packages" / "flat"
+    _write(flat / "package.json", '{"name": "flat", "main": "dist/cjs/index.js", "module": "dist/es6/index.js", "exports": {"./panel": "./dist/panel/util.js"}}')
+    _write(flat / "index.ts", "export const flat = 1;\n")
+    _write(flat / "util.ts", "export const util = 1;\n")
+
     # A package with no source of its own, built from the shared `src/`: its declarations mirror that tree.
     _write(root / "packages" / "runtime" / "package.json", '{"name": "runtime", "exports": {"./host": {"types": "./dist/types/src/runtime/host.d.ts"}}}')
     _write(root / "src" / "runtime" / "host.ts", 'export type EventName = "open";\nexport function on(name: EventName) { return name; }\n')
@@ -410,6 +416,7 @@ def test_a_published_library_keeps_its_api_through_its_build_config(tmp_path: Pa
         ("packages/lib/src/lib/dsl.ts", "unused-export", 2),
         ("packages/lib/src/lib/dead.ts", "unreachable-file", 1),
         ("packages/formats/src/dead.ts", "unreachable-file", 1),
+        ("packages/flat/util.ts", "unreachable-file", 1),
     }
 
 

@@ -445,7 +445,7 @@ class TsModuleResolver:
     # A package's `exports`, `main` and `bin` often name build output (`./dist/core.js`), not source.
     # The build config says which source file each output comes from: an entry object maps an output
     # name to a source file (tsup's `entry: { core: "src/charts/registry.ts" }`, here or in a JSON file
-    # the config imports). Without one, `dist/x.js` and `dist/esm/x.js` are taken to come from `src/x.ts`.
+    # the config imports). Without one, `dist/x.js` and `dist/esm/x.js` are taken to come from `src/x.ts`, else from `x.ts`.
 
     def package_entries(self, pkg: Path) -> Set[Path]:
         """Every source file that the package in ``pkg`` publishes: its ``exports``, ``main``, ``module``, ``source``, ``types`` and ``bin``."""
@@ -542,6 +542,9 @@ class TsModuleResolver:
             return self._built[pkg]
         out: Dict[str, Path] = {}
         for text in config_texts(pkg):
+        # A package with no `src/`: `dist/cjs/index.js` of `tldts-core` comes from its `index.ts`.
+        if "*" not in name and _FORMAT_DIRS.issuperset(parts[1:-1]) and (hit := self._try_module(pkg / parts[-1])) is not None:
+            return [hit]
             for m in _ENTRY_PAIR.finditer(text):
                 key = (m.group(1) or m.group(2)).removeprefix("./")
                 hit = self._try_module(pkg / m.group(3))
@@ -555,7 +558,7 @@ _DTS = re.compile(r"\.d\.[cm]?ts$")
 _OUTPUT_EXT = re.compile(r"(\.d)?\.[cm]?[jt]sx?$")
 # Output folders that name a module format or a build variant, not a source folder. A name that can also be an entry
 # of its own (`dist/core/index.js`, `dist/node/index.js`) stays out: without it, that path would name `src/index.ts`.
-_FORMAT_DIRS = frozenset("esm esm5 es cjs commonjs umd module modern legacy lib types dts development production".split())
+_FORMAT_DIRS = frozenset("esm esm5 es es6 cjs commonjs umd module modern legacy lib types dts development production".split())
 # `name: "src/x.ts"` or `"name": "./src/x.ts"`: one output of an entry object.
 _ENTRY_PAIR = re.compile(r"""(?:["']([^"'\n]+)["']|([\w$-]+))\s*:\s*["'`]([^"'`\s]+\.[cm]?[jt]sx?)["'`]""")
 _JSON_IMPORT = re.compile(r"""(?:from|require\()\s*["'](\.{1,2}/[^"']+\.json)["']""")
