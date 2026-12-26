@@ -125,6 +125,17 @@ test.describe("Flow across folders", () => {
   }
 });
 
+test("typing in the start list filters it", async ({ page }) => {
+  await page.goto(url({ view: "graph", flow: "" }));
+  const search = page.locator("[data-start-list] [data-start-search]");
+  const rows = page.locator("[data-start-list] [role=option]");
+  await expect(rows.nth(1)).toBeVisible({ timeout: 90_000 });
+  const all = await rows.count();
+  await search.pressSequentially("ViewerCard");
+  await expect(search).toHaveValue("ViewerCard");
+  await expect.poll(() => rows.count()).toBeLessThan(all);
+});
+
 test("trace question keeps a notes field and its source on return", async ({ page }) => {
   const notesRepo = path.resolve(here, "../../engine/examples/symbol-graph");
   const field = "src/components/NoteView.tsx:7:50-7:66";
