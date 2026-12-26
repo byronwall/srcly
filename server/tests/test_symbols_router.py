@@ -243,7 +243,11 @@ def test_flow_of_a_named_wrapped_component(client, flow_repo):
         "export const H4 = memo(() => <b>hi</b>);\n"
         "export const Dotted = React.memo(() => <Child />);\n"
         "export const Equal = memo(() => <Child />, sameProps);\n"
+        'export const Icon = memo(Menu.Icon, "icon", { defaultProps: { get children() { return <Child />; } } });\n'
+        "export const Item = memo(ark.li, { defaultProps: () => ({ children: <Child /> }) });\n"
         # Computed values, not components.
+        "export const Route = memo({ component: () => <Child /> });\n"
+        'export const Plain = memo(Menu.Icon, "icon", { defaultProps: { size: 1 } });\n'
         "export const rows = [1].map(() => <Child />);\n"
         "export const Rows = [1].map(() => <Child />);\n"
         "export const row = memo(() => <Child />);\n"
@@ -252,7 +256,7 @@ def test_flow_of_a_named_wrapped_component(client, flow_repo):
         encoding="utf-8",
     )
     flows = _flows(client, flow_repo)
-    assert set(flows) == {f"page.tsx#{n}" for n in ("Named", "Twice", "H4", "Dotted", "Equal")}
+    assert set(flows) == {f"page.tsx#{n}" for n in ("Named", "Twice", "H4", "Dotted", "Equal", "Icon", "Item")}
     assert {f for f, _ in flows["page.tsx#Named"]["files"]} == {"page.tsx", "lib.ts", "child.tsx"}
     assert ("child.tsx#Child", 1, "open", [4]) in _rows(client, flow_repo, "page.tsx#Named")
 
