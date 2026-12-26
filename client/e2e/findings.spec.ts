@@ -91,3 +91,25 @@ test("the Findings view lists every finding, filters by rule and opens the code 
   await page.locator("[data-findings-clear]").click();
   await expect(page).not.toHaveURL(/frule=/);
 });
+
+test("two tabs on an older and a newer scan each show their own scan's checks in the code view (#1233)", async ({ page, context }) => {
+  test.setTimeout(120_000);
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), "srcly-two-scans-"));
+  const loop = (name: string) => `export async function ${name}(ids: string[]) {\n  for (const id of ids) await fetch(id);\n}\n`;
+  const file = path.join(folder, "loop.ts");
+  fs.writeFileSync(file, loop("one"));
+  const open = async (tab: typeof page) => {
+    await tab.goto(`/?${new URLSearchParams({ repo: folder, view: "findings" })}`);
+    await expect(tab.locator("[data-finding]").first()).toBeVisible({ timeout: 90_000 });
+  };
+  const listed = async (tab: typeof page) => {
+    await tab.locator("[data-finding] button").first().click();
+    return tab.getByRole("dialog").getByRole("region", { name: "Findings" }).getByRole("listitem");
+  };
+  await open(page);
+  fs.writeFileSync(file, loop("one") + loop("two"));
+  const newer = await context.newPage();
+  await open(newer);
+  await expect(await listed(newer)).toHaveCount(2);
+  await expect(await listed(page)).toHaveCount(1);
+});
