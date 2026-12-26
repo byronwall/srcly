@@ -12,7 +12,7 @@ import threading
 from pathlib import Path
 from typing import Optional
 
-from app.services import inputs
+from app.services import cache, inputs
 from app.services.findings import runner
 from app.services.findings.model import FindingsResult
 
@@ -29,6 +29,10 @@ class FindingsJob:
         """The stamps of the files the tools read beyond the scan, as the saved result keeps them."""
         self._result: Optional[FindingsResult] = None
         self._done = threading.Event()
+        self._joined = False
+        """A later scan took this job while it ran."""
+        self._lock = threading.Lock()
+        """Held to join the job and to end it: a scan never joins between the last check of the reads and the end."""
 
     @property
     def result(self) -> FindingsResult:
@@ -42,20 +46,39 @@ class FindingsJob:
     def wait(self, timeout: Optional[float] = None) -> bool:
         return self._done.wait(timeout)
 
-    def holds(self) -> bool:
+    def join(self) -> bool:
         """Whether a new scan can take this job: it still runs, or no file its tools read has changed since."""
-        return not self.finished or inputs.unchanged(self.reads)
+        with self._lock:
+            if self.finished:
+                return inputs.unchanged(self.reads)
+            self._joined = True
+            return True
 
     def run(self) -> None:
+        result = self._collect()
+        with self._lock:
+            if not self._joined or inputs.unchanged(self.reads):
+                self._end(result)
+                return
+        # A file changed after the tools read it, maybe before the later scan asked. Once only: a file that changes
+        # during each run would repeat the checks without end. Not when the scanned files changed too: the new result
+        # would be saved under their old fingerprint, and the next scan has a new one.
+        if cache.fingerprint(self.root) == self.fingerprint:
+            result = self._collect()
+        self._end(result)
+
+    def _collect(self) -> FindingsResult:
         try:
             with inputs.recording() as self.reads:
-                self._result = runner.collect(self.root, fingerprint=self.fingerprint)
+                return runner.collect(self.root, fingerprint=self.fingerprint)
         except Exception as exc:  # noqa: BLE001 - planning itself failed; say so
-            self._result = FindingsResult(
+            return FindingsResult(
                 root=str(self.root), status="na", reason=f"Checks failed to start: {type(exc).__name__}: {exc}"
             )
-        finally:
-            self._done.set()
+
+    def _end(self, result: FindingsResult) -> None:
+        self._result = result
+        self._done.set()
 
 
 class FindingsJobManager:
@@ -64,12 +87,12 @@ class FindingsJobManager:
         self._lock = threading.Lock()
 
     def start(self, root: Path, fingerprint: Optional[str]) -> FindingsJob:
-        """The job for ``root`` at ``fingerprint`` and the same tool signatures while it ``holds``, else a new one."""
+        """The job for ``root`` at ``fingerprint`` and the same tool signatures that it can ``join``, else a new one."""
         root = root.resolve()
         signature = runner.tools_signature(root) if fingerprint is not None else ""
         with self._lock:
             for job in reversed(self._jobs):
-                if job.root == root and job.fingerprint == fingerprint and fingerprint is not None and job.signature == signature and job.holds():
+                if job.root == root and job.fingerprint == fingerprint and fingerprint is not None and job.signature == signature and job.join():
                     # The folder just scanned: `for_file` without a root reads it before an outer folder's.
                     self._jobs.remove(job)
                     self._jobs.append(job)

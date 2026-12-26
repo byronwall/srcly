@@ -223,6 +223,7 @@ class CopiedTypeCastTool(Tool):
         root = self.root.resolve()
         # A package that checks with tsgo or a newer TypeScript may name options this TypeScript does not know.
         extra = ["--allow-unknown-options"] if self.newer_options else []
+        typescript.note_installs(self.config.parent)
         started = time.time_ns()
         out = run_process([self.node, str(SCRIPT), str(self.config), str(root), *extra], self.config.parent, self.timeout)
         if out.returncode != 0:

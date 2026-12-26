@@ -935,6 +935,51 @@ def test_a_finished_job_is_reused_only_while_the_files_its_tools_read_hold(plain
     assert scan(restarted) is not served and _Reader.calls == 2
 
 
+def test_a_scan_that_joins_a_running_job_gets_the_files_as_they_are_when_it_asks(plain_repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, in_process) -> None:
+    """A file changed after the running tools read it: the job runs once more for the later scan, and only once, and
+    never on other sources than its fingerprint names."""
+    from app.services import cache
+    from app.services.findings import jobs
+
+    extra = tmp_path / "shared-rules.js"
+    extra.write_text("module.exports = 1;\n")
+    temp = plain_repo / "pkg" / "temp.py"
+    manager = jobs.FindingsJobManager()
+    fingerprint = cache.fingerprint(plain_repo)
+
+    class _Reader(_CountingTool):
+        calls = joins = changes = adds = 0
+
+        def check(self):
+            inputs.note(extra)
+            now = type(self).calls
+            if now < _Reader.changes:
+                extra.write_text(f"module.exports = {'2' * (now + 2)};\n")
+            if now < _Reader.joins:
+                assert not manager.start(plain_repo, fingerprint).finished
+            if now < _Reader.adds:
+                temp.write_text("x = 1\n")
+            return super().check()
+
+    monkeypatch.setattr(runner, "findings_cache", FindingsCache(tmp_path / "cache"))
+    monkeypatch.setattr(runner, "plan_tools", lambda root, **_: [_Reader(root)])
+
+    def runs(joins: int, changes: int, adds: int = 0) -> int:
+        _Reader.calls, _Reader.joins, _Reader.changes, _Reader.adds = 0, joins, changes, adds
+        extra.write_text(f"module.exports = {joins}{changes};\n")
+        os.utime(extra, ns=(0, (10 * joins + changes + 1) * 10**9))
+        assert manager.start(plain_repo, fingerprint).wait(30)
+        return _Reader.calls
+
+    assert runs(joins=1, changes=0) == 1
+    assert runs(joins=0, changes=1) == 1
+    assert runs(joins=1, changes=1) == 2
+    assert runs(joins=9, changes=9) == 2
+    assert runs(joins=1, changes=1, adds=1) == 1
+    temp.unlink()
+    assert manager.start(plain_repo, fingerprint).wait(30) and _Reader.calls == 2
+
+
 def test_an_edit_to_a_file_the_eslint_config_imports_reruns_eslint(tmp_path: Path) -> None:
     """#492: the config and the files it names sit above the scanned folder, so the scan fingerprint never sees them."""
     from app.services import cache
@@ -958,6 +1003,38 @@ def test_an_edit_to_a_file_the_eslint_config_imports_reruns_eslint(tmp_path: Pat
     _write(tmp_path / "shared" / "rules.js", 'import base from "./base.json" with { type: "json" };\nexport default {...base};\n')
     assert runs() == 2
     _write(tmp_path / "shared" / "base.json", '{"rules": {"eqeqeq": "error"}}\n')
+    assert runs() == 3 and runs() == 3
+
+
+@pytest.mark.parametrize("tool", ["eslint", "tsc", "casts"])
+def test_an_install_at_the_workspace_root_reruns_a_package_check(tmp_path: Path, tool: str, in_process) -> None:
+    """A workspace package has its own ``node_modules``, and the package manager's marker is only in the root's."""
+    from app.services import cache
+    from app.services.findings.copied_type_casts import CopiedTypeCastTool
+
+    app = (tmp_path / "packages" / "app").resolve()
+    _write(app / "main.ts", "export const x = 1;\n")
+    _write(app / "tsconfig.json", "{}\n")
+    _write(app / "eslint.config.js", "export default [];\n")
+    (app / "node_modules" / ".bin").mkdir(parents=True)
+    log = tmp_path / "runs.log"
+    answer = {"eslint": "[]", "tsc": f"{app}/main.ts", "casts": '{"files": []}'}[tool]
+    binary = _executable(tmp_path / tool, f"#!/bin/sh\necho run >> '{log}'\necho '{answer}'\n")
+    store = FindingsCache(tmp_path / "cache")
+
+    def runs() -> int:
+        planned = {
+            "eslint": lambda: typescript.EslintTool(app, app / "eslint.config.js", binary, app),
+            "tsc": lambda: typescript.TscTool(app, app / "tsconfig.json", binary, app),
+            "casts": lambda: CopiedTypeCastTool(app, app / "tsconfig.json", str(binary), app),
+        }[tool]()
+        collect(app, fingerprint=cache.fingerprint(app), tools=[planned], cache=store)
+        return len(log.read_text().splitlines())
+
+    assert runs() == 1 and runs() == 1
+    _write(tmp_path / "node_modules" / ".modules.yaml", "layoutVersion: 5\n")
+    assert runs() == 2 and runs() == 2
+    _write(tmp_path / "node_modules" / ".modules.yaml", "layoutVersion: 5\nhoisted: {}\n")
     assert runs() == 3 and runs() == 3
 
 
