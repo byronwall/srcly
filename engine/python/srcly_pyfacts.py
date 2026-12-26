@@ -67,15 +67,25 @@ ROLE_ELEMENTS: dict[str, tuple[str, dict[str, Any]]] = {
 }
 
 
+# A `passes-through` row's note, its key, and the arguments whose value reaches the result (None: every one).
+PassesThrough = tuple[str, str, "set[int] | None"]
+
+
+def passed_arguments(flows: list[str]) -> set[int] | None:
+    """`Argument[0] -> ReturnValue`: only argument 0 reaches the result. `Argument[0..] -> ReturnValue`: every argument does."""
+    named = [found.group(1) for flow in flows if (found := re.fullmatch(r"Argument\[(\d+(?:\.\.)?)\] -> ReturnValue", flow))]
+    return None if not named or any(item.endswith("..") for item in named) else {int(item) for item in named}
+
+
 class LibraryModels:
     """Python's library model rows, found by fullname: an exact row first, then the longest prefix."""
 
     def __init__(self) -> None:
         self.exact: dict[str, tuple[str, Recognition]] = {}
         self.prefixes: list[tuple[str, str, Recognition]] = []
-        # `passes-through` rows: library code whose result derives from its receiver and arguments, by fullname (or prefix): its note and row key.
-        self.through: dict[str, tuple[str, str]] = {}
-        self.through_prefixes: list[tuple[str, tuple[str, str]]] = []
+        # `passes-through` rows: library code whose result derives from its receiver and arguments, by fullname (or prefix): its note, its row key and the arguments that reach the result.
+        self.through: dict[str, PassesThrough] = {}
+        self.through_prefixes: list[tuple[str, PassesThrough]] = []
 
     def load(self, files: list[Path]) -> None:
         for file in files:
@@ -85,7 +95,7 @@ class LibraryModels:
                 path = row.get("name") or row.get("member")
                 key = f"{row['module']}.{path}"
                 if row.get("model") == "passes-through":
-                    note = (row.get("note") or "its result derives from what it is given", f"{row['module']}#{path}")
+                    note = (row.get("note") or "its result derives from what it is given", f"{row['module']}#{path}", passed_arguments(row.get("flows", [])))
                     if key.endswith("*"):
                         self.through_prefixes.append((key[:-1], note))
                     else:
@@ -117,8 +127,8 @@ class LibraryModels:
         """A read that is an origin: `os.environ`, `sys.argv`, Flask's `request`."""
         return self.find(name, ("origin",))
 
-    def passes(self, name: str | None) -> tuple[str, str] | None:
-        """The note and key of a `passes-through` row: `asyncio.gather`, Flask's `request.args.get`."""
+    def passes(self, name: str | None) -> PassesThrough | None:
+        """The note, key and passed arguments of a `passes-through` row: `asyncio.gather`, Flask's `request.args.get`."""
         if not name:
             return None
         return self.through.get(name) or next((note for prefix, note in self.through_prefixes if name.startswith(prefix)), None)
@@ -2508,6 +2518,19 @@ class BodyWalker:
         if through is None and result_of is not None:
             through = f"reads the rows of a {result_of} query result"
             self.program.elements[element]["attributes"]["resultOf"] = result_of
+        # A row can say that only some arguments reach the result (`asyncio.wait_for(job, 5)` returns what `job` does): the
+        # others leave through the call and are no part of its value. A row counts by position, so it says nothing of a
+        # call that passes such an argument by name or unpacks a list.
+        passed = row[2] if row else None
+        kept_out: list[ast.expr] = []
+        if passed is not None and max(passed) < len(node.args) and not any(isinstance(arg, ast.Starred) for arg in node.args):
+            kept_out = [arg for index, arg in enumerate(node.args) if index not in passed] + [kw.value for kw in node.keywords]
+        if kept_out:
+            taken = self.element("call-result", node, f"{callee_text}(…)", suffix="taken", attributes=attributes)
+            for child, value in inputs:
+                if child in kept_out:
+                    self.relate(value, taken, "call-input", f"handed to {callee_text}, whose result does not carry it", child, status="partial", proof_kind="host-api")
+            inputs = [(child, value) for child, value in inputs if child not in kept_out]
         for child, value in inputs:
             if builtin:
                 self.relate(value, element, "call-input", f"handed to the built-in {callee_text}; its result derives from it", child, status="partial", proof_kind="host-api")

@@ -299,6 +299,22 @@ describe.skipIf(!python.python)(`Python anchors by name (${python.reason})`, () 
     expect(boxes(used, "terminal").map((node) => node.label)).toEqual(["return done"]);
   });
 
+  it("keeps an argument that a library row does not pass out of the result", () => {
+    // `asyncio.wait_for(job, limit)` returns what `job` does: the timeout leaves through the call.
+    const origins = (text: string, near: string) => {
+      const graph = anchorGraphOp(session, { ...at("app/external.py", text, near), direction: "backward" });
+      return [...new Set(boxes(graph).filter((node) => node.side === "up" && node.elementKind === "parameter").map((node) => node.label))].sort();
+    };
+    expect(origins("done", "return done")).toEqual(["job"]);
+    expect(origins("asyncio.wait_for(job, limit)", "asyncio.wait_for(job, limit)")).toEqual(["job"]);
+    expect(origins("asyncio.wait_for(waiting, timeout=bound)", "asyncio.wait_for(waiting, timeout=bound)")).toEqual(["waiting"]);
+    // The row counts by position: an awaitable given by name is not lost.
+    expect(origins("asyncio.wait_for(fut=waiting, timeout=bound)", "asyncio.wait_for(fut=waiting, timeout=bound)")).toEqual(["bound", "waiting"]);
+    const timeout = anchorGraphOp(session, { ...at("app/external.py", "limit", "def waited"), direction: "forward" });
+    expect(boxes(timeout, "frontier").map((node) => [node.reason, node.label])).toEqual([["external-code", "asyncio.wait_for"]]);
+    expect(boxes(timeout, "terminal")).toEqual([]);
+  });
+
   it("takes no origin from a key made only of constants, and keeps a name in a key", () => {
     const origins = (text: string) => {
       const graph = anchorGraphOp(session, { ...at("app/keys.py", text, text), direction: "backward" });

@@ -59,3 +59,13 @@ async def later_used(third: float) -> object:
     task = asyncio.create_task(asyncio.sleep(third))
     slept = await task
     return slept
+
+
+async def named(waiting, bound: float) -> object:
+    got = await asyncio.wait_for(fut=waiting, timeout=bound)
+    return got
+
+
+async def timed(waiting, bound: float) -> object:
+    got = await asyncio.wait_for(waiting, timeout=bound)
+    return got
