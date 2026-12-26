@@ -118,16 +118,16 @@ def test_a_page_holds_the_scan_scopes_wherever_the_read_is_cut(monkeypatch, tmp_
     tree = _node("root", "folder", root, [_node("é", "folder", f"{root}/é", [first, empty]), last, _node("none", "folder", f"{root}/none")])
     job = scan_jobs.ScanJob(root_path=tmp_path, phase="complete", packed=cache.pack(serialize_tree(tree)))
 
-    page = page_tree.expand_tree(json.loads(job.result_json_overlaid()))
+    page = json.loads(job.result_json_overlaid())
 
-    def shape(node: dict) -> dict:
-        # The overlays say why their own metrics are N/A on files and folders; all else is the scan's.
-        keep = {k: v for k, v in node["metrics"].items() if k != "na_reasons"}
-        return {**{k: node[k] for k in ("name", "type", "path", "start_line", "kind")}, "metrics": keep, "children": [shape(c) for c in node["children"]]}
+    def scanned(node: dict) -> dict:
+        # On files and folders the overlays say why their own metrics are N/A; all else is the scan's.
+        metrics = {k: v for k, v in node["metrics"].items() if k != "na_reasons"}
+        return {**node, "metrics": metrics, **({"children": [scanned(c) for c in node["children"]]} if "children" in node else {})}
 
-    scan = json.loads(serialize_tree(tree))
-    assert shape(page) == shape(scan)
-    assert page["children"][0]["children"][0]["children"] == scan["children"][0]["children"][0]["children"], "no scope gets an overlay"
+    scan = page_tree.compact_tree(json.loads(serialize_tree(tree)))
+    assert scanned({k: page[k] for k in scan}) == scan
+    assert "na_reasons" not in page["children"][0]["children"][0]["children"][0]["metrics"], "no scope gets an overlay"
     assert job.file_paths() == {first.path, empty.path, last.path}
 
 
