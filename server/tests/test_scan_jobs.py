@@ -105,6 +105,11 @@ def test_a_rescan_during_a_scan_gets_findings_of_the_files_as_they_are(fake_scan
     package.write_text("new one")
     assert mgr.start(root) is first and first.findings_job.wait(5)
     assert first.findings_result().reason == "new one"
+    # The scanned files changed too: a run now would be kept under the fingerprint of the old ones.
+    checks = first.findings_job
+    package.write_text("newest one")
+    (root / "a.py").write_text("x = 1\n")
+    assert mgr.start(root) is first and first.findings_job is checks
     fake_scan.release.set()
     assert first.wait(5)
 
