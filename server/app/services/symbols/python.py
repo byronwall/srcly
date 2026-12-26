@@ -8,7 +8,8 @@ while the walk is directly in the class body. Fields come from class-body
 assignments and from ``self.<name> = …`` in any method, alone or unpacked
 (``self.a, self.b = …``). A function-local import binds names for that function
 alone. Module attribute chains (``pkg.sub.func``) descend to the deepest module
-the index knows and take the next part as the member.
+the index knows and take the next part as the member, through a package's
+re-exports to the module that defines it.
 """
 
 from __future__ import annotations
@@ -19,7 +20,7 @@ from typing import Dict, Iterator, List, Optional, Set, Tuple
 
 from tree_sitter import Node
 
-from app.services.deps.python_deps import PyFileInfo, PyModuleIndex, _text, parse_py_file
+from app.services.deps.python_deps import PyFileInfo, PyModuleIndex, _is_type_checking, _text, parse_py_file
 from app.services.symbols.model import HTTP_METHODS, ROUTER_CLASSES, FileSymbols, PendingMember, RefKind, Reference, Symbol, SymbolKind
 
 
@@ -27,10 +28,9 @@ from app.services.symbols.model import HTTP_METHODS, ROUTER_CLASSES, FileSymbols
 class _Binding:
     """A local name bound by an import: a module (file id) or a symbol of a module."""
 
-    file: str  # repo-relative id of the target module
+    file: Optional[str]  # repo-relative id of the target module; None for one outside the index (`import pytest`)
     symbol: Optional[str]  # declared name in it; None for the module itself
     dotted: str = ""  # the module's dotted name, for deeper chains
-    starred_function: bool = False  # a function that a star re-export gives: what a call of it returns has no known class
 
 
 @dataclass
@@ -39,6 +39,7 @@ class _Scope:
     class_id: Optional[str]
     is_class: bool = False
     locals: Dict[str, Optional[str]] = field(default_factory=dict)
+    mixed: Set[str] = field(default_factory=set)  # the locals that also hold something else than `locals` says
     named: Dict[str, str] = field(default_factory=dict)
     bindings: Dict[str, _Binding] = field(default_factory=dict)
     globals: Set[str] = field(default_factory=set)
@@ -74,22 +75,22 @@ class PyProgram:
             except ValueError:
                 continue
 
-    def find_definer(self, file: Path, name: str, depth: int = 0) -> Tuple[Path, str, bool]:
-        """Pass a name through package `__init__` re-exports to the module that defines it ("" = a submodule), and say if a star import led there."""
+    def find_definer(self, file: Path, name: str, depth: int = 0) -> Tuple[Path, str]:
+        """Pass a name through package `__init__` re-exports to the module that defines it ("" = a submodule)."""
         info = self.infos.get(file)
         if info is None or depth > 10 or not info.is_package or name in self.defined.get(file, set()):
-            return file, name, False
+            return file, name
         src = info.imported_names.get(name)
         if src is None:
             found = self._sources(file, name, {})
-            return (*next(iter(found)), True) if len(found) == 1 else (file, name, False)
+            return next(iter(found)) if len(found) == 1 else (file, name)
         mod, orig = src
         sub = self.index.resolve(f"{mod}.{orig}")
         if sub is not None and sub != file:
-            return sub, "", False
+            return sub, ""
         target = self.index.resolve(mod)
         if target is None or target == file:
-            return file, name, False
+            return file, name
         return self.find_definer(target, orig, depth + 1)
 
     def _sources(self, file: Path, name: str, seen: Dict[Tuple[Path, str], Set[Tuple[Path, str]]]) -> Set[Tuple[Path, str]]:
@@ -154,20 +155,17 @@ class PyProgram:
         base = self.index.resolve(module)
         if base is None:
             return None
-        f, sym, starred = self.find_definer(base, name)
+        f, sym = self.find_definer(base, name)
         if f not in self.rel_of:
             return None
         if sym == "":
             return _Binding(self.rel_of[f], None, self.index.name_of.get(f, ""))
-        function = starred and any(d.name == sym and d.kind == "function" for d in self.infos[f].declarations)
-        return _Binding(self.rel_of[f], sym, self.index.name_of.get(f, ""), function)
+        return _Binding(self.rel_of[f], sym, self.index.name_of.get(f, ""))
 
-    def bind_module(self, dotted: str) -> Optional[_Binding]:
+    def bind_module(self, dotted: str) -> _Binding:
         """`import a.b.c` binds `a`; `import a.b.c as x` binds x to a.b.c."""
         f = self.index.resolve(dotted)
-        if f is None or f not in self.rel_of:
-            return None
-        return _Binding(self.rel_of[f], None, dotted)
+        return _Binding(self.rel_of.get(f) if f is not None else None, None, dotted)
 
 
 class PyFileExtractor:
@@ -181,6 +179,7 @@ class PyFileExtractor:
         self.out = FileSymbols(file=rel)
         self.top: Dict[str, str] = {}
         self.by_id: Dict[str, Symbol] = {}
+        self.returns: Dict[str, Optional[str]] = {}  # function id → the class its definitions so far agree on
         self.scopes: List[_Scope] = [_Scope(symbol=rel, class_id=None)]
 
     # ---- scopes ----
@@ -201,8 +200,8 @@ class PyFileExtractor:
     def _pop(self) -> None:
         self.scopes.pop()
 
-    def _binding_id(self, b: _Binding) -> str:
-        return b.file if b.symbol is None else f"{b.file}#{b.symbol}"
+    def _binding_id(self, b: _Binding) -> Optional[str]:
+        return b.file if b.symbol is None or b.file is None else f"{b.file}#{b.symbol}"
 
     def _lookup(self, name: str) -> Tuple[Optional[str], Optional[str], Optional[_Binding]]:
         """(symbol id, declared type name, module binding) for a bare name."""
@@ -215,8 +214,9 @@ class PyFileExtractor:
                 break
             if name in s.named:
                 return s.named[name], None, None
-            if name in s.bindings:
-                b = s.bindings[name]
+            b = s.bindings.get(name)
+            # `try: import yaml` / `except ImportError: yaml = None`: the name is this file's too.
+            if b is not None and (b.file is not None or not (name in s.locals or (s is self.scopes[0] and name in self.top))):
                 return self._binding_id(b), None, b
             if name in s.locals:
                 return None, s.locals[name], None
@@ -333,38 +333,51 @@ class PyFileExtractor:
             return
         sid, type_name, binding = self._lookup(name)
         if binding is not None and binding.symbol is None:
-            # A module: walk the dotted chain into the deepest module the index knows.
-            dotted = binding.dotted
-            file_id = binding.file
-            k = 0
-            for i in range(len(members), 0, -1):
-                candidate = ".".join([dotted, *[_text(m) for m in members[:i]]])
-                hit = self.program.index.resolve(candidate)
-                if hit is not None and hit in self.program.rel_of:
-                    k, file_id = i, self.program.rel_of[hit]
-                    break
-            self._emit_chain(file_id, "", members[k:], kind, n)
-            return
+            file_id, names = self._in_module(binding, [_text(m) for m in members])
+            if file_id is not None:
+                self._emit_chain(file_id, "", members[len(members) - len(names) :], kind, n, names)
+            return  # a name of a module outside the index is no member of a class in it
         if sid is not None:
             self._emit_chain(sid, "", members, kind, n)
             return
         if type_name:
-            type_id, _t, made_by = self._lookup(type_name)
-            self._emit_chain(None if made_by is not None and made_by.starred_function else type_id, "typed", members, kind, n)
+            mixed = next(name in s.mixed for s in reversed(self.scopes) if name in s.locals)
+            self._emit_chain(self.resolve_name(type_name), "mixed" if mixed else "typed", members, kind, n)
             return
         self._emit_chain(None, "local", members, kind, n)
 
-    def _emit_chain(self, receiver: Optional[str], note: str, members: List[Node], kind: RefKind, n: Node) -> None:
-        """The first member is resolved on the receiver; anything deeper on the fields' annotations, else by name only."""
+    def _in_module(self, module: _Binding, names: List[str]) -> Tuple[Optional[str], List[str]]:
+        """
+        The module that `names`, a dotted name in `module`, leads to (None: one outside the index) and the names
+        left for it to resolve: the deepest submodule, then through a package's re-exports to the next one's module.
+        """
+        for i in range(len(names), 0, -1):
+            dotted = ".".join([module.dotted, *names[:i]])
+            hit = self.program.index.resolve(dotted)
+            if hit is not None and hit in self.program.rel_of:
+                module, names = _Binding(self.program.rel_of[hit], None, dotted), names[i:]
+                break
+        found = self.program.bind_from(module.dotted, names[0]) if module.file is not None and names else None
+        if found is None:
+            return module.file, names
+        if found.symbol is None:
+            return self._in_module(found, names[1:])
+        return found.file, [found.symbol, *names[1:]]
+
+    def _emit_chain(self, receiver: Optional[str], note: str, members: List[Node], kind: RefKind, n: Node, names: Optional[List[str]] = None) -> None:
+        """
+        The first member is resolved on the receiver; anything deeper on the fields' annotations, else by name only.
+        `names`: what the members are called where they are defined (`from .a import f as g` in a package).
+        """
         if not members:
             if receiver is not None and note == "":
                 self._ref(receiver, kind, n)
             return
-        if receiver is None and note == "typed":
+        if receiver is None and note in ("typed", "mixed"):
             note = "expression"
-        names = tuple(_text(m) for m in members)
+        called = tuple(names or (_text(m) for m in members))
         for i, m in enumerate(members):
-            self._member(receiver, names[i], kind if i == len(members) - 1 else "read", m, note, names[:i])
+            self._member(receiver, called[i], kind if i == len(members) - 1 else "read", m, note, called[:i])
 
     # ---- the walk ----
 
@@ -412,9 +425,9 @@ class PyFileExtractor:
                     name = _text(fn)
         return self.resolve_name(name) if name else None
 
-    def _annotated_class(self, assignment: Node) -> Optional[str]:
-        """The class a field's annotation names, as a symbol id; `Optional[Item]`, `Item | None` and `models.Item` name Item."""
-        node = _without_none(assignment.child_by_field_name("type"))
+    def _annotated_class(self, type_node: Optional[Node]) -> Optional[str]:
+        """The class an annotation names, as a symbol id; `Optional[Item]`, `Item | None` and `models.Item` name Item."""
+        node = _without_none(type_node)
         name = _type_name(node)
         if name is not None or node is None:
             return self.resolve_name(name) if name else None
@@ -433,15 +446,12 @@ class PyFileExtractor:
             for c in stmt.children_by_field_name("name"):
                 if c.type == "aliased_import":
                     dotted = _text(c.child_by_field_name("name"))
-                    b = self.program.bind_module(dotted)
-                    if b is not None:
-                        scope.bindings[_text(c.child_by_field_name("alias"))] = b
+                    local = _text(c.child_by_field_name("alias"))
                 else:
-                    dotted = _text(c)
-                    head = dotted.split(".")[0]
-                    b = self.program.bind_module(head)
-                    if b is not None:
-                        scope.bindings[head] = b
+                    local = dotted = _text(c).split(".")[0]
+                b = self.program.bind_module(dotted)
+                if b.file is not None or local not in scope.bindings:
+                    scope.bindings[local] = b
             return
         mod_node = stmt.child_by_field_name("module_name")
         if mod_node is None:
@@ -543,10 +553,12 @@ class PyFileExtractor:
                 if text.isidentifier():
                     self._ref(self.resolve_name(text), "type", node)
                 elif "." in text and all(p.isidentifier() for p in text.split(".")):
-                    head, *rest = text.split(".")
-                    sid = self.resolve_name(head)
-                    if sid is not None:
-                        self._member(sid, rest[0], "type", node)
+                    head, *names = text.split(".")
+                    sid, _t, binding = self._lookup(head)
+                    if binding is not None and binding.symbol is None:
+                        sid, names = self._in_module(binding, names)
+                    if sid is not None and names:
+                        self._member(sid, names[0], "type", node)
             else:
                 stack.extend(node.named_children)
 
@@ -642,7 +654,8 @@ class PyFileExtractor:
             if chain and len(chain) == 2 and chain[0].type == "identifier":
                 sid, _t, binding = self._lookup(_text(chain[0]))
                 if binding is not None and binding.symbol is None:
-                    return f"{binding.file}#{_text(chain[1])}"
+                    file_id, names = self._in_module(binding, [_text(chain[1])])
+                    return f"{file_id}#{names[0]}" if file_id is not None and names else None
                 if sid is not None:
                     return f"{sid}.{_text(chain[1])}"
         return None
@@ -721,6 +734,7 @@ class PyFileExtractor:
             sym_obj = self.by_id[sym] if sym else self._declare(name, "function", n)
         else:
             sym_obj = self._declare(name, "method" if in_class else "function", n)
+        self._note_returns(sym_obj, n, decorators)
         is_static = any(_decorator_name(d) == "staticmethod" for d in decorators)
         scope = self._push(sym_obj.id)
         params = n.child_by_field_name("parameters")
@@ -755,6 +769,12 @@ class PyFileExtractor:
                 self.visit(c)
         self._pop()
         return sym_obj.id
+
+    def _note_returns(self, sym: Symbol, n: Node, decorators: List[Node]) -> None:
+        """What a call of a function gives: a coroutine for `async def`, anything for a decorated one, else what every definition of it says."""
+        plain = n.children[0].type != "async" and all(_decorator_name(d).rpartition(".")[2] in ("cache", "lru_cache") for d in decorators)
+        cls = self._annotated_class(n.child_by_field_name("return_type")) if plain else None
+        sym.returns = self.returns[sym.id] = cls if self.returns.get(sym.id, cls) == cls else None
 
     def _predeclare_nested(self, body: Node, scope: _Scope) -> None:
         for stmt in _top_statements(body):
@@ -822,7 +842,9 @@ class PyFileExtractor:
             return sym.id
         scope = self._push(sym.id, sym.id, is_class=True)
         # Fields: class-body assignments, then `self.x = …` anywhere in a method.
+        stubs: Dict[str, bool] = {}  # member id → whether every declaration of it is for the type checker only
         for stmt in _top_statements(body):
+            checked_only = _for_type_checker(stmt)
             if stmt.type == "expression_statement":
                 for a in stmt.named_children:
                     if a.type == "assignment":
@@ -830,7 +852,8 @@ class PyFileExtractor:
                             f = self._add(_text(target), "field", a, sym.id, sym.exported)
                             if f.typed_as is None:
                                 f.typed_as = self._declared_type(a)
-                            f.declared_as = f.declared_as or self._annotated_class(a)
+                            f.declared_as = f.declared_as or self._annotated_class(a.child_by_field_name("type"))
+                            stubs[f.id] = checked_only and stubs.get(f.id, True)
                             scope.named[f.name] = f.id
             t = stmt.child_by_field_name("definition") if stmt.type == "decorated_definition" else stmt
             if t is not None and t.type in ("function_definition", "class_definition"):
@@ -838,17 +861,20 @@ class PyFileExtractor:
                 kind: SymbolKind = "method" if t.type == "function_definition" else "class"
                 m = self._add(mname, kind, stmt, sym.id, sym.exported)
                 scope.named[mname] = m.id
+                stubs[m.id] = checked_only and kind == "method" and stubs.get(m.id, True)
         # A field's own assignment declares it before an unpacked one.
         fields = [(assign.child_by_field_name("left") != attr.parent, assign, attr) for assign, attr in _self_assignments(body)]
         for unpacked, assign, attr in sorted(fields, key=lambda f: f[0]):
             if unpacked and _text(attr) not in sym.members:
                 self.out.unpacked.append(f"{sym.id}.{_text(attr)}")
             f = self._add(_text(attr), "field", assign, sym.id, sym.exported)
+            stubs[f.id] = False
             if unpacked:
                 continue  # the right side is not the field's value
             if f.typed_as is None:
                 f.typed_as = self._declared_type(assign)
-            f.declared_as = f.declared_as or self._annotated_class(assign)
+            f.declared_as = f.declared_as or self._annotated_class(assign.child_by_field_name("type"))
+        self.out.stubs.extend(sid for sid, stub in stubs.items() if stub)
         for c in body.named_children:
             self.visit(c)
         self._pop()
@@ -856,6 +882,12 @@ class PyFileExtractor:
 
     def _collect_locals(self, body: Node, scope: _Scope) -> None:
         """Names assigned anywhere in a function body outside nested defs and classes."""
+
+        def bind(name: str, held: Optional[str], whole: bool = True) -> None:
+            if not whole or scope.locals.get(name, held) != held:
+                scope.mixed.add(name)
+            scope.locals.setdefault(name, held)
+
         stack = [body]
         while stack:
             node = stack.pop()
@@ -863,22 +895,26 @@ class PyFileExtractor:
             if t in ("function_definition", "class_definition", "lambda"):
                 continue
             if t in ("assignment", "augmented_assignment"):
-                for target in _assignment_targets(node.child_by_field_name("left")):
-                    scope.locals.setdefault(_text(target), _type_name(node.child_by_field_name("type")) or _call_class_name(node.child_by_field_name("right")))
+                left, right = node.child_by_field_name("left"), node.child_by_field_name("right")
+                for target in _assignment_targets(left):
+                    if right is not None and right.type == "none" and _text(target) in scope.locals:
+                        continue  # `x = None` before `x = make()`: there is nothing to call a member of
+                    held = _type_name(node.child_by_field_name("type")) or _call_class_name(right)
+                    bind(_text(target), held, whole=target == left and t == "assignment")
             elif t in ("for_statement", "for_in_clause"):
                 left = node.child_by_field_name("left")
                 if left is not None:
                     for target in _assignment_targets(left):
-                        scope.locals.setdefault(_text(target), None)
+                        bind(_text(target), None)
             elif t == "as_pattern":
                 alias = node.child_by_field_name("alias")
                 if alias is not None:
                     for target in _assignment_targets(alias):
-                        scope.locals.setdefault(_text(target), None)
+                        bind(_text(target), None)
             elif t == "named_expression":
                 name = node.child_by_field_name("name")
                 if name is not None:
-                    scope.locals.setdefault(_text(name), None)
+                    bind(_text(name), None)
             elif t in ("import_statement", "import_from_statement"):
                 continue
             stack.extend(node.named_children)
@@ -911,6 +947,16 @@ def _top_statements(block: Node) -> Iterator[Node]:
                             yield from _top_statements(b)
         else:
             yield stmt
+
+
+def _for_type_checker(stmt: Node) -> bool:
+    """Whether a statement of a class body is in an ``if TYPE_CHECKING:`` block."""
+    n = stmt
+    while (p := n.parent) is not None and p.type != "class_definition":
+        if p.type == "if_statement" and n == p.child_by_field_name("consequence") and _is_type_checking(p.child_by_field_name("condition")):
+            return True
+        n = p
+    return False
 
 
 _UNPACKED = ("pattern_list", "tuple_pattern", "list_pattern", "list", "tuple", "parenthesized_expression", "list_splat_pattern", "splat_pattern")

@@ -496,12 +496,20 @@ def assemble(root: Path, parts: List[FileSymbols], checker: Optional[CheckerResu
         if cls is not None and _member_of(cls, name, symbols, skip_self=True) not in (None, sid):
             del symbols[sid], cls.members[name]
             members_by_name[name].remove(sid)
+    runtime = _runtime_members([s for p in parts for s in p.stubs if s in symbols], symbols)
+    for sid in runtime:
+        members_by_name[symbols[sid].name].remove(sid)
     super_inits: Dict[str, int] = {}
     for part in parts:
         for p in part.pending:
             if p.receiver_note == "super" and p.member == "__init__" and p.kind == "call" and p.source in symbols:
                 super_inits[p.source] = min(p.line, super_inits.get(p.source, p.line))
             settled = _settle(p, symbols, members_by_name)
+            if settled is not None and settled.target in runtime:
+                # The type checker reads the declaration, and the program runs the member.
+                if settled.source in symbols:
+                    references.append(replace(settled, kind="type"))
+                settled.target = runtime[settled.target]
             if settled is None:
                 # Only a member some symbol of the index has is "unresolved"; `console.log` is a library.
                 if p.member in members_by_name:
@@ -633,9 +641,44 @@ def _member_of(cls: Symbol, name: str, symbols: Dict[str, Symbol], skip_self: bo
     return None
 
 
+def _runtime_members(stubs: List[str], symbols: Dict[str, Symbol]) -> Dict[str, str]:
+    """
+    Each member declared for the type checker only → the one that runs in its place: what every class made
+    from its class, down to the last subclass, has without the stubs. A stub with no such one member is left out.
+    """
+    if not stubs:
+        return {}
+    subclasses: Dict[str, List[Symbol]] = defaultdict(list)
+    for sym in symbols.values():
+        for base in sym.bases:
+            subclasses[base].append(sym)
+    holders = {sid: symbols[symbols[sid].container or ""] for sid in stubs}
+    declared = {cls.id: cls.members for cls in holders.values()}
+    for cls in holders.values():
+        cls.members = {name: sid for name, sid in cls.members.items() if sid not in holders}
+    found: Dict[str, str] = {}
+    for sid, cls in holders.items():
+        seen, queue, runs = {cls.id}, [cls], set()
+        while queue:
+            at = queue.pop()
+            if at.id not in subclasses:
+                runs.add(_member_of(at, symbols[sid].name, symbols))
+            fresh = [s for s in subclasses.get(at.id, []) if s.id not in seen]
+            seen.update(s.id for s in fresh)
+            queue.extend(fresh)
+        real = runs.pop() if len(runs) == 1 else None
+        if real is not None:
+            found[sid] = real
+    for cls in holders.values():
+        cls.members = declared[cls.id]
+    return found
+
+
 def _held_class(p: PendingMember, symbols: Dict[str, Symbol]) -> Optional[Symbol]:
     """The class that holds `p.member` in a chain (`form.data.dump`), when each step is a field annotated with a class."""
     at = symbols.get(p.receiver) if p.receiver else None
+    if at is not None and at.kind == "function" and p.receiver_note == "typed":
+        at = symbols.get(at.returns or "")
     if at is not None and at.kind == "class" and p.receiver_note == "super":
         return None
     for name in p.through:
@@ -670,7 +713,13 @@ def _settle(p: PendingMember, symbols: Dict[str, Symbol], members_by_name: Dict[
         # `x: A` where the split `type A = B` or `type A = InstanceType<typeof A>`: the members are B's, or the value A's.
         return _settle(replace(p, receiver=receiver.typed_as, receiver_note="typed"), symbols, members_by_name)
     if receiver is not None:
-        resolution = "typed" if p.receiver_note == "typed" else "exact"
+        by_type = p.receiver_note in ("typed", "mixed")
+        resolution = "typed" if by_type else "exact"
+        if receiver.kind == "function" and by_type and receiver.language == "py":
+            # `x = make()`: x is what make returns, never make. Its class is known only by make's return annotation.
+            cls = symbols.get(receiver.returns or "") if p.receiver_note == "typed" else None
+            hit = _member_of(cls, p.member, symbols) if cls is not None and cls.kind == "class" else None
+            return Reference(p.source, hit, p.kind, p.line, "typed") if hit else None
         if receiver.kind == "module":
             # `ns.A` in a type names the type A of a file that also has a value A (`file#A@type`);
             # a class's `extends ns.A` is code, so it names the value.
@@ -702,7 +751,7 @@ def _settle(p: PendingMember, symbols: Dict[str, Symbol], members_by_name: Dict[
         elif receiver.kind in ("function", "type"):
             return Reference(p.source, receiver.id, _demote(p.kind), p.line, resolution)
     # `x = new Alias()` where `const Alias = Store`: the variable holds some class, which the index does not name.
-    unknown = receiver is None or (receiver.kind == "variable" and p.receiver_note == "typed")
+    unknown = receiver is None or (receiver.kind == "variable" and p.receiver_note in ("typed", "mixed"))
     # By name alone, and only when the receiver is unknown: a call (not a property read, which `.id` or
     # `.name` would match everywhere) of a member no builtin has, when exactly one symbol of the index has it.
     if unknown and p.kind in ("call", "instantiate") and p.member not in BUILTIN_MEMBERS:

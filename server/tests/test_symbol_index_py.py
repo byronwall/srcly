@@ -95,8 +95,9 @@ def test_classes_methods_fields_and_self(tmp_path: Path):
 def test_cross_module_references_through_packages_and_init(tmp_path: Path):
     write(tmp_path, "pkg/__init__.py", "from .models import Node\n")
     write(tmp_path, "pkg/models.py", "class Node:\n    def walk(self): pass\n\nLIMIT = 3\n")
-    write(tmp_path, "pkg/util/__init__.py")
-    write(tmp_path, "pkg/util/log.py", "def log(x): pass\n")
+    write(tmp_path, "pkg/util/__init__.py", "from .log import log as note, Writer\nfrom . import log as logs\nfrom .base import *\nfrom outside import gone\n")
+    write(tmp_path, "pkg/util/log.py", "def log(x): pass\nclass Writer:\n    def put_line(self): pass\n")
+    write(tmp_path, "pkg/util/base.py", "class Base:\n    def walk_base(self): pass\n")
     write(
         tmp_path,
         "pkg/app.py",
@@ -128,6 +129,15 @@ def test_cross_module_references_through_packages_and_init(tmp_path: Path):
                 "class Dotted(models.Node[Key]):",
                 "    def go(self): self.walk()",
                 "class Made(local_import()[Key]): pass",
+                "",
+                "from pkg import util",
+                "def through():",
+                "    util.note(1)",
+                "    util.logs.log(1)",
+                "    util.Writer.put_line(None)",
+                "    util.gone()",
+                "class Starred(util.Base):",
+                "    def go(self): self.walk_base()",
             ]
         ),
     )
@@ -148,6 +158,14 @@ def test_cross_module_references_through_packages_and_init(tmp_path: Path):
         assert {(k, t) for s, k, t, _r in r if s == f"pkg/app.py#{sub}"} == {("extends", "pkg/models.py#Node"), ("read", "pkg/app.py#Key")}
         assert (f"pkg/app.py#{sub}.go", "call", "pkg/models.py#Node.walk", "exact") in r
     assert {(k, t) for s, k, t, _r in r if s == "pkg/app.py#Made"} == {("call", "pkg/app.py#local_import"), ("read", "pkg/app.py#Key")}
+    # A name used through its package is the one that the package re-exports, under the name its module gives it.
+    assert {(k, t, how) for s, k, t, how in r if s == "pkg/app.py#through"} == {
+        ("call", "pkg/util/log.py#log", "exact"),
+        ("read", "pkg/util/log.py#Writer", "exact"),
+        ("call", "pkg/util/log.py#Writer.put_line", "typed"),
+    }
+    assert ("pkg/app.py#Starred", "extends", "pkg/util/base.py#Base", "exact") in r
+    assert ("pkg/app.py#Starred.go", "call", "pkg/util/base.py#Base.walk_base", "exact") in r
 
 
 def test_a_package_star_re_export_leads_to_the_one_module_that_defines_the_name(tmp_path: Path):
@@ -190,8 +208,104 @@ def test_a_package_star_re_export_leads_to_the_one_module_that_defines_the_name(
         ("use.py#Sub_Shown", "pkg/listed.py#_Shown"),
     }
     assert {s for s, k, t, how in r if t == "pkg/root.py#Root.go" and how == "exact"} == {"use.py#SubRoot.run", "use.py#SubCrud.run"}
-    # `x` is what make returns: `x.go()` is no use of make.
-    assert {(k, t, how) for s, k, t, how in r if s == "use.py#made"} == {("call", "pkg/crud.py#make", "exact"), ("call", "pkg/root.py#Root.go", "name")}
+    # `x` is what make returns, which make does not say: `x.go()` is no use of make, and Root.go is a guess.
+    assert {(k, t, how) for s, k, t, how in r if s == "use.py#made"} == {("call", "pkg/crud.py#make", "exact")}
+
+
+def test_a_call_on_a_functions_result_uses_the_class_its_return_annotation_names(tmp_path: Path):
+    write(tmp_path, "pkg/__init__.py", "from .makers import *\n")
+    write(tmp_path, "pkg/makers.py", "from typing import Optional\nclass Store:\n    def save(self): pass\ndef make() -> Optional['Store']: pass\n")
+    # The `drop` that a guess by name would find.
+    write(tmp_path, "far.py", "class Far:\n    def drop(self): pass\n")
+    bodies = {
+        "once": "x = make()",
+        "maybe": "x = None\n    if a: x = make()",
+        "unpacked": "x, y = make()",
+        "added": "x = a\n    x += make()",
+        "looped": "for x in a: pass\n    x = make()",
+        "either": "x = a.b()\n    if a: x = make()",
+        "bare": "x = unsaid()",
+        "awaitable": "x = later()",
+        "wrapped": "x = changed()",
+        "twice": "x = overloaded()",
+        "cached": "x = kept()",
+    }
+    write(
+        tmp_path,
+        "use.py",
+        "\n".join(
+            [
+                "import functools",
+                "from pkg import make, Store",
+                "def unsaid(): return Store()",
+                "async def later() -> Store: pass",
+                "def deco(fn): pass",
+                "@deco",
+                "def changed() -> Store: pass",
+                "def overloaded(a: int) -> Store: pass",
+                "def overloaded(a: str) -> str: pass",
+                "@functools.lru_cache(maxsize=1)",
+                "def kept() -> Store: pass",
+                *[f"def {name}(a):\n    {body}\n    x.save()\n    x.drop()\n    x.name = 1" for name, body in bodies.items()],
+            ]
+        ),
+    )
+    r = refs(build_symbol_index(tmp_path, use_cache=False))
+    assert {(s, k, how) for s, k, t, how in r if t == "pkg/makers.py#Store.save"} == {(f"use.py#{name}", "call", "typed") for name in ("once", "maybe", "cached")}
+    assert {(k, t, how) for s, k, t, how in r if s in {f"use.py#{name}" for name in bodies} and not t.endswith(".save")} == {
+        ("call", t, "exact") for t in ("pkg/makers.py#make", "use.py#unsaid", "use.py#later", "use.py#changed", "use.py#overloaded", "use.py#kept")
+    }
+
+
+def test_a_member_declared_for_the_type_checker_only_leads_to_the_one_that_runs(tmp_path: Path):
+    write(
+        tmp_path,
+        "f.py",
+        "\n".join(
+            [
+                "from typing import TYPE_CHECKING",
+                "class Repo:",
+                "    def __init__(self): self.session = 1",
+                "    def filters(self): pass",
+                "    def close(self): pass",
+                "class Other:",
+                "    def close(self): pass",
+                "class Mixin:",
+                "    if TYPE_CHECKING:",
+                "        session: int",
+                "        def filters(self): ...",
+                "        def close(self): ...",
+                "        def unknown(self): ...",
+                "        def both(self): ...",
+                "    else:",
+                "        def both(self): pass",
+                "    def run(self):",
+                "        self.filters()",
+                "        self.close()",
+                "        self.unknown()",
+                "        self.both()",
+                "        return self.session",
+                "class Middle(Mixin): pass",
+                "class Recipes(Middle, Repo):",
+                "    def go(self): self.filters()",
+                "class Closed(Mixin, Other, Repo): pass",
+                "def guessed(x): x.filters()",
+            ]
+        ),
+    )
+    r = refs(build_symbol_index(tmp_path, use_cache=False))
+    # The declaration is still used, by the type checker: without that, it looks like code to delete.
+    assert {(s, t) for s, k, t, _r in r if k == "type"} == {("f.py#Mixin.run", "f.py#Mixin.filters"), ("f.py#Mixin.run", "f.py#Mixin.session"), ("f.py#Recipes.go", "f.py#Mixin.filters")}
+    # `close` runs in Repo or in Other, and nothing in the index has `unknown`: those calls stay on the declaration.
+    assert {(s.partition("#")[2], k, t.partition("#")[2], how) for s, k, t, how in r if k in ("call", "read") and "TYPE_CHECKING" not in t} == {
+        ("Mixin.run", "call", "Repo.filters", "exact"),
+        ("Mixin.run", "read", "Repo.session", "exact"),
+        ("Mixin.run", "call", "Mixin.close", "exact"),
+        ("Mixin.run", "call", "Mixin.unknown", "exact"),
+        ("Mixin.run", "call", "Mixin.both", "exact"),
+        ("Recipes.go", "call", "Repo.filters", "exact"),
+        ("guessed", "call", "Repo.filters", "name"),
+    }
 
 
 def test_scoping_globals_decorators_and_name_only_members(tmp_path: Path):
@@ -202,6 +316,9 @@ def test_scoping_globals_decorators_and_name_only_members(tmp_path: Path):
         "\n".join(
             [
                 "import functools",
+                "import outside.deep as far, outside",
+                "try: import maybe",
+                "except ImportError: maybe = None",
                 "COUNT = 0",
                 "def deco(fn): return fn",
                 "@deco",
@@ -216,6 +333,12 @@ def test_scoping_globals_decorators_and_name_only_members(tmp_path: Path):
                 "    x.only()",
                 "    x.shared()",
                 "    return x.items",
+                "def external():",
+                "    import other",
+                "    outside.only()",
+                "    far.only()",
+                "    other.only()",
+                "    return maybe",
                 "@functools.lru_cache",
                 "def cached(): return [c for c in COUNT]",
             ]
@@ -228,6 +351,8 @@ def test_scoping_globals_decorators_and_name_only_members(tmp_path: Path):
     assert ("f.py#bump", "read", "f.py#COUNT", "exact") in r
     assert not any(s == "f.py#shadow" for s, _k, _t, _r in r)
     assert ("f.py#members", "call", "m.py#A.only", "name") in r
+    # A name of a module from outside the index is no member of a class in it.
+    assert {(k, t) for s, k, t, _r in r if s == "f.py#external"} == {("read", "f.py#maybe")}
     assert not any(t.endswith("shared") or t.endswith("items") for _s, _k, t, _r in r)
     assert ("f.py#cached", "read", "f.py#COUNT", "exact") in r
     assert idx.symbols["f.py#COUNT"].exported and not idx.symbols["f.py#COUNT"].kind == "module"

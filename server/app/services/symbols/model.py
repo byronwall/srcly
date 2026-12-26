@@ -85,6 +85,8 @@ class Symbol:
     typed_as: Optional[str] = None
     # Python fields: the class the field's annotation names (`data: Item`, `data: Optional[Item]`), as a symbol id.
     declared_as: Optional[str] = None
+    # Python functions: the class that a call of it returns, when the return annotation names one, as a symbol id.
+    returns: Optional[str] = None
     members: Dict[str, str] = field(default_factory=dict)  # member name → symbol id
     # Classes: the ids of the classes it extends (after resolution).
     bases: List[str] = field(default_factory=list)
@@ -140,7 +142,8 @@ class PendingMember:
     member: str
     # The receiver, when it resolved to a symbol: a variable (typed or not), a class, or a module.
     receiver: Optional[str]
-    # Why the receiver is unknown: a parameter, a local, an expression ("props.s").
+    # Why the receiver is unknown: a parameter, a local, an expression ("props.s"). Or how the receiver says what
+    # the value is: "typed" (its class, or the function that made it), "mixed" (that, for one of its assignments).
     receiver_note: str = ""
     # Python: the members between the receiver and this one, `("data",)` for `dump` in `form.data.dump()`.
     through: Tuple[str, ...] = ()
@@ -158,6 +161,8 @@ class FileSymbols:
     bases: Dict[str, List[str]] = field(default_factory=dict)
     # Python fields that only an unpacking declares (`self.a, self.b = f()`): dropped when a base class has the member.
     unpacked: List[str] = field(default_factory=list)
+    # Python members declared only under `if TYPE_CHECKING:`: at run time another class has them.
+    stubs: List[str] = field(default_factory=list)
     # Variables whose declared type names a symbol id already (resolved in-file).
     unresolved_members: int = 0
     # Routers declared in this file: symbol id → its prefix; and `A.include_router(B, prefix=…)`: (A id, B id, prefix).
