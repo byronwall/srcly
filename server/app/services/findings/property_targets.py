@@ -14,7 +14,7 @@ contract read off the shape alone is often too broad.
 
 Only ``srcly findings`` runs it: it starts the data-flow engine, which a scan
 does not. Its last result per root is saved, and ``explain --at`` reads it for
-a "Property" line while the file is unchanged.
+a "Property" line while the file and srcly's own code are unchanged.
 """
 
 from __future__ import annotations
@@ -23,7 +23,7 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any, Iterable, Optional
 
-from app.services import scope_evidence
+from app.services import cache, scope_evidence
 from app.services.dataflow import saved
 from app.services.dataflow.models import PropertyTarget, PropertyTargetsResult
 from app.services.file_classes import classify
@@ -242,7 +242,7 @@ class PropertyTargetTool(Tool):
         except EngineError as exc:
             raise ToolFailed(f"data flow not analyzed: {exc.message}") from exc
         result = PropertyTargetsResult.model_validate(raw)
-        saved.save(KIND, root, {"root": str(root), "result": result.model_dump()})
+        saved.save(KIND, root, {"root": str(root), "code": cache.code_stamp(), "result": result.model_dump()})
         findings = [
             Finding(
                 path=str(a.path),
@@ -298,12 +298,12 @@ def _newest_saved(path: Path) -> Optional[tuple[Path, str, PropertyTargetsResult
     """
     The newest saved run that checked ``path`` and is not older than it: (its root, the file relative to it, the result).
     Not the nearest: a later run from a parent root may have dropped the target (its sort call moved). A run that did
-    not check the file, or was saved in an older shape, does not count.
+    not check the file, or was saved in an older shape or by other srcly code, does not count.
     """
     best: Optional[tuple[float, Path, str, PropertyTargetsResult]] = None
     for folder in path.parents:
         hit = saved.load(KIND, folder, lambda d: d)
-        if hit is None:
+        if hit is None or hit.get("code") != cache.code_stamp():
             continue
         try:
             written = saved.cache_file(KIND, folder).stat().st_mtime
