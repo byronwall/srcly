@@ -936,18 +936,19 @@ def test_a_finished_job_is_reused_only_while_the_files_its_tools_read_hold(plain
 
 
 def test_a_scan_that_joins_a_running_job_gets_the_files_as_they_are_when_it_asks(plain_repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, in_process) -> None:
-    """A file changed after the running tools read it: the job runs once more for the later scan, and only once."""
+    """A file changed after the running tools read it: the job runs once more for the later scan, and only once, and
+    never on other sources than its fingerprint names."""
     from app.services import cache
     from app.services.findings import jobs
 
     extra = tmp_path / "shared-rules.js"
     extra.write_text("module.exports = 1;\n")
+    temp = plain_repo / "pkg" / "temp.py"
     manager = jobs.FindingsJobManager()
     fingerprint = cache.fingerprint(plain_repo)
 
     class _Reader(_CountingTool):
-        calls = 0
-        joins = changes = 0
+        calls = joins = changes = adds = 0
 
         def check(self):
             inputs.note(extra)
@@ -956,13 +957,15 @@ def test_a_scan_that_joins_a_running_job_gets_the_files_as_they_are_when_it_asks
                 extra.write_text(f"module.exports = {'2' * (now + 2)};\n")
             if now < _Reader.joins:
                 assert not manager.start(plain_repo, fingerprint).finished
+            if now < _Reader.adds:
+                temp.write_text("x = 1\n")
             return super().check()
 
     monkeypatch.setattr(runner, "findings_cache", FindingsCache(tmp_path / "cache"))
     monkeypatch.setattr(runner, "plan_tools", lambda root, **_: [_Reader(root)])
 
-    def runs(joins: int, changes: int) -> int:
-        _Reader.calls, _Reader.joins, _Reader.changes = 0, joins, changes
+    def runs(joins: int, changes: int, adds: int = 0) -> int:
+        _Reader.calls, _Reader.joins, _Reader.changes, _Reader.adds = 0, joins, changes, adds
         extra.write_text(f"module.exports = {joins}{changes};\n")
         os.utime(extra, ns=(0, (10 * joins + changes + 1) * 10**9))
         assert manager.start(plain_repo, fingerprint).wait(30)
@@ -972,6 +975,9 @@ def test_a_scan_that_joins_a_running_job_gets_the_files_as_they_are_when_it_asks
     assert runs(joins=0, changes=1) == 1
     assert runs(joins=1, changes=1) == 2
     assert runs(joins=9, changes=9) == 2
+    assert runs(joins=1, changes=1, adds=1) == 1
+    temp.unlink()
+    assert manager.start(plain_repo, fingerprint).wait(30) and _Reader.calls == 2
 
 
 def test_an_edit_to_a_file_the_eslint_config_imports_reruns_eslint(tmp_path: Path) -> None:

@@ -7,8 +7,10 @@ from fastapi.testclient import TestClient
 
 from app.main import app
 from app.models import Metrics, Node
-from app.services import scan_jobs
+from app.services import inputs, scan_jobs
 from app.services.dataflow import facts as dataflow_facts
+from app.services.findings import runner
+from app.services.findings.model import FindingsResult
 from app.services.scan_jobs import ScanJobManager
 from tree_helpers import serialize_tree
 
@@ -81,6 +83,30 @@ def test_concurrent_starts_for_same_path_share_a_job(fake_scan, tmp_path: Path) 
     third = mgr.start(tmp_path)
     assert third is not first
     assert third.wait(5)
+
+
+def test_a_rescan_during_a_scan_gets_findings_of_the_files_as_they_are(fake_scan, tmp_path: Path, monkeypatch) -> None:
+    """The scan still runs when its checks have read a package that an install then changes."""
+    package = tmp_path / "package.js"
+    package.write_text("old")
+    root = tmp_path / "repo"
+    root.mkdir()
+
+    def collect(root: Path, **_) -> FindingsResult:
+        inputs.note(package)
+        return FindingsResult(root=str(root), status="ok", reason=package.read_text())
+
+    monkeypatch.setattr(runner, "collect", collect)
+    mgr = ScanJobManager()
+    first = mgr.start(root)
+    assert fake_scan.started.wait(5) and first.findings_job.wait(5)
+    checks = first.findings_job
+    assert mgr.start(root) is first and first.findings_job is checks
+    package.write_text("new one")
+    assert mgr.start(root) is first and first.findings_job.wait(5)
+    assert first.findings_result().reason == "new one"
+    fake_scan.release.set()
+    assert first.wait(5)
 
 
 def test_cancel_marks_job_cancelled(fake_scan, tmp_path: Path) -> None:

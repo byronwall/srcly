@@ -12,7 +12,7 @@ import threading
 from pathlib import Path
 from typing import Optional
 
-from app.services import inputs
+from app.services import cache, inputs
 from app.services.findings import runner
 from app.services.findings.model import FindingsResult
 
@@ -61,8 +61,11 @@ class FindingsJob:
                 self._end(result)
                 return
         # A file changed after the tools read it, maybe before the later scan asked. Once only: a file that changes
-        # during each run would repeat the checks without end.
-        self._end(self._collect())
+        # during each run would repeat the checks without end. Not when the scanned files changed too: the new result
+        # would be saved under their old fingerprint, and the next scan has a new one.
+        if cache.fingerprint(self.root) == self.fingerprint:
+            result = self._collect()
+        self._end(result)
 
     def _collect(self) -> FindingsResult:
         try:

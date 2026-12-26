@@ -259,6 +259,11 @@ class ScanJob(ScanObserver):
         if self.findings_job is None:
             self.findings_job = findings.manager.start(self.root_path, self.fingerprint)
 
+    def refresh_findings(self) -> None:
+        """A later request took this scan while it runs: its checks answer for the files as they are now."""
+        if self.findings_job is not None and cache.fingerprint(self.root_path) == self.fingerprint:
+            self.findings_job = findings.manager.start(self.root_path, self.fingerprint)
+
     def findings_result(self) -> findings.FindingsResult:
         if self.findings_job is None:
             return findings.FindingsResult(root=str(self.root_path), status="na", reason="Checks did not start")
@@ -387,8 +392,9 @@ class ScanJobManager:
         resolved = root_path.resolve()
         with self._lock:
             running = self._running_locked(resolved)
-            if running is not None:
-                return running
+        if running is not None:
+            running.refresh_findings()
+            return running
 
         # Checking the cache walks the tree, so do it outside the lock.
         entry = None if force else cache.analysis_cache.load(resolved)
