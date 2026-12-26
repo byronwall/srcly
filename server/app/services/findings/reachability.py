@@ -33,6 +33,10 @@ Entries, with no configuration:
   the rest, and metadata files such as ``icon`` and ``sitemap``), and
   ``middleware``, ``proxy`` and ``instrumentation`` at the package root or in
   ``src/``;
+- in a Nuxt package or layer (a ``nuxt.config.*`` file or ``nuxt`` in its
+  dependencies), the files Nuxt loads or auto-imports by folder
+  (``_nuxt_loads``), under the root, ``app/`` or the config's ``srcDir``; the
+  ``~/`` paths its config names, and the files a local module names;
 - files directly in a ``scripts`` or ``bin`` folder beside a ``package.json``
   (run by hand or by another program);
 - every ``*.config.*`` and ``.*rc.*`` file (``.eslintrc.cjs``), and each string in it, in a JSON file it
@@ -102,6 +106,12 @@ _NEXT_SPECIAL = frozenset({
 _NEXT_ROOT_FILES = frozenset({"middleware", "proxy", "instrumentation", "instrumentation-client"})
 _NEXT_CONFIG = re.compile(r"^next\.config\.[cm]?[jt]s$")
 _NEXT_DEPS = ("dependencies", "devDependencies", "peerDependencies")
+_NUXT_CONFIG = re.compile(r"^nuxt\.config\.[cm]?[jt]s$")
+_NUXT_SRC_DIR = re.compile(r"""\bsrcDir\s*:\s*["'`]([^"'`]+)["'`]""")
+_NUXT_ALIASED = re.compile(r"""["'`]((?:~~?|@@?)/[^"'`\s]+)["'`]""")
+# The files Nuxt finds beside `app.vue`.
+_NUXT_APP_FILES = frozenset({"app", "error", "app.config", "router.options"})
+_NUXT_SERVER_DIRS = frozenset({"api", "routes", "middleware", "plugins", "utils", "types", "tasks", "assets"})
 _RUN_DIRS = {"scripts", "bin"}
 _DATA_DIRS = {"examples", "fixtures", "__fixtures__"}
 _NEW_URL = re.compile(r"""new\s+URL\(\s*["'`]([^"'`]+)["'`]\s*,\s*import\.meta\.url""")
@@ -129,7 +139,7 @@ _WORD = re.compile(r""""[^"]*"|'[^']*'|`[^`]*`|\S+""")
 _IDENT = frozenset({"identifier", "type_identifier", "shorthand_property_identifier"})
 # Import aliases of SvelteKit, Nuxt and Vue projects: folders from the package. The config that sets them can be one
 # srcly does not read: a generated tsconfig Git ignores (`.svelte-kit/`, `.nuxt/`), a jsconfig or the Vite config.
-_ALIASES = {"$lib": ("src/lib",), "@": ("src", "app", "."), "~": ("src", "app", "."), "@@": (".",), "~~": (".",)}
+_ALIASES = {"$lib": ("src/lib",), "@": ("src", "app", "."), "~": ("src", "app", "."), "@@": (".",), "~~": (".",), "#shared": ("shared",)}
 
 
 def _rel(path: Path, root: Path) -> str:
@@ -510,6 +520,61 @@ def _next_app_entries(graph: Graph) -> set[Path]:
             out.add(f)
         elif f.stem in _NEXT_ROOT_FILES and f.parent in (project, project / "src"):
             out.add(f)
+    return out
+
+
+def _nuxt_loads(parts: tuple[str, ...], stem: str, scanned: str) -> bool:
+    """
+    Whether Nuxt loads or auto-imports the file at ``parts`` below a source folder, with no import. The folders are
+    Nuxt's documented ones (nuxt.com/docs/4.x/directory-structure). ``scanned`` is the config: ``imports.dirs``
+    there can add the nested files of a folder (``~/composables/**``).
+    """
+    if len(parts) == 1:
+        return stem in _NUXT_APP_FILES
+    top, below = parts[0], parts[1:]
+    if top in ("components", "layouts"):
+        return True
+    if top in ("middleware", "plugins", "modules"):
+        return len(below) == 1 or len(below) == 2 and stem == "index" or top == "modules" and below[1] == "runtime"
+    if top == "server":
+        return len(below) > 1 and below[0] in _NUXT_SERVER_DIRS
+    if top == "shared":
+        if below[0] not in ("utils", "types"):
+            return False
+        top, below = f"shared/{below[0]}", below[1:]
+    elif top not in ("composables", "utils"):
+        return False
+    return len(below) == 1 or f"{top}/*" in scanned
+
+
+def _nuxt_entries(graph: Graph) -> set[Path]:
+    """Nuxt entries: the files it loads by folder, and those that its config and its local modules name."""
+    configs = {f.parent: f for f in graph.infos if _NUXT_CONFIG.match(f.name)}
+    packages = graph.resolver.packages
+    roots = set(configs)
+    for pkg in packages:
+        data = graph.resolver._package_json(pkg)
+        if any(isinstance(data.get(k), dict) and "nuxt" in data[k] for k in _NEXT_DEPS):
+            roots.add(pkg)
+    texts = {d: f.read_text(encoding="utf-8", errors="replace") for d, f in configs.items()}
+    sources = {d: {d, d / "app", *(d / s for s in _NUXT_SRC_DIR.findall(texts.get(d, "")))} for d in roots}
+    out: set[Path] = set()
+    for d in configs:
+        for spec in _NUXT_ALIASED.findall(texts[d]):
+            out.update(hit for s in sources[d] if (hit := graph.resolver._try_module(s / spec.split("/", 1)[1])) is not None)
+    for f in graph.infos if roots else ():
+        project = next((d for d in f.parents if d in packages or d in roots), None)
+        if project not in roots or is_test_path(_rel(f, graph.root)):
+            continue
+        for source in sources[project]:
+            if source not in f.parents:
+                continue
+            parts = f.relative_to(source).parts
+            if _nuxt_loads(parts, f.stem, texts.get(project, "")):
+                out.add(f)
+                if parts[0] == "modules":
+                    # `addPlugin(resolve("./extra/plugin"))`
+                    out |= _strings_to_files(f.read_text(encoding="utf-8", errors="replace"), f.parent, graph)
     return out
 
 
@@ -996,6 +1061,7 @@ def find_entries(graph: Graph, extra_globs: Iterable[str] = ()) -> tuple[set[Pat
     prod |= _page_entries(graph)
     prod |= _static_pages(graph)
     prod |= _next_app_entries(graph)
+    prod |= _nuxt_entries(graph)
     # A manifest can sit above every source file (`extension/manifest.json` over `extension/src/`).
     folders = {d for f in graph.infos for d in f.parents if d == root or root in d.parents}
     for folder in folders:
