@@ -216,3 +216,100 @@ export function showFirst(list: Doc[], text: string) {
   if (!first) return "";
   return notes ? shown(first, notes) : "";
 }
+
+// #1218: a check that does not prove the value is there.
+declare const other: Doc[];
+declare const wide: { open: Doc | null | undefined; title: string };
+const clear = () => { view.open = null; rows.length = 0; return true; };
+function pickLoose(row: Doc) {
+  return row.tags?.length; // the caller checked an element of an `any[]`: its fields are unknown
+}
+function pickLate(row: Doc) {
+  return row?.title; // the caller's `await` can empty the list after its check
+}
+function pickOpen(open: { key: string }) {
+  return open?.key; // so can its `await` clear a property
+}
+function pickSame(row: Doc) {
+  return row?.title; // two lookups are equal when both are missing
+}
+function pickChecked(row: Doc) {
+  return row?.title; // flagged
+}
+export async function callers(loose: any[], list: Doc[], id: string) {
+  if (loose[0]) pickLoose(loose[0]);
+  if (list[0]) {
+    await save(id);
+    pickLate(list[0]);
+  }
+  if (view.open) {
+    await save(id);
+    pickOpen(view.open);
+  }
+  if (list[0] === other[0]) pickSame(list[0]);
+  if (list[1] !== undefined) pickChecked(list[1]);
+  if (list[2]?.id === id) pickChecked(list[2]);
+  if (list[3].id === other[3].id) pickChecked(list[3]);
+}
+export function clearedInTheCheck() {
+  if (view.open && clear()) return view.open?.key; // `clear` ran after the check
+  if (clear() && view.open) return view.open?.key; // flagged
+  return "";
+}
+export async function weakerCheckAfter(key: string) {
+  if (!wide.open) return;
+  await save(key);
+  if (wide.open !== undefined) return wide.open?.title; // null is not left out, and the first check is old
+}
+export async function fullCheckAfter(key: string) {
+  if (!wide.open) return;
+  await save(key);
+  if (wide.open != null) return wide.open?.title; // flagged
+}
+
+// A `let` written through a pattern holds what a lookup gave.
+export function swapped(list: Doc[], source: Record<string, Doc>) {
+  let first = loadDoc("a"), named = loadDoc("b"), kept = loadDoc("c");
+  [first] = list;
+  ({ named } = source);
+  kept = loadDoc("d");
+  const titles = [first?.title, named?.title];
+  return [...titles, kept?.title]; // flagged
+}
+// Each kind of check that proves the value, then the ones that look like it and do not.
+class Page { title = ""; }
+const isDoc = (row: unknown): row is Doc => typeof row === "object" && row !== null;
+function pickPage(page: Page) {
+  return page?.title; // flagged
+}
+function pickText(text: string) {
+  return text?.length; // flagged
+}
+function pickMaybe(text: string | object) {
+  return text?.toString(); // `typeof` gives "object" for null too
+}
+function pickNull(row: Doc) {
+  return row?.title; // `!== null` leaves undefined, which a missed lookup gives
+}
+function pickEither(row: Doc) {
+  return row?.title; // the other side of `||` can let the caller through
+}
+function pickOther(row: Doc) {
+  return row?.title; // an equality that failed proves nothing
+}
+export function kinds(pages: Page[], texts: string[], mixed: (string | object)[], list: Doc[]) {
+  if (pages[0] instanceof Page) pickPage(pages[0]);
+  if (typeof texts[0] === "string") pickText(texts[0]);
+  if (typeof mixed[0] === "object") pickMaybe(mixed[0]);
+  if (list[4] !== null) pickNull(list[4]);
+  if (isDoc(list[5])) pickChecked(list[5]);
+  if (list[6] || texts.length) pickEither(list[6]);
+  if (list[7]?.id === "a") return;
+  else pickOther(list[7]);
+}
+export function nested(list: Doc[], source: { named: Doc[]; one: Doc }) {
+  let first = loadDoc("a"), named = loadDoc("b"), late = loadDoc("c");
+  [first = named] = list;
+  ({ named: [named], one: late } = source);
+  return [first?.title, named?.title, late?.title];
+}
