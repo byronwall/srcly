@@ -231,6 +231,32 @@ def test_flow_of_a_wrapped_default_component_and_an_anonymous_default_class(clie
     assert set(flows) == {"page.tsx#default", "make.ts#make"}
 
 
+def test_flow_of_a_named_wrapped_component(client, flow_repo):
+    # 1098
+    root, _ = flow_repo
+    (root / "lib.ts").write_text("export function load() {}\nexport function memo<T>(c: T): T {\n  return c;\n}\n", encoding="utf-8")
+    (root / "child.tsx").write_text('import { load } from "./lib";\nexport const Child = () => { load(); return null; };\n', encoding="utf-8")
+    (root / "page.tsx").write_text(
+        'import { Child } from "./child";\nimport { memo } from "./lib";\nimport React from "react";\n'
+        "export const Named = memo(() => <Child />);\n"
+        "export const Twice = memo(memo(function Twice() { return <Child />; }));\n"
+        "export const H4 = memo(() => <b>hi</b>);\n"
+        "export const Dotted = React.memo(() => <Child />);\n"
+        "export const Equal = memo(() => <Child />, sameProps);\n"
+        # Computed values, not components.
+        "export const rows = [1].map(() => <Child />);\n"
+        "export const Rows = [1].map(() => <Child />);\n"
+        "export const row = memo(() => <Child />);\n"
+        "export const Total = memo(() => 1);\n"
+        "export const Size = memo(memo(1));\n",
+        encoding="utf-8",
+    )
+    flows = _flows(client, flow_repo)
+    assert set(flows) == {f"page.tsx#{n}" for n in ("Named", "Twice", "H4", "Dotted", "Equal")}
+    assert {f for f, _ in flows["page.tsx#Named"]["files"]} == {"page.tsx", "lib.ts", "child.tsx"}
+    assert ("child.tsx#Child", 1, "open", [4]) in _rows(client, flow_repo, "page.tsx#Named")
+
+
 def _rows(client, flow_repo, entry):
     """A flow's rows as (id, depth, state, at). Every call line must be inside the span of the row that makes the call."""
     root, _ = flow_repo

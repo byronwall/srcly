@@ -665,14 +665,17 @@ def _settle(p: PendingMember, symbols: Dict[str, Symbol], members_by_name: Dict[
             return Reference(p.source, receiver.id, "read", p.line, resolution)
         elif receiver.kind in ("function", "type"):
             return Reference(p.source, receiver.id, _demote(p.kind), p.line, resolution)
-    # By name alone: a call (not a property read, which `.id` or `.name` would match everywhere) of a
-    # member no builtin has, when exactly one symbol of the index has it.
-    if p.kind in ("call", "instantiate") and p.member not in BUILTIN_MEMBERS:
+    # `x = new Alias()` where `const Alias = Store`: the variable holds some class, which the index does not name.
+    unknown = receiver is None or (receiver.kind == "variable" and p.receiver_note == "typed")
+    # By name alone, and only when the receiver is unknown: a call (not a property read, which `.id` or
+    # `.name` would match everywhere) of a member no builtin has, when exactly one symbol of the index has it.
+    if unknown and p.kind in ("call", "instantiate") and p.member not in BUILTIN_MEMBERS:
         candidates = members_by_name.get(p.member, [])
         if len(candidates) == 1:
             return Reference(p.source, candidates[0], p.kind, p.line, "name")
-    if receiver is not None and receiver.kind == "variable" and p.receiver_note == "":
-        # `DEFAULTS.window` where `DEFAULTS: Options`: the type's member is no symbol, but the variable is read.
+    if receiver is not None and receiver.kind in ("variable", "class") and p.receiver_note == "":
+        # `DEFAULTS.window` where `DEFAULTS: Options`, or `Model.dump()` where a library base has it:
+        # the member is no symbol, but the variable or class is read.
         return Reference(p.source, receiver.id, _demote(p.kind), p.line, "exact")
     return None
 
