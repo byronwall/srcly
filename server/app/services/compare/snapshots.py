@@ -134,7 +134,8 @@ def is_cached(repo: Path, ref: ResolvedRef, side_cache_: Optional[SideCache] = N
 
 
 def snapshots_dir() -> Path:
-    return cache.cache_dir().parent / "snapshots"
+    # Resolved, as the scan's file paths are: a file outside the root it was given is dropped from the tree.
+    return (cache.cache_dir().parent / "snapshots").resolve()
 
 
 @contextmanager

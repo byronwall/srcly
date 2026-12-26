@@ -144,3 +144,15 @@ def test_cli_writes_json(repo: Path, tmp_path: Path, capsys):
     plain = capsys.readouterr().out
     assert "srcly compare:" in plain
     assert with_out == plain  # #759: --out writes the file and the summary still prints
+
+
+def test_a_linked_cache_folder_finds_the_same_files(repo: Path, tmp_path: Path, monkeypatch):
+    """Discovery gives real paths, so a checkout under a linked path once lost every file."""
+    real = {f["path"] for f in build_compare(repo, "main", "feature")["files"]}
+    (tmp_path / "disk").mkdir()
+    (tmp_path / "link").symlink_to(tmp_path / "disk")
+    monkeypatch.setenv("SRCLY_CACHE_DIR", str(tmp_path / "link" / "cache"))
+    payload = build_compare(repo, "main", "feature", include_sides=True)
+    assert payload["base"]["cached"] is False
+    assert {f["path"] for f in payload["files"]} == real
+    assert payload["trees"]["base"]["metrics"]["file_count"] == 4
