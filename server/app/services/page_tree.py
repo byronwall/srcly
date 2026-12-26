@@ -134,6 +134,12 @@ def build(inputs: PageInputs) -> tuple[bytes, frozenset[str]]:
     dataflow_facts.apply_to_tree(tree, facts, running=inputs.facts_running)
     dataflow_signals.apply_to_tree(tree, inputs.signals)
     dataflow_state.apply_to_tree(tree, state, running=inputs.facts_running)
+    if not tree["metrics"]["file_count"]:
+        from app.services import analysis  # not at the top: the page's child process keeps its imports small
+
+        # Set on the page, not the saved scan, so an edit to .gitignore never leaves an old reason.
+        ignored = analysis.ignored_root(inputs.root)
+        tree["ignored"] = ignored and ignored.model_dump()
     # The code viewer sends these back, so its marks come from the runs behind these counts.
     tree["facts_snapshot"] = facts.key()
     tree["state_snapshot"] = state.key()

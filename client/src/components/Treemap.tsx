@@ -11,6 +11,7 @@ import {
 import type { JSX } from "solid-js";
 import * as d3 from "d3";
 import { PendingView, Recoverable } from "./feedback/Connection";
+import { EmptyState } from "./feedback/States";
 import { retryableLazy } from "../utils/retryableLazy";
 import { filterData } from "../utils/dataProcessing";
 import { useMetricsStore } from "../utils/metricsStore";
@@ -452,7 +453,18 @@ export default function Treemap(props: TreemapProps) {
         <Show when={deciding()}>
           <div class="flex h-full items-center justify-center text-[var(--plc-on-subtle)]">Reading the capabilities map…</div>
         </Show>
-        <Show when={!processedData() && !covered()}>
+        {/* Over the canvas, which stays mounted: its "painted" signal must still fire. */}
+        <Show when={!covered() && (props.scan ?? props.data)?.ignored}>
+          {(ignored) => (
+            <div class="absolute inset-0 bg-[var(--plc-surface)] [overflow-wrap:anywhere]" data-ignored-root>
+              <EmptyState
+                title="Git ignores this folder"
+                description={<>No file was scanned. Git ignores <code>{ignored().folder}</code>: the pattern <code>{ignored().pattern}</code> in <code>{ignored().source}</code>.</>}
+              />
+            </div>
+          )}
+        </Show>
+        <Show when={!processedData() && !covered() && !(props.scan ?? props.data)?.ignored}>
           <div class="flex h-full items-center justify-center text-[var(--plc-on-subtle)]">
             No files match the selected filters
           </div>
