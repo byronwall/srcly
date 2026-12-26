@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 
+from app.services import inputs
 from app.services.dataflow import facts
 from app.services.dataflow.models import FileFactsResult
 
@@ -104,14 +105,23 @@ def test_snapshot_never_checked_older_source_and_the_marks_run(tmp_path):
     (tmp_path / "src").mkdir()
     app = tmp_path / "src" / "app.ts"
     app.write_text("x\n")
+    types = tmp_path / "dep.d.ts"
+    types.write_text("export declare const x: number;\n")
     report = facts.FactsReport(str(tmp_path), "ok", result=_result(), fingerprint="fp", started=app.stat().st_mtime + 1)
     report.digests = facts.saved.file_digests(report)
+    report.declarations = {str(types): inputs.stamp(types)}
     facts.saved.save(facts.KIND, tmp_path, report.as_dict())
     assert facts.snapshot(tmp_path, "fp").status == "ok"
     assert facts.snapshot(tmp_path, "newer").reason.startswith("Checked on older source")
     shown = report.key()
     assert len(_facts_markers(app, str(tmp_path), shown)["dataflow_impossible_defenses"]) == 2
     assert _facts_markers(app, str(tmp_path), None) == {}
+    # A package's types changed since the scan, which is still open (#1217).
+    types.write_text("export declare const x: number | null;\n")
+    assert _facts_markers(app, str(tmp_path), shown) == {}
+    report.declarations = {str(types): inputs.stamp(types)}
+    facts.saved.save(facts.KIND, tmp_path, report.as_dict())
+    assert _facts_markers(app, str(tmp_path), shown) != {}
     # A run that finds something else is another result: the open tree's key no longer marks.
     changed = copy.deepcopy(report)
     changed.result.findings = changed.result.findings[1:]
