@@ -23,6 +23,8 @@ and ``export *``), so two exports that share a name never mix.
 Entries, with no configuration:
 
 - test files and ``*.bench.*`` files;
+- every ``.astro``, ``.svelte`` and ``.vue`` file (a test entry on a test path). srcly never judges one, so
+  a file that only an unused component imports counts as used;
 - route files (any file under a ``routes`` or ``pages`` folder) and
   ``src/{app,main,index,entry-*,middleware}.*`` beside a ``package.json``;
 - in a Next.js package (one with a ``next.config.*`` file or ``next`` in its
@@ -86,6 +88,7 @@ from app.services.deps.typescript_deps import _JSON_IMPORT, TS_EXTENSIONS, TsFil
 from app.services.findings import confidence
 from app.services.findings.model import Finding
 from app.services.findings.tools import Tool, ToolTimeout, timeout_for
+from app.services.typescript.template_regions import REGION_SCANNERS
 
 RULES = ("unreachable-file", "unused-export", "export-used-in-file-only", "test-only-export")
 
@@ -124,6 +127,10 @@ _SSR_LOAD = re.compile(r"""ssrLoadModule\(\s*["'`]([^"'`]+)["'`]""")
 _PATH_TOKEN = re.compile(r"[\w@.-]+(?:/[\w@.\[\]-]+)+")
 _WORD = re.compile(r""""[^"]*"|'[^']*'|`[^`]*`|\S+""")
 _IDENT = frozenset({"identifier", "type_identifier", "shorthand_property_identifier"})
+# Import aliases a framework sets itself, by its config file: folders from the package. The tsconfig that holds them is
+# generated and ignored by Git (`.svelte-kit/`, `.nuxt/`), so a fresh clone has none.
+_NUXT = {"~": ("app", "."), "@": ("app", "."), "~~": (".",), "@@": (".",)}
+_FRAMEWORK_ALIASES = {"svelte.config": {"$lib": ("src/lib",)}, "nuxt.config": _NUXT}
 
 
 def _rel(path: Path, root: Path) -> str:
@@ -139,13 +146,13 @@ def _sample_data(rel: str) -> bool:
 
 
 class Graph:
-    """Files, their import edges, and which files use each declared export."""
+    """Files, their import edges, and which files use each declared export. ``components`` (``.vue`` ...) only import."""
 
-    def __init__(self, root: Path, files: list[Path], deadline: float = float("inf")) -> None:
+    def __init__(self, root: Path, files: list[Path], deadline: float = float("inf"), components: Iterable[Path] = ()) -> None:
         self.root = root
         self.files = set(files)
         self.infos: dict[Path, TsFileInfo] = {}
-        for f in files:
+        for f in [*files, *components]:
             if time.monotonic() > deadline:
                 raise ToolTimeout("while parsing")
             try:
@@ -174,8 +181,19 @@ class Graph:
     def resolve(self, spec: str, from_file: Path) -> Optional[Path]:
         key = (from_file, spec)
         if key not in self._resolved:
-            self._resolved[key] = self.resolver.resolve(spec, from_file)
+            self._resolved[key] = self.resolver.resolve(spec, from_file) or self._framework_alias(spec, from_file)
         return self._resolved[key]
+
+    def _framework_alias(self, spec: str, from_file: Path) -> Optional[Path]:
+        head, _, tail = spec.partition("/")
+        for config, aliases in _FRAMEWORK_ALIASES.items():
+            if head not in aliases:
+                continue
+            app = next((d for d in from_file.parents if any((d / f"{config}{ext}").is_file() for ext in (".js", ".ts", ".mjs"))), None)
+            for folder in aliases[head] if app is not None else ():
+                if (hit := self.resolver._try_module(app / folder / tail)) is not None:
+                    return hit
+        return None
 
     def definer(self, file: Path, name: str, seen: Optional[set] = None, depth: int = 0) -> Optional[tuple[Path, str]]:
         """
@@ -454,6 +472,7 @@ def _static_pages(graph: Graph) -> set[Path]:
     source of a build output. A ``/`` path is from the page's own folder or its package.
     """
     out: set[Path] = set()
+    inputs.note(graph.root / inputs.PAGES)  # a page added later can be one Git ignores, too
     for rel, page in _html_files(graph.root).items():
         if _sample_data(rel) or is_test_path(rel):
             continue
@@ -472,7 +491,6 @@ def _static_pages(graph: Graph) -> set[Path]:
                 elif pkg in path.parents and ".." not in path.parts:
                     out.update(graph.resolver.output_source(pkg, path.relative_to(pkg).as_posix()))
     return out
-    inputs.note(graph.root / inputs.PAGES)  # a page added later can be one Git ignores, too
 
 
 def _next_app_entries(graph: Graph) -> set[Path]:
@@ -954,7 +972,7 @@ def find_entries(graph: Graph, extra_globs: Iterable[str] = ()) -> tuple[set[Pat
         rel = _rel(f, root)
         if is_test_path(rel) or _BENCH.search(f.name):
             tests.add(f)
-        elif _ROUTE_DIRS & set(rel.split("/")[:-1]) or _CONFIG.search(f.name):
+        elif f.suffix in REGION_SCANNERS or _ROUTE_DIRS & set(rel.split("/")[:-1]) or _CONFIG.search(f.name):
             prod.add(f)
         elif f.parent.name == "src" and _SRC_ENTRY.match(f.name) and (f.parent.parent / "package.json").is_file():
             prod.add(f)
@@ -1269,7 +1287,7 @@ def analyze(root: Path, files: Optional[list[Path]] = None, tool_id: str = "srcl
         return [f for f in found if folder in Path(f.path).parents and (keep is None or Path(f.path) in keep)]
     files = files if files is not None else walk_source_files(root, TS_EXTENSIONS)
     files = [f for f in files if not _sample_data(_rel(f, root)) and not re.search(r"\.d\.[cm]?ts$", f.name)]
-    graph = Graph(root, files, deadline)
+    graph = Graph(root, files, deadline, walk_source_files(root, set(REGION_SCANNERS)))
     prod, tests = find_entries(graph, config_entries(root))
     if not prod:
         return None

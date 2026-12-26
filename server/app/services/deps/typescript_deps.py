@@ -17,6 +17,7 @@ from tree_sitter import Language, Node, Parser
 from app.services.deps.common import DepEdge, ImportBinding, SymbolDef, emit_symbol_edges
 from app.services.deps.tsconfig import TsConfigResolver
 from app.services.inputs import note
+from app.services.typescript.template_regions import REGION_SCANNERS
 
 TS_EXTENSIONS = {".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts"}
 _RESOLVE_EXTS = (".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs")
@@ -125,11 +126,31 @@ def _has_type_keyword(n: Node) -> bool:
     return any(c.type == "type" for c in n.children)
 
 
+# `from "./x"`, `import "./x"`, `import("./x")`, `require("./x")` and `<script src="./x">`.
+_NAMED_MODULE = re.compile(rb"""(?:\bfrom|\bimport|\b(?:import|require)\s*\(|\bsrc\s*=)\s*["'`]([^"'`\n]+)["'`]""")
+
+
+def _component_code(content: bytes, suffix: str) -> Tuple[bytes, List[TsImport]]:
+    """
+    The scripts of an Astro, Svelte or Vue file at their own offsets, with the rest blank, and the modules the rest
+    names: ``<script src>``, an ``import()`` in the template, a ``<script lang="tsx">``. Those count as whole-file uses.
+    """
+    code, rest = bytearray(re.sub(rb"[^\n]", b" ", content)), bytearray(content)
+    for start, end, kind in REGION_SCANNERS[suffix](content):
+        if kind == "body":
+            code[start:end] = content[start:end]
+            rest[start:end] = b" " * (end - start)
+            if end < len(code) and code[end] != 0x0A:
+                code[end] = 0x3B  # `;`: two scripts on one line stay two statements
+    return bytes(code), [TsImport(source=m.decode("utf-8", "replace"), kind="url") for m in _NAMED_MODULE.findall(bytes(rest))]
+
+
 def parse_ts_file(path: Path) -> TsFileInfo:
     content = path.read_bytes()
+    code, named = _component_code(content, path.suffix) if path.suffix in REGION_SCANNERS else (content, [])
     parser = Parser(_TSX if path.suffix in (".tsx", ".jsx", ".js", ".mjs", ".cjs") else _TS)
-    tree = parser.parse(content)
-    info = TsFileInfo(path=path, tree_root=tree.root_node, digest=hashlib.sha256(content).hexdigest())
+    tree = parser.parse(code)
+    info = TsFileInfo(path=path, imports=named, tree_root=tree.root_node, digest=hashlib.sha256(content).hexdigest())
     root = tree.root_node
 
     for stmt in root.children:
@@ -521,6 +542,9 @@ class TsModuleResolver:
             hits = self._under_src(pkg, "/".join(parts[i:]))
             if hits:
                 return hits
+        # A package with no `src/`: `dist/cjs/index.js` of `tldts-core` comes from its `index.ts`.
+        if "*" not in name and _FORMAT_DIRS.issuperset(parts[1:-1]) and (hit := self._try_module(pkg / parts[-1])) is not None:
+            return [hit]
         return []
 
     def _under_src(self, pkg: Path, tail: str) -> List[Path]:
@@ -542,9 +566,6 @@ class TsModuleResolver:
             return self._built[pkg]
         out: Dict[str, Path] = {}
         for text in config_texts(pkg):
-        # A package with no `src/`: `dist/cjs/index.js` of `tldts-core` comes from its `index.ts`.
-        if "*" not in name and _FORMAT_DIRS.issuperset(parts[1:-1]) and (hit := self._try_module(pkg / parts[-1])) is not None:
-            return [hit]
             for m in _ENTRY_PAIR.finditer(text):
                 key = (m.group(1) or m.group(2)).removeprefix("./")
                 hit = self._try_module(pkg / m.group(3))
