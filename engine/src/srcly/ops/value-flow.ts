@@ -51,7 +51,7 @@ export function selectExpressionOp(session: EngineSession, params: Record<string
   const span = parseSpan(params.span);
   const candidates = tier1.host.candidates(relative, span, typeof params.text === "string" ? params.text : null);
   const supported = tier1.language === "python"
-    ? "names, attribute reads, literal subscripts, calls, or / and, conditional expressions, await, parameters"
+    ? "names, attribute reads, literal subscripts, calls, or / and, conditional expressions, await, parameters, numbers"
     : "identifiers, property reads, calls, ??, ||, ?:, !, JSX expressions";
   return selectExpressionResultSchema.parse({
     outcome: candidates.length ? "ok" : "unsupported",
@@ -130,9 +130,9 @@ class LedgerBuilder {
     const seed = seedFor(this.tier1, file, span);
     const selection = { file, span, text: candidate.text, kind: candidate.kind };
     this.add({ kind: "input", label: candidate.text, file, span, status: seed ? "proven" : "partial", elementId: seed, typeText: host.typeTextAt(file, span), note: null });
-    // What the selection is made of, innermost first; a bare name is the value itself, not a step.
+    // What the selection is made of, innermost first; a bare name or a number is the value itself, not a step.
     for (const part of host.parts(file, span)) {
-      if (part.kind === "Name") continue;
+      if (part.kind === "Name" || part.kind === "Constant") continue;
       const fact = elementsAt(this.tier1, file, part.span)[0];
       const kind: LedgerRow["kind"] = part.kind === "BoolOp" ? "fallback" : part.kind === "IfExp" ? "branch" : part.kind === "Call" ? "transform" : "transfer";
       this.part({ kind, label: part.text, file, span: part.span, status: "proven", elementId: fact?.id ?? null, typeText: host.typeTextAt(file, part.span), note: null });

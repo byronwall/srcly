@@ -2024,6 +2024,9 @@ class BodyWalker:
         """A constant (`"bearer"`, `1`, `True`, `None`) as a `literal` element: where a value naturally begins."""
         if not isinstance(node, ast.Constant) or node.value is Ellipsis:
             return None
+        if type(node.value) in (int, float, complex):
+            # Selectable: a cursor in `10.0` means the number. One in the key of `row.get("name")` means the read.
+            self.note(node, "Constant")
         return self.element("literal", node, self.source.segment(node))
 
     def test(self, node: ast.expr) -> str | None:

@@ -75,3 +75,8 @@ async def named(waiting, bound: float) -> object:
 async def timed(waiting, bound: float) -> object:
     got = await asyncio.wait_for(waiting, timeout=bound)
     return got
+
+
+async def fixed(waiting) -> object:
+    got = await asyncio.wait_for(waiting, timeout=2.5)
+    return got.get("label")
