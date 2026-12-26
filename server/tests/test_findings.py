@@ -961,6 +961,38 @@ def test_an_edit_to_a_file_the_eslint_config_imports_reruns_eslint(tmp_path: Pat
     assert runs() == 3 and runs() == 3
 
 
+@pytest.mark.parametrize("tool", ["eslint"])
+def test_an_install_at_the_workspace_root_reruns_a_package_check(tmp_path: Path, tool: str) -> None:
+    """A workspace package has its own ``node_modules``, and the package manager's marker is only in the root's."""
+    from app.services import cache
+    from app.services.findings.copied_type_casts import CopiedTypeCastTool
+
+    app = (tmp_path / "packages" / "app").resolve()
+    _write(app / "main.ts", "export const x = 1;\n")
+    _write(app / "tsconfig.json", "{}\n")
+    _write(app / "eslint.config.js", "export default [];\n")
+    (app / "node_modules" / ".bin").mkdir(parents=True)
+    log = tmp_path / "runs.log"
+    answer = {"eslint": "[]", "tsc": f"{app}/main.ts", "casts": '{"files": []}'}[tool]
+    binary = _executable(tmp_path / tool, f"#!/bin/sh\necho run >> '{log}'\necho '{answer}'\n")
+    store = FindingsCache(tmp_path / "cache")
+
+    def runs() -> int:
+        planned = {
+            "eslint": lambda: typescript.EslintTool(app, app / "eslint.config.js", binary, app),
+            "tsc": lambda: typescript.TscTool(app, app / "tsconfig.json", binary, app),
+            "casts": lambda: CopiedTypeCastTool(app, app / "tsconfig.json", str(binary), app),
+        }[tool]()
+        collect(app, fingerprint=cache.fingerprint(app), tools=[planned], cache=store)
+        return len(log.read_text().splitlines())
+
+    assert runs() == 1 and runs() == 1
+    _write(tmp_path / "node_modules" / ".modules.yaml", "layoutVersion: 5\n")
+    assert runs() == 2 and runs() == 2
+    _write(tmp_path / "node_modules" / ".modules.yaml", "layoutVersion: 5\nhoisted: {}\n")
+    assert runs() == 3 and runs() == 3
+
+
 def test_a_stage_during_a_run_never_caches_its_tier_under_the_old_index(tmp_path: Path, in_process) -> None:
     """#821: the key reads the index before the run, the tier reads it again inside. A stage between the two,
     then an unstage, must not serve the tier computed from the staged index."""

@@ -624,6 +624,19 @@ _MODULE_SUFFIXES = ("", ".js", ".mjs", ".cjs", ".ts", ".mts", ".cts", ".json", "
 INSTALL_MARKERS = (".modules.yaml", ".package-lock.json", ".yarn-integrity", ".yarn-state.yml")
 
 
+def note_installs(folder: Path) -> None:
+    """
+    Stamp the install markers of every ``node_modules`` that Node searches from ``folder``. A workspace package has its
+    own ``node_modules``, but pnpm, npm and Yarn write the marker only at the workspace root, so a folder without one
+    does not end the walk. A missing marker is stamped too: an install that creates it is a change.
+    """
+    from app.services import inputs
+
+    for f in (folder, *folder.parents):
+        for marker in INSTALL_MARKERS:
+            inputs.note(f / "node_modules" / marker)
+
+
 def note_config_inputs(config: Path) -> None:
     """
     Stamp what an ESLint run reads beyond its binary and config (#492), for a cached result to check: each
@@ -655,11 +668,7 @@ def note_config_inputs(config: Path) -> None:
             elif "node_modules" not in found.parts and found.suffix in (".js", ".mjs", ".cjs", ".ts", ".mts", ".cts", ".json", ""):
                 todo.append(found)
     inputs.note(config.parent / ".eslintignore")
-    for folder in (config.parent, *config.parent.parents):
-        if (folder / "node_modules").is_dir():
-            for marker in INSTALL_MARKERS:
-                inputs.note(folder / "node_modules" / marker)
-            break
+    note_installs(config.parent)
 
 
 # Prints, for each file on stdin (a JSON list), the rules the project's own ESLint has on there: grouped, so files
