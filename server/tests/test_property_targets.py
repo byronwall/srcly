@@ -172,3 +172,6 @@ def test_explain_reads_the_saved_result_for_a_property_line(monkeypatch, project
     duration = lambda unused: next(a for a in property_targets.assess(project, project, result, tests, unused) if a.target.name == "parseDuration")  # noqa: E731
     assert duration({("app/use.ts", "seconds")}).skip == "only unused code calls it"
     assert duration({("app/other.ts", "seconds")}).finding
+    # An edit of srcly's own code, with the same version, makes the saved targets old.
+    monkeypatch.setattr(property_targets.cache, "code_stamp", lambda: "edited")
+    assert scopes._property(project, "app/sorting.ts", "compareKeys", tests) is None
