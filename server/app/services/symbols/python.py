@@ -740,6 +740,10 @@ class PyFileExtractor:
         supers = n.child_by_field_name("superclasses")
         if supers is not None:
             for base in supers.named_children:
+                while base.type == "subscript":  # `Base[T]`: the class is Base; its type arguments are read
+                    for arg in base.children_by_field_name("subscript"):
+                        self.visit(arg)
+                    base = base.child_by_field_name("value")
                 if base.type == "identifier":
                     bid = self.resolve_name(_text(base))
                     self._ref(bid, "extends", base)
@@ -751,7 +755,7 @@ class PyFileExtractor:
                     v = base.child_by_field_name("value")
                     if v is not None:
                         self.visit(v)
-                elif base.type == "subscript":
+                else:  # an expression that makes the class: `make_base(Key)`
                     self.visit(base)
         self._pop()
         body = n.child_by_field_name("body")

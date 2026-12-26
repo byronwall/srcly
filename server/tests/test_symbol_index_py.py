@@ -114,6 +114,13 @@ def test_cross_module_references_through_packages_and_init(tmp_path: Path):
                 "",
                 "class Sub(models.Node):",
                 "    pass",
+                "",
+                "class Key: pass",
+                "class Generic(Node[Key]):",
+                "    def go(self): self.walk()",
+                "class Dotted(models.Node[Key]):",
+                "    def go(self): self.walk()",
+                "class Made(local_import()[Key]): pass",
             ]
         ),
     )
@@ -127,7 +134,13 @@ def test_cross_module_references_through_packages_and_init(tmp_path: Path):
     assert ("pkg/app.py#run", "instantiate", "pkg/models.py#Node", "exact") in r
     assert ("pkg/app.py#local_import", "read", "pkg/models.py#LIMIT", "exact") in r
     assert ("pkg/app.py#Sub", "extends", "pkg/models.py#Node", "exact") in r
-    assert idx.symbols["pkg/app.py#Sub"].bases == ["pkg/models.py#Node"]
+    # `Node[Key]` extends Node, whose members it inherits, and reads Key.
+    for sub in ("Sub", "Generic", "Dotted"):
+        assert idx.symbols[f"pkg/app.py#{sub}"].bases == ["pkg/models.py#Node"]
+    for sub in ("Generic", "Dotted"):
+        assert {(k, t) for s, k, t, _r in r if s == f"pkg/app.py#{sub}"} == {("extends", "pkg/models.py#Node"), ("read", "pkg/app.py#Key")}
+        assert (f"pkg/app.py#{sub}.go", "call", "pkg/models.py#Node.walk", "exact") in r
+    assert {(k, t) for s, k, t, _r in r if s == "pkg/app.py#Made"} == {("call", "pkg/app.py#local_import"), ("read", "pkg/app.py#Key")}
 
 
 def test_scoping_globals_decorators_and_name_only_members(tmp_path: Path):
