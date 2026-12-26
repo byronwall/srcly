@@ -247,3 +247,11 @@ export function caughtPromises(url: string) {
   fetch(url).catch();
   void fetch(url);
 }
+
+// An optional call returns a promise or undefined. `size` returns no promise.
+export async function optionalCalls(store: { save(): Promise<void>; size(): number } | undefined) {
+  store?.save();
+  store?.save().catch(() => undefined);
+  await store?.save();
+  store?.size();
+}

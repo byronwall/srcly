@@ -132,3 +132,52 @@ export function ends(text: string): [string, string] {
 export function parseClock(text: string): number {
   return Number(text.slice(0, 2)) * 60 + Number(text.slice(3, 5));
 }
+
+const isSpace = (char: string) => char === " " || char === "\t";
+
+// It never splits or matches: a loop reads its input by index and tests each character.
+// @property parser @no-finding unused
+export function quotedWords(text: string): string[] {
+  const words: string[] = [];
+  let i = 0;
+  while (i < text.length) {
+    const char = text[i]!;
+    if (isSpace(char)) {
+      i += 1;
+      continue;
+    }
+    const quoted = char === '"';
+    let word = "";
+    if (quoted) i += 1;
+    while (i < text.length && (quoted ? text[i] !== '"' : !isSpace(text.charAt(i)))) {
+      if (text[i] === "\\") i += 1;
+      word += text[i];
+      i += 1;
+    }
+    words.push(word);
+    i += 1;
+  }
+  return words;
+}
+
+// @no-property: the loop finds a position, not a decoded value.
+export function closingQuote(text: string): number {
+  for (let i = 0; i < text.length; i++) {
+    if (text[i] === "\\") i += 1;
+    else if (text[i] === '"') return i;
+    else if (text[i] === "\n") return -1;
+  }
+  return -1;
+}
+
+// Two tests look for one delimiter. Copying a character out (`push`) and reading a fixed one test nothing.
+// @no-property
+export function aroundColon(text: string): { before: string[]; after: number } | null {
+  const before: string[] = [];
+  for (let i = 0; i < text.length; i++) {
+    if (text[0] === "#") return null;
+    if (text[i] === ":" && text[i + 1] !== ":") return { before, after: i + 1 };
+    before.push(text[i]!);
+  }
+  return null;
+}

@@ -243,11 +243,28 @@ export function unprovenNonNull(ts: typeof TypeScript, checker: TypeScript.TypeC
     const declaration = checker.getResolvedSignature(call)?.declaration;
     if (!declaration || !ts.isFunctionLike(declaration) || ts.isJSDocSignature(declaration)) return null;
     const body = (declaration as TypeScript.FunctionLikeDeclaration).body;
-    if (!body || !firstParty(declaration)) return null;
+    if (!body || !firstParty(declaration)) return claimOnly || !stringifyLib(declaration) ? null : stringifyReason(call, depth);
     const async = (ts.getCombinedModifierFlags(declaration as TypeScript.Declaration) & ts.ModifierFlags.Async) !== 0;
     if ((declaration as TypeScript.FunctionLikeDeclaration).asteriskToken || (async && !awaited)) return null;
     return returnsReason(body, depth, claimOnly);
   };
+
+  // The lib types `JSON.stringify` as `string`, but it returns undefined for undefined, a function or a symbol, and
+  // when its replacer returns one of those for the whole value. So its result is there only when its argument is.
+  const stringifyLib = (declaration: TypeScript.Declaration) =>
+    ts.isMethodSignature(declaration) && ts.isInterfaceDeclaration(declaration.parent) && declaration.parent.name.text === "JSON" &&
+    declaration.name.getText() === "stringify" && /[/\\]lib\.[^/\\]*\.d\.ts$/.test(declaration.getSourceFile().fileName);
+  const stringifyReason = (call: TypeScript.CallExpression, depth: number): string | null => {
+    const [value, replacer] = call.arguments;
+    if (!value || ts.isSpreadElement(value) || vanishes(typeOf(value))) return "host-api";
+    if (replacer && members(typeOf(replacer)).some((type) => type.getCallSignatures().length > 0 || (type.flags & ts.TypeFlags.Any) !== 0)) return "host-api";
+    return reason(value, depth + 1, false);
+  };
+  const members = (type: TypeScript.Type) => (type.isUnion() ? type.types : [type]);
+  const vanishes = (type: TypeScript.Type): boolean =>
+    members(checker.getBaseConstraintOfType(type) ?? type).some((member) =>
+      (member.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown | ts.TypeFlags.Undefined | ts.TypeFlags.Void | ts.TypeFlags.ESSymbolLike | ts.TypeFlags.TypeParameter)) !== 0 ||
+      member.getCallSignatures().length > 0);
 
   // True when an `await`, a `yield` or a call lies between the first read of this field in its function (the check
   // that narrowed it) and this read. Nested functions do not run here.

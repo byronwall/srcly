@@ -100,3 +100,22 @@ export async function narrowed() {
   await post();
   return diff.pr?.kind ?? before; // expect: narrowed-field boundary; narrowed-field boundary
 }
+
+// TASK-0191 break-it X2: the lib types `JSON.stringify` as `string`, but it returns undefined for undefined, a
+// function or a symbol. A value whose type holds none of those is always text.
+const codec = { stringify: (value: unknown) => String(value) };
+export function stringified<T>(row: Row, rows: Row[], i: number, maybe: Row | undefined, input: unknown, generic: T, keep: (key: string, value: unknown) => unknown) {
+  const out: string[] = [];
+  out.push(JSON.stringify(row) ?? "null"); // expect: impossible
+  out.push(JSON.stringify(row.kind, null, 2) ?? "null"); // expect: impossible
+  out.push(JSON.stringify(row, ["kind"]) ?? "null"); // expect: impossible
+  out.push(codec.stringify(input) ?? "null"); // expect: impossible
+  out.push(JSON.stringify(maybe) ?? "null"); // expect: host-api boundary
+  if (maybe) out.push(JSON.stringify(maybe) ?? "null"); // expect: impossible
+  out.push(JSON.stringify(input) ?? "null"); // expect: host-api boundary
+  out.push(JSON.stringify(generic) ?? "null"); // expect: host-api boundary
+  out.push(JSON.stringify(() => row) ?? "null"); // expect: host-api boundary
+  out.push(JSON.stringify(row, keep) ?? "null"); // expect: host-api boundary
+  out.push(JSON.stringify(rows[i]) ?? "null"); // expect: unchecked-index boundary
+  return out;
+}

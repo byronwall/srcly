@@ -36,7 +36,7 @@ describe("fileFacts", () => {
   it("effects: dropped promises, outside writes and I/O sites, with the module's top level as its own unit", () => {
     const root = example("effects-basics");
     const { result } = factsFor(root);
-    const dropped = ["fetch(url);", "fetch(url).then(() => undefined);", "fetch(url).catch();"];
+    const dropped = ["fetch(url);", "fetch(url).then(() => undefined);", "fetch(url).catch();", "store?.save();"];
     expect(lines(result, "dropped-promise", "src/cases.ts")).toEqual(linesWhere(root, "src/cases.ts", (text) => dropped.includes(text)));
     // A top-level write to the module's own state is its initialization; the same writes in a function are outside writes.
     expect(lines(result, "outside-write", "src/module-level.ts")).toEqual(linesWhere(root, "src/module-level.ts", (text) => text === "cache.set(key, value);" || text === "loaded = true;").slice(1));
