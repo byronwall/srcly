@@ -31,6 +31,7 @@ from app.services.file_classes import CLASSES, classify
 
 # A file at or above this profile score is a medium or high finding.
 QUEUE_SCORE = 0.4
+QUEUE_LABEL = f"Files ≥{QUEUE_SCORE}"  # the folder tables' column for ``queue``
 SYMBOL_KINDS = ("function", "class")
 
 
@@ -547,7 +548,7 @@ def render_markdown(payload: dict[str, Any], *, command: str = "srcly explain") 
         )
         folders = payload["folders"]
         if folders and not (len(folders) == 1 and folders[0]["path"] == scope):
-            lines += ["", "## Folders, worst first", "", "| Folder | Files | LOC | Findings | Worst | Its worst file: start at |", "| --- | ---: | ---: | ---: | ---: | --- |"]
+            lines += ["", "## Folders, worst first", "", f"| Folder | Files | LOC | {QUEUE_LABEL} | Worst | Its worst file: start at |", "| --- | ---: | ---: | ---: | ---: | --- |"]
             for f in folders:
                 w = f["worst"]
                 label = "(files here)" if f["path"] == scope else f"{f['path']}/"

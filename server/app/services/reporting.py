@@ -725,6 +725,7 @@ def render_markdown_report(
     high_count = sum(1 for finding in findings if finding["priority"] == "high")
     medium_count = sum(1 for finding in findings if finding["priority"] == "medium")
     files, functions = by_metric["file"], by_metric["function"]
+    copies = sum(len(finding["copies"]) for finding in findings)
     metric, label = files["metric"], files["label"]
     lines = [
         "# Srcly Code Quality Report",
@@ -799,7 +800,7 @@ def render_markdown_report(
             "",
             "Each folder ranks by its worst file. Drill in with `srcly explain --at <folder>`, then a file, then `file::function`.",
             "",
-            "| Folder | Files | LOC | Findings | Worst file |",
+            f"| Folder | Files | LOC | {scopes.QUEUE_LABEL} | Worst file |",
             "| --- | ---: | ---: | ---: | --- |",
             *(
                 f"| `{'(root files)' if f['path'] == '.' else f['path'] + '/'}` | {f['code_files']} | {f['loc']} | {f['queue']} "
