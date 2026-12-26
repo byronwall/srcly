@@ -5,15 +5,13 @@ import { afterEach, expect, it, vi } from "vitest";
 import { go, location, replace } from "../../navigation/store";
 import FlowsView from "./FlowsView";
 
-vi.mock("lucide-solid", () => ({
-  Search: () => null, X: () => null, ChevronRight: () => null,
-  BookOpen: () => null, Code2: () => null, GitFork: () => null,
-}));
+// Every icon draws nothing ("then" stays undefined: the mock is not a promise).
+vi.mock("lucide-solid", () => new Proxy({}, { get: (_, name) => (name === "then" ? undefined : () => null), has: () => true }));
 
 afterEach(() => { vi.unstubAllGlobals(); });
 
 function mount() {
-  const requests: { url: URL; reply: (status: number) => Promise<void> }[] = [];
+  const requests: { url: URL; reply: (status: number) => Promise<void>; send: (body: object) => Promise<void> }[] = [];
   vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
   vi.stubGlobal("fetch", (href: string) => new Promise<Response>((resolve) => {
     const url = new URL(href);
@@ -25,6 +23,10 @@ function mount() {
     };
     requests.push({
       url,
+      async send(body) {
+        resolve(Response.json(body));
+        await new Promise((done) => setTimeout(done, 0));
+      },
       async reply(status) {
         resolve(Response.json(status === 200 ? map : { detail: "Missing group" }, { status }));
         await new Promise((done) => setTimeout(done, 0));
@@ -56,6 +58,24 @@ it("ignores the first visit's 404 after returning to the same group and clears o
     expect(host.querySelector('[data-flow-group="a"]')).toBeTruthy();
     expect(requests).toHaveLength(3);
   } finally { dispose(); }
+});
+
+it("does not copy the old flow's rows under the new name while the next tree loads", async () => {
+  const { requests, dispose, host } = mount();
+  try {
+    replace({ view: "flows", repo: "/repo", fgroup: "a", fsel: "a.ts#run", fread: true });
+    await requests[0].reply(200);
+    const tree = { flow: { id: "a.ts#run", name: "run", file: "a.ts", line: 1, functions: 1, files: [["a.ts", 0]] }, rows: [] };
+    await vi.waitFor(() => expect(requests).toHaveLength(2));
+    await requests[1].send(tree);
+    const copy = () => host.querySelector<HTMLButtonElement>("[data-flow-copy-all]")!;
+    await vi.waitFor(() => expect(copy().disabled).toBe(false));
+    replace({ view: "flows", repo: "/repo", fgroup: "a", fsel: "a.ts#other", fread: true });
+    await vi.waitFor(() => expect(requests).toHaveLength(3));
+    expect(copy().disabled).toBe(true);
+    await requests[2].send({ ...tree, flow: { ...tree.flow, id: "a.ts#other", name: "other" } });
+    await vi.waitFor(() => expect(copy().disabled).toBe(false));
+  } finally { replace({ view: "flows", repo: "/repo", fread: undefined }); dispose(); }
 });
 
 it("only a mounted view's current 404 may fall back to the default group", async () => {

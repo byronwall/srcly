@@ -338,7 +338,8 @@ export default function FlowReader(props: {
 
   const copyAll = async () => {
     const s = sc();
-    if (!s) return;
+    // While the next tree loads, the name is the new flow's and the rows are the old one's.
+    if (!s || stale()) return;
     const out = await flowMarkdown({
       root: props.rootPath,
       name: label({ id: props.id, name: fl()?.name ?? props.id }),
@@ -511,7 +512,7 @@ export default function FlowReader(props: {
                 )}
               </Show>
             </div>
-            <button type="button" class="cap-weak justify-center" classList={{ "w-[212px]": !narrow(), "w-[92px]": narrow() }} disabled={!t()} onClick={() => void copyAll()} data-flow-copy-all="" data-copied={copied() ? "true" : undefined}>
+            <button type="button" class="cap-weak justify-center" classList={{ "w-[212px]": !narrow(), "w-[92px]": narrow() }} disabled={!t() || stale()} onClick={() => void copyAll()} data-flow-copy-all="" data-copied={copied() ? "true" : undefined}>
               <Show when={copied()} fallback={<><Copy size={13} /> {narrow() ? "Copy all" : "Copy as one file"}</>}>
                 {(c) => (
                   <>
