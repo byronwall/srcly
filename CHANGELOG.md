@@ -1,5 +1,30 @@
 # Changelog
 
+## [1.32.0](https://github.com/byronwall/srcly/compare/v1.31.0...v1.32.0) (2026-12-26)
+
+
+### Features
+
+* **mutate:** run only the statements a change touches ([#1239](https://github.com/byronwall/srcly/issues/1239)) ([e719d87](https://github.com/byronwall/srcly/commit/e719d878000ba0e7e649488729b0b275342e3b05))
+
+
+### Bug Fixes
+
+* **client:** stop showing stale, hidden or cleared state in the map, data flow and code views ([#1244](https://github.com/byronwall/srcly/issues/1244)) ([a806f15](https://github.com/byronwall/srcly/commit/a806f152c7a9d3859f4c9d7718046e8ff333844c))
+* correct five server faults in capabilities, deps, findings and complexity ([#1245](https://github.com/byronwall/srcly/issues/1245)) ([c85188a](https://github.com/byronwall/srcly/commit/c85188a018e5976c831568bfd378f1e322c21990))
+* **dataflow:** check again when a package link or its types change ([#1246](https://github.com/byronwall/srcly/issues/1246)) ([73fb9d5](https://github.com/byronwall/srcly/commit/73fb9d5639003550d931fd170dcf6aebb223cb9a))
+* **dataflow:** keep live JSON.stringify fallbacks and list dropped optional calls ([#1253](https://github.com/byronwall/srcly/issues/1253)) ([af50b79](https://github.com/byronwall/srcly/commit/af50b79eec826eecd2c3224e8ae9b59a10902da8))
+* **dataflow:** name the true origins and stops of awaited Python values ([#1254](https://github.com/byronwall/srcly/issues/1254)) ([33a8e72](https://github.com/byronwall/srcly/commit/33a8e72bde950ba7d0b0f358d007b333a82983fe))
+* **findings:** report a dead guard only when a check proves the value ([#1247](https://github.com/byronwall/srcly/issues/1247)) ([a99eac0](https://github.com/byronwall/srcly/commit/a99eac02131c5bc1aeafbd7d7403ef77b4c2f774))
+* **findings:** show 0 only when tsc or ESLint looked and found none ([#1252](https://github.com/byronwall/srcly/issues/1252)) ([9be90ef](https://github.com/byronwall/srcly/commit/9be90efc66678d45aa385f422a84cbb29c7a89e4))
+* **findings:** show N/A, not 0, for what was not checked ([#1249](https://github.com/byronwall/srcly/issues/1249)) ([6f17427](https://github.com/byronwall/srcly/commit/6f174274565799750eeb6c1e1770fad3f1e16823))
+* **findings:** show the open scan's own checks in the code viewer ([#1248](https://github.com/byronwall/srcly/issues/1248)) ([d775df4](https://github.com/byronwall/srcly/commit/d775df4dc47c16b95bb75fc2d47b5a63a6f18834))
+* **findings:** stop listing live files as dead ([#1238](https://github.com/byronwall/srcly/issues/1238)) ([c899599](https://github.com/byronwall/srcly/commit/c89959977e70856b90015b7fa19b2a47c0fd2eba))
+* **mutate:** count only proof that saw the undo ([#1240](https://github.com/byronwall/srcly/issues/1240)) ([d340a7a](https://github.com/byronwall/srcly/commit/d340a7a3f3d51554bb42711955a1034d367e246a))
+* **mutate:** read brackets only before the declaration on an --at line ([#1243](https://github.com/byronwall/srcly/issues/1243)) ([a720e79](https://github.com/byronwall/srcly/commit/a720e793d9dd645b6d5b5f41792ad4b2a6e8a043))
+* **report:** stop wrong and misread numbers in report, explain and compare ([#1250](https://github.com/byronwall/srcly/issues/1250)) ([71d320e](https://github.com/byronwall/srcly/commit/71d320ed19c4cb40a56580d3287517d40e67f1b2))
+* **symbols:** stop guessing a known object's method, and list wrapped components in Flows ([#1251](https://github.com/byronwall/srcly/issues/1251)) ([00dc68e](https://github.com/byronwall/srcly/commit/00dc68edfc93e23d12417a19ee5ac2dc0115dbb6))
+
 ## [1.31.0](https://github.com/byronwall/srcly/compare/v1.30.0...v1.31.0) (2026-12-24)
 
 
