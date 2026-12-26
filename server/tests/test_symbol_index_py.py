@@ -265,6 +265,77 @@ def test_a_call_on_a_functions_result_uses_the_class_its_return_annotation_names
     }
 
 
+def test_a_call_and_a_module_variable_have_the_class_that_the_function_returns(tmp_path: Path):
+    write(tmp_path, "pkg/__init__.py", "from .run import manager, settings\n")
+    write(
+        tmp_path,
+        "pkg/run.py",
+        "\n".join(
+            [
+                "class Clock:",
+                "    def tick(self): pass",
+                "class Settings:",
+                "    clock: Clock",
+                "    SECRET = 1",
+                "    def load(self): pass",
+                "def get_settings() -> Settings: pass",
+                "def unsaid(): pass",
+                "settings = get_settings()",
+                "manager = Settings()",
+                "def inside(): return settings.SECRET",
+            ]
+        ),
+    )
+    # The `drop` that a guess by name finds.
+    write(tmp_path, "far.py", "class Far:\n    def drop(self): pass\n")
+    bodies = {
+        "through_module": "x = run.get_settings()\n    x.load()\n    x.SECRET\n    x.clock.tick()\n    x.drop()",
+        "direct": "get_settings().load()\n    get_settings().SECRET\n    run.get_settings().clock.tick()\n    get_settings().drop()",
+        "variable": "settings.load()\n    settings.SECRET\n    settings.clock.tick()",
+        "through_package": "pkg.manager.load()\n    pkg.manager.SECRET\n    pkg.settings.clock.tick()",
+        "own_variable": "local.load()\n    local.SECRET\n    local.clock.tick()",
+        "constructed": "Settings().load()\n    run.Settings().SECRET\n    Settings().clock.tick()",
+    }
+    unknown = {
+        "unsaid_result": "x = run.unsaid()\n    x.SECRET\n    x.drop()",
+        "unsaid_direct": "run.unsaid().SECRET\n    run.unsaid().drop()",
+        "other_value": "x = run.get_settings()\n    if a: x = a.b()\n    x.SECRET\n    x.drop()",
+        "called_variable": "x = settings()\n    x.SECRET\n    settings().SECRET\n    settings().drop()",
+    }
+    write(
+        tmp_path,
+        "use.py",
+        "\n".join(["import pkg", "from pkg import run, settings", "from pkg.run import get_settings, Settings", "local = run.get_settings()", *[f"def {name}(a):\n    {body}" for name, body in {**bodies, **unknown}.items()]]),
+    )
+    r = refs(build_symbol_index(tmp_path, use_cache=False))
+    for member in ("Settings.load", "Settings.SECRET", "Clock.tick"):
+        assert {s for s, _k, t, how in r if t == f"pkg/run.py#{member}" and how == "typed"} == {f"use.py#{name}" for name in bodies} | ({"pkg/run.py#inside"} if member == "Settings.SECRET" else set())
+    # The class is known and has no `drop`; without a class, `drop` stays a guess.
+    assert {s for s, _k, t, how in r if t == "far.py#Far.drop" and how == "name"} == {f"use.py#{name}" for name in unknown}
+    # The variable itself is used too: without that, it looks like code to delete.
+    for variable, users in {
+        "pkg/run.py#settings": {"pkg/run.py#inside", "use.py#variable", "use.py#through_package", "use.py#called_variable"},
+        "pkg/run.py#manager": {"use.py#through_package"},
+        "use.py#local": {"use.py#own_variable"},
+    }.items():
+        assert {s for s, _k, t, how in r if t == variable and how == "exact"} == users
+
+
+def test_a_package_name_is_the_submodule_only_when_its_init_does_not_bind_it(tmp_path: Path):
+    write(tmp_path, "pkg/__init__.py", "from .same import same\nfrom . import plain\nfrom .starred import *\nfrom .deep import inner\nfrom .gone import gone\n")
+    write(tmp_path, "pkg/deep/__init__.py", "from .inner import inner\n")
+    for name in ("same", "plain", "starred", "deep/inner", "unbound"):
+        write(tmp_path, f"pkg/{name}.py", f"def {name.rpartition('/')[2]}(): pass\n")
+    write(tmp_path, "pkg/gone.py", "import sys\n")
+    names = ("same", "starred", "inner")
+    write(tmp_path, "direct.py", "from pkg import same, starred, inner, plain, unbound, gone\ndef f():\n    same()\n    starred()\n    inner()\n    plain.plain()\n    unbound.unbound()\n    gone.sys\n    return gone\n")
+    write(tmp_path, "dotted.py", "import pkg\nfrom pkg.same import same as own\ndef f():\n    own()\n    pkg.starred()\n    pkg.deep.inner()\n    pkg.plain.plain()\n    pkg.unbound.unbound()\n")
+    r = refs(build_symbol_index(tmp_path, use_cache=False))
+    called = {f"pkg/{'deep/' if n == 'inner' else ''}{n}.py#{n}" for n in (*names, "plain", "unbound")}
+    assert {t for s, k, t, _how in r if s == "dotted.py#f"} == called
+    assert {t for s, k, t, _how in r if s == "direct.py#f"} == called | {"pkg/gone.py"}
+
+
 def test_a_member_declared_for_the_type_checker_only_leads_to_the_one_that_runs(tmp_path: Path):
     write(
         tmp_path,
