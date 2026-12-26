@@ -213,6 +213,9 @@ def test_a_rebuilt_package_makes_the_saved_result_old_and_a_scan_checks_it_again
     link.unlink()
     link.mkdir()  # a plain install in place of the link: no tsconfig in it
     assert checks.saved.declaration_stamps(engine, tmp_path, 0.0)[str(link)] == []
+    # The Program is older than its files: no stamp of now is what it read.
+    old = SimpleNamespace(get=lambda root: SimpleNamespace(request=lambda *a, **k: {"stale": True, "declarations": [str(types)]}))
+    assert not checks.saved.inputs.unchanged(checks.saved.declaration_stamps(old, tmp_path, 2e9))
     link.rmdir()
     link.symlink_to(tmp_path / "node_modules" / "dep2")
     assert facts.snapshot(tmp_path, "f1").reason.startswith("Checked on older source")
