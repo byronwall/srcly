@@ -179,3 +179,33 @@ def test_formatter_evidence_is_scoped_to_each_package_and_absence_is_only_advice
     got = status()
     assert got["md"]["status"] == "incomplete" and got["solo"]["status"] == "found"
     assert "org/repo/.github/workflows/fmt.yml@main" in got["md"]["unread"][0]
+
+
+def test_tshy_output_maps_to_src_and_a_tsconfig_exclude_is_not_published(tmp_path: Path):
+    """PR #1194 findings: tshy writes dist/esm from src with no tsconfig to say so; `exclude` keeps tests out of `*`."""
+    root = tmp_path.resolve()
+    (root / ".git").mkdir()
+    write(root, "package.json", json.dumps({"name": "repo", "private": True, "workspaces": ["packages/*"]}))
+    tshy = {
+        "name": "tshy-lib",
+        "tshy": {"esmDialects": ["browser"], "commonjsDialects": ["webpack"]},
+        "exports": {"./esm": "./dist/esm/index.js", "./cjs": "./dist/commonjs/index.js", "./browser": "./dist/browser/index.js", "./webpack": "./dist/webpack/index.js"},
+    }
+    write(root, "packages/tshy/package.json", json.dumps(tshy))
+    write(root, "packages/tshy/src/index.ts", "export const x = 1;\n")
+    write(root, "packages/star/package.json", json.dumps({"name": "star", "exports": {"./*": "./dist/*.js"}}))
+    write(root, "packages/star/tsconfig.json", '{ "compilerOptions": { "outDir": "dist", "rootDir": "src" }, "exclude": ["**/*.test.ts", "src/tests"] }\n')
+    # `exclude` in a base config counts, from the base's own folder.
+    write(root, "tsconfig.base.json", '{ "exclude": ["**/*.test.ts", "**/tests"] }\n')
+    write(root, "packages/based/package.json", json.dumps({"name": "based", "exports": {"./*": "./dist/*.js"}}))
+    write(root, "packages/based/tsconfig.json", '{ "extends": "../../tsconfig.base.json", "compilerOptions": { "outDir": "dist", "rootDir": "src" } }\n')
+    for package in ("star", "based"):
+        for name in ("a", "a.test", "tests/b", "mytests/c"):
+            write(root, f"packages/{package}/src/{name}.ts", "export const x = 1;\n")
+
+    found = {p.path: p for p in packages.find_packages(root)}
+    assert [(e.key, e.source, e.via) for e in found["packages/tshy"].entries] == [
+        (key, "packages/tshy/src/index.ts", "package.json tshy") for key in ("./esm", "./cjs", "./browser", "./webpack")
+    ]
+    for package in ("star", "based"):
+        assert [e.key for e in found[f"packages/{package}"].entries] == ["./a", "./mytests/c"]

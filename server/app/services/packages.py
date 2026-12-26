@@ -178,12 +178,12 @@ def _glob_regex(pattern: str) -> re.Pattern:
     out = ""
     i = 0
     while i < len(pattern):
-        if pattern.startswith("**", i):
+        if pattern.startswith("**/", i):
+            out += "(?:.*/)?"
+            i += 3
+        elif pattern.startswith("**", i):
             out += ".*"
             i += 2
-            if pattern.startswith("/", i):
-                out += "/?"
-                i += 1
         elif pattern[i] == "*":
             out += "[^/]*"
             i += 1
@@ -576,9 +576,9 @@ def _tsup_config_builds(folder: Path, manifest: dict) -> list[_Build]:
     return builds
 
 
-def _tsconfig_dirs(folder: Path, repo: Path) -> list[tuple[str, str, str, str]]:
+def _tsconfig_dirs(folder: Path, repo: Path) -> list[tuple[str, str, str, str, Optional[re.Pattern]]]:
     """
-    (output folder, rootDir, config name, ``outDir`` or ``declarationDir``) of each tsconfig that writes into the
+    (output folder, rootDir, config name, ``outDir`` or ``declarationDir``, ``exclude`` as a regex of absolute paths) of each tsconfig that writes into the
     package, relative to the package: its own configs, and a config above it up to the repository root whose
     output folder is inside it (``declarationDir: "packages/editor/dist/types"`` at the root, Draftably). A
     ``declarationDir`` holds declarations only. rootDir may be above the package (``../..``).
@@ -590,6 +590,7 @@ def _tsconfig_dirs(folder: Path, repo: Path) -> list[tuple[str, str, str, str]]:
         home = config.parent
         options: dict[str, Any] = {}
         include: list = []
+        exclude: Optional[list] = None
         current, seen = config, set()
         # Options a local base sets count, nearest file first; a package base (`@repo/config`) is not read.
         while current and current not in seen and current.is_file():
@@ -605,6 +606,8 @@ def _tsconfig_dirs(folder: Path, repo: Path) -> list[tuple[str, str, str, str]]:
                     options[key] = (current.parent / value).resolve()
             if not include and isinstance(data.get("include"), list):
                 include = [current.parent / str(i) for i in data["include"]]
+            if exclude is None and isinstance(data.get("exclude"), list):
+                exclude = [os.path.normpath(current.parent.resolve() / str(e)) for e in data["exclude"]]
             ext = data.get("extends")
             current = (current.parent / ext).resolve() if isinstance(ext, str) and ext.startswith(".") else None
             if current is not None and current.suffix != ".json":
@@ -622,9 +625,11 @@ def _tsconfig_dirs(folder: Path, repo: Path) -> list[tuple[str, str, str, str]]:
         if root_dir is None:
             continue
         name = config.name if own else config.relative_to(repo).as_posix()
+        # A pattern that names a folder excludes all below it.
+        skip = re.compile("|".join(f"(?:{_glob_regex(e).pattern}(?:/.*)?)" for e in exclude)) if exclude else None
         for key, path in dirs:
             try:
-                out.append((Path(os.path.relpath(path, folder)).as_posix(), Path(os.path.relpath(root_dir, folder)).as_posix(), name, key))
+                out.append((Path(os.path.relpath(path, folder)).as_posix(), Path(os.path.relpath(root_dir, folder)).as_posix(), name, key, skip))
             except ValueError:
                 continue
     return out
@@ -657,7 +662,11 @@ class _Mapper:
         self.folder = folder
         self.builds = _tsup_builds(folder, manifest)
         self.tsconfigs = _tsconfig_dirs(folder, repo)
-        self.out_dirs = [b.out_dir for b in self.builds] + [o for o, _, _, _ in self.tsconfigs]
+        if isinstance(tshy := manifest.get("tshy"), dict):
+            # tshy writes each dialect from `src/`, and no tsconfig says so.
+            dialects = ["esm", "commonjs", *(d for key in ("esmDialects", "commonjsDialects") for d in tshy.get(key) or [])]
+            self.tsconfigs += [(f"dist/{d}", "src", "package.json", "tshy", None) for d in dialects]
+        self.out_dirs = [b.out_dir for b in self.builds] + [t[0] for t in self.tsconfigs]
 
     def rel(self, file: str) -> str:
         return ((self.folder / file).resolve().relative_to(self.repo.resolve())).as_posix() if (self.folder / file).exists() else (Path(os.path.relpath(self.folder, self.repo)) / file).as_posix()
@@ -677,7 +686,7 @@ class _Mapper:
             ignored = False
         return not ignored
 
-    def _tsc_dirs(self, rel: str, dts: bool) -> list[tuple[str, str, str, str]]:
+    def _tsc_dirs(self, rel: str, dts: bool) -> list[tuple[str, str, str, str, Optional[re.Pattern]]]:
         """
         The tsconfig output folders that may build ``rel``: none inside a tsup outDir, where tsup (or a script
         that overrides ``--outDir``) writes, and a ``declarationDir`` only for a declaration file.
@@ -694,11 +703,13 @@ class _Mapper:
         built: set[str] = set()
         for b in self.builds:
             built |= {f"{b.out_dir}/{name}{ext}" for name in b.names}
-        for out_dir, root_dir, _, _ in self._tsc_dirs(rel.split("*")[0].rstrip("/"), ext.startswith(".d.")):
+        for out_dir, root_dir, _, _, skip in self._tsc_dirs(rel.split("*")[0].rstrip("/"), ext.startswith(".d.")):
             base = self.folder / root_dir
             if base.is_dir():
                 for path in base.rglob("*"):
                     if path.suffix in SOURCE_EXTS and not path.name.endswith(".d.ts") and "node_modules" not in path.parts:
+                        if skip and skip.fullmatch(path.resolve().as_posix().lstrip("/")):
+                            continue
                         built.add(f"{out_dir}/{path.relative_to(base).with_suffix('').as_posix()}{ext}")
         if not any(_under(rel, d) is not None for d in self.out_dirs):
             # A pattern over source files (`./src/*.ts`).
@@ -722,7 +733,7 @@ class _Mapper:
                 continue
             if name in b.names and (self.folder / b.names[name]).is_file():
                 return self.rel(b.names[name]), b.via, ""
-        for out_dir, root_dir, config, key in self._tsc_dirs(rel, rel.endswith((".d.ts", ".d.mts", ".d.cts"))):
+        for out_dir, root_dir, config, key, _ in self._tsc_dirs(rel, rel.endswith((".d.ts", ".d.mts", ".d.cts"))):
             name = _under(stem, out_dir)
             if name is None:
                 continue
