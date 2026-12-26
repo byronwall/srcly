@@ -58,6 +58,7 @@ def test_reachability_follows_imports_and_config_strings(tmp_path: Path) -> None
 
 def test_no_entries_means_not_analyzed(tmp_path: Path) -> None:
     _write(tmp_path / "lib" / "a.ts", "export const a = 1;\n")
+    _write(tmp_path / "lib" / "A.vue", '<script>\nimport { b } from "~lib/b";\n</script>\n')
     assert analyze(tmp_path) is None
 
 
@@ -394,6 +395,12 @@ def test_a_published_library_keeps_its_api_through_its_build_config(tmp_path: Pa
     for name in ("index", "utils", "hooks/use", "panel", "flat/a", "deep/b", "dead"):
         _write(formats / "src" / f"{name}.ts", f"export const {name.split('/')[-1]} = 1;\n")
 
+    # A package with no `src/` (`tldts-core`): its outputs come from the files beside its package.json.
+    flat = root / "packages" / "flat"
+    _write(flat / "package.json", '{"name": "flat", "main": "dist/cjs/index.js", "module": "dist/es6/index.js", "exports": {"./panel": "./dist/panel/util.js"}}')
+    _write(flat / "index.ts", "export const flat = 1;\n")
+    _write(flat / "util.ts", "export const util = 1;\n")
+
     # A package with no source of its own, built from the shared `src/`: its declarations mirror that tree.
     _write(root / "packages" / "runtime" / "package.json", '{"name": "runtime", "exports": {"./host": {"types": "./dist/types/src/runtime/host.d.ts"}}}')
     _write(root / "src" / "runtime" / "host.ts", 'export type EventName = "open";\nexport function on(name: EventName) { return name; }\n')
@@ -410,6 +417,7 @@ def test_a_published_library_keeps_its_api_through_its_build_config(tmp_path: Pa
         ("packages/lib/src/lib/dsl.ts", "unused-export", 2),
         ("packages/lib/src/lib/dead.ts", "unreachable-file", 1),
         ("packages/formats/src/dead.ts", "unreachable-file", 1),
+        ("packages/flat/util.ts", "unreachable-file", 1),
     }
 
 
@@ -739,3 +747,42 @@ def test_a_worker_started_in_another_folder_and_a_rebuilt_ignored_page_are_follo
         got = {Path(f.path).relative_to(root).as_posix() for f in analyze(root) if f.rule == "unreachable-file"}
     assert got == {"jobs/idle.mjs"}
     assert root / "dist" / "preview.html" in stamps
+    # #1232: the set of pages is an input too. A page Git ignores is in no scan fingerprint, so only its stamp shows it.
+    _write(root / "dist" / "notes.txt", "x\n")
+    assert inputs.unchanged(stamps)
+    _write(root / "dist" / "site" / "new.html", '<script src="/jobs/idle.mjs"></script>\n')
+    assert not inputs.unchanged(stamps)
+    assert analyze(root) == []
+
+
+def test_a_file_only_a_component_file_imports_is_used(tmp_path: Path) -> None:
+    """#1237: the finding deletes the file, so every way an Astro, Svelte or Vue file loads a module counts."""
+    root = tmp_path.resolve()
+    _write(root / "package.json", '{"name": "app"}')
+    # Vue: the script can follow the template, an attribute can hold code, and a `lang="tsx"` script is read as text.
+    _write(root / "src" / "App.vue", '<template>\n  <b @click="open = true">{{ fmt(1) }}</b>\n</template>\n<script setup lang="ts">import { fmt } from "./fmt"</script>\n<script>import "./setup"</script>\n')
+    _write(root / "src" / "Work.vue", '<script setup>\nnew Worker(new URL("./worker.ts", import.meta.url));\n// import "./old";\n</script>\n')
+    _write(root / "src" / "Cell.vue", '<script lang="tsx">\nimport { cell } from "@/cell";\nexport default () => <b>{cell}</b>;\n</script>\n')
+    _write(root / "src" / "Ext.vue", '<template><i /></template>\n<script src="./ext.ts"></script>\n')
+    _write(root / "src" / "Page.astro", '---\nimport { title } from "./title";\n---\n<h1>{title}</h1>\n<script>import { boot } from "./boot"; boot();</script>\n')
+    # A tool loads `.eslintrc.cjs` by name. Component files alone would be no app.
+    _write(root / ".eslintrc.cjs", "module.exports = {};\n")
+    # Svelte: `$lib` is SvelteKit's own alias; the tsconfig that sets it is generated. Vue's `@` can be in a jsconfig.
+    _write(root / "src" / "Panel.svelte", '<script lang="ts">\n  import { rows } from "$lib/rows";\n</script>\n{#await import("./lazy") then m}{m.lazy(rows)}{/await}\n')
+    _write(root / "src" / "lib" / "rows.ts", 'export { rows } from "$lib/data";\n')
+    _write(root / "src" / "lib" / "data.ts", "export const rows = 1;\n")
+    # A component on a test path is a test: what only it imports is test-only.
+    _write(root / "tests" / "Harness.vue", '<script setup>\nimport { probe } from "../src/fmt";\n</script>\n')
+    _write(root / "src" / "fmt.ts", "export const fmt = 1;\nexport const probe = 2;\nexport const spare = 3;\n")
+    for name in ("setup", "worker", "cell", "ext", "title", "boot", "lazy", "old", "dead"):
+        _write(root / "src" / f"{name}.ts", f"export const {name} = 1;\n")
+
+    got = {(Path(f.path).relative_to(root).as_posix(), f.rule, f.line) for f in analyze(root)}
+
+    assert got == {
+        ("src/old.ts", "unreachable-file", 1),
+        ("src/dead.ts", "unreachable-file", 1),
+        ("src/fmt.ts", "test-only-export", 2),
+        ("src/fmt.ts", "unused-export", 3),
+        ("src/setup.ts", "unused-export", 1),
+    }

@@ -23,6 +23,8 @@ and ``export *``), so two exports that share a name never mix.
 Entries, with no configuration:
 
 - test files and ``*.bench.*`` files;
+- every ``.astro``, ``.svelte`` and ``.vue`` file (a test entry on a test path). srcly never judges one, so
+  a file that only an unused component imports counts as used;
 - route files (any file under a ``routes`` or ``pages`` folder) and
   ``src/{app,main,index,entry-*,middleware}.*`` beside a ``package.json``;
 - in a Next.js package (one with a ``next.config.*`` file or ``next`` in its
@@ -33,7 +35,7 @@ Entries, with no configuration:
   ``src/``;
 - files directly in a ``scripts`` or ``bin`` folder beside a ``package.json``
   (run by hand or by another program);
-- every ``*.config.*`` file, and each string in it, in a JSON file it
+- every ``*.config.*`` and ``.*rc.*`` file (``.eslintrc.cjs``), and each string in it, in a JSON file it
   imports, or in a package's
   ``.*rc*`` files that names a source file (``"./src/ws/jobs.ts"`` in a Vite
   route table, a Vitest alias target, an oxlint JS plugin);
@@ -86,6 +88,7 @@ from app.services.deps.typescript_deps import _JSON_IMPORT, TS_EXTENSIONS, TsFil
 from app.services.findings import confidence
 from app.services.findings.model import Finding
 from app.services.findings.tools import Tool, ToolTimeout, timeout_for
+from app.services.typescript.template_regions import REGION_SCANNERS
 
 RULES = ("unreachable-file", "unused-export", "export-used-in-file-only", "test-only-export")
 
@@ -103,7 +106,7 @@ _RUN_DIRS = {"scripts", "bin"}
 _DATA_DIRS = {"examples", "fixtures", "__fixtures__"}
 _NEW_URL = re.compile(r"""new\s+URL\(\s*["'`]([^"'`]+)["'`]\s*,\s*import\.meta\.url""")
 _SRC_ENTRY = re.compile(r"^(app|main|index|middleware|entry-[\w-]+)\.[cm]?[jt]sx?$")
-_CONFIG = re.compile(r"\.config\.[cm]?[jt]s$")
+_CONFIG = re.compile(r"(?:\.config|^\..*rc)\.[cm]?[jt]s$")
 _STRING = re.compile(r"""["'`]([^"'`\s]+\.[cm]?[jt]sx?)["'`]|["'`](\.{1,2}/[^"'`\s]+)["'`]""")
 # The `files` of a script-injection call (`chrome.scripting.executeScript({ files: [...] })`), not of any object.
 _INJECTORS = {"executeScript", "insertCSS", "registerContentScripts"}
@@ -124,6 +127,9 @@ _SSR_LOAD = re.compile(r"""ssrLoadModule\(\s*["'`]([^"'`]+)["'`]""")
 _PATH_TOKEN = re.compile(r"[\w@.-]+(?:/[\w@.\[\]-]+)+")
 _WORD = re.compile(r""""[^"]*"|'[^']*'|`[^`]*`|\S+""")
 _IDENT = frozenset({"identifier", "type_identifier", "shorthand_property_identifier"})
+# Import aliases of SvelteKit, Nuxt and Vue projects: folders from the package. The config that sets them can be one
+# srcly does not read: a generated tsconfig Git ignores (`.svelte-kit/`, `.nuxt/`), a jsconfig or the Vite config.
+_ALIASES = {"$lib": ("src/lib",), "@": ("src", "app", "."), "~": ("src", "app", "."), "@@": (".",), "~~": (".",)}
 
 
 def _rel(path: Path, root: Path) -> str:
@@ -139,13 +145,13 @@ def _sample_data(rel: str) -> bool:
 
 
 class Graph:
-    """Files, their import edges, and which files use each declared export."""
+    """Files, their import edges, and which files use each declared export. ``components`` (``.vue`` ...) only import."""
 
-    def __init__(self, root: Path, files: list[Path], deadline: float = float("inf")) -> None:
+    def __init__(self, root: Path, files: list[Path], deadline: float = float("inf"), components: Iterable[Path] = ()) -> None:
         self.root = root
         self.files = set(files)
         self.infos: dict[Path, TsFileInfo] = {}
-        for f in files:
+        for f in [*files, *components]:
             if time.monotonic() > deadline:
                 raise ToolTimeout("while parsing")
             try:
@@ -157,6 +163,7 @@ class Graph:
         self.vite_roots = _vite_roots(self)
         """Folders a Vite dev server or build serves: each package folder, and each ``root`` its configs or scripts name."""
         self._resolved: dict[tuple[Path, str], Optional[Path]] = {}
+        self.has_components = any(f.suffix in REGION_SCANNERS for f in self.infos)
         self.edges: dict[Path, set[Path]] = {f: set() for f in self.infos}
         # (declaring file, the name it exports) -> files that import it. The public name, not the local
         # binding: `export { a, a as spare }` has two exports, and an importer of `a` uses only one (#688).
@@ -174,8 +181,16 @@ class Graph:
     def resolve(self, spec: str, from_file: Path) -> Optional[Path]:
         key = (from_file, spec)
         if key not in self._resolved:
-            self._resolved[key] = self.resolver.resolve(spec, from_file)
+            self._resolved[key] = self.resolver.resolve(spec, from_file) or self._alias(spec, from_file)
         return self._resolved[key]
+
+    def _alias(self, spec: str, from_file: Path) -> Optional[Path]:
+        """The file an unresolved ``_ALIASES`` import names, in a project with component files: from the nearest package that has it."""
+        head, _, tail = spec.partition("/")
+        if not self.has_components or not tail:
+            return None
+        tries = (d / folder / tail for d in from_file.parents if d == self.root or d in self.resolver.packages for folder in _ALIASES.get(head, ()))
+        return next((hit for t in tries if (hit := self.resolver._try_module(t)) is not None), None)
 
     def definer(self, file: Path, name: str, seen: Optional[set] = None, depth: int = 0) -> Optional[tuple[Path, str]]:
         """
@@ -399,14 +414,7 @@ def _extension_entries(folder: Path, graph: Graph) -> set[Path]:
 
 def _html_files(folder: Path) -> dict[str, Path]:
     """The ``.html`` pages under ``folder`` by path from it, outside ``node_modules`` and hidden folders."""
-    out: dict[str, Path] = {}
-    for top, dirs, files in os.walk(folder):
-        dirs[:] = [d for d in dirs if d != "node_modules" and not d.startswith(".")]
-        for name in files:
-            if name.endswith((".html", ".htm")):
-                path = Path(top) / name
-                out[path.relative_to(folder).as_posix()] = path
-    return out
+    return {path.relative_to(folder).as_posix(): path for path in inputs.html_pages(folder)}
 
 
 _VITE_CONFIG = re.compile(r"^vite(?:st)?(?:\.[\w-]+)?\.config\.[cm]?[jt]s$")
@@ -461,6 +469,7 @@ def _static_pages(graph: Graph) -> set[Path]:
     source of a build output. A ``/`` path is from the page's own folder or its package.
     """
     out: set[Path] = set()
+    inputs.note(graph.root / inputs.PAGES)  # a page added later can be one Git ignores, too
     for rel, page in _html_files(graph.root).items():
         if _sample_data(rel) or is_test_path(rel):
             continue
@@ -960,7 +969,7 @@ def find_entries(graph: Graph, extra_globs: Iterable[str] = ()) -> tuple[set[Pat
         rel = _rel(f, root)
         if is_test_path(rel) or _BENCH.search(f.name):
             tests.add(f)
-        elif _ROUTE_DIRS & set(rel.split("/")[:-1]) or _CONFIG.search(f.name):
+        elif f.suffix in REGION_SCANNERS or _ROUTE_DIRS & set(rel.split("/")[:-1]) or _CONFIG.search(f.name):
             prod.add(f)
         elif f.parent.name == "src" and _SRC_ENTRY.match(f.name) and (f.parent.parent / "package.json").is_file():
             prod.add(f)
@@ -1275,9 +1284,10 @@ def analyze(root: Path, files: Optional[list[Path]] = None, tool_id: str = "srcl
         return [f for f in found if folder in Path(f.path).parents and (keep is None or Path(f.path) in keep)]
     files = files if files is not None else walk_source_files(root, TS_EXTENSIONS)
     files = [f for f in files if not _sample_data(_rel(f, root)) and not re.search(r"\.d\.[cm]?ts$", f.name)]
-    graph = Graph(root, files, deadline)
+    graph = Graph(root, files, deadline, walk_source_files(root, set(REGION_SCANNERS)))
     prod, tests = find_entries(graph, config_entries(root))
-    if not prod:
+    # Component files alone are no app: a feature folder copied out of its project has lost what its imports resolve by.
+    if all(f.suffix in REGION_SCANNERS for f in prod):
         return None
     from_prod = graph.reach(prod)
     from_any = from_prod | graph.reach(tests)
