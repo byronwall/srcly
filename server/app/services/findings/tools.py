@@ -253,9 +253,11 @@ _stopped = False
 
 def start_worker(env: dict[str, str]) -> None:
     """Set up a worker process: the caller's environment (the fork server keeps an old one), and a stop
-    (``terminate``) that takes the running tool's process group along."""
+    (``terminate``) that takes along the running tool's process group and the worker's own, which its helpers share."""
     os.environ.clear()
     os.environ.update(env)
+    if hasattr(os, "setpgrp"):
+        os.setpgrp()
     signal.signal(signal.SIGTERM, _stop_worker)
 
 
@@ -266,6 +268,8 @@ def _stop_worker(*_) -> None:
         return  # `run_process` ends the worker as soon as it knows the group to kill
     if _running is not None:
         _kill_group(_running)
+    if hasattr(os, "killpg"):
+        os.killpg(os.getpgrp(), signal.SIGKILL)
     os._exit(1)
 
 
