@@ -6,6 +6,7 @@ import re
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 
 from app.main import app
@@ -102,6 +103,33 @@ def test_overlaid_result_is_compact_and_round_trips(tmp_path: Path) -> None:
     assert expanded.children[0].metrics.loc == 3
     # The cached full tree is untouched.
     assert json.loads(job.result_json())["children"][0]["path"] == str(tmp_path / "a.py")
+
+
+@pytest.mark.parametrize("read_bytes", [1, 97, 1 << 20])
+def test_a_page_holds_the_scan_scopes_wherever_the_read_is_cut(monkeypatch, tmp_path: Path, read_bytes: int) -> None:
+    """Names that hold the marks ``build`` cuts and joins the JSON at stay names."""
+    monkeypatch.setattr(page_tree, "_READ_BYTES", read_bytes)
+    root = str(tmp_path)
+    inner = _node('{"scopes of":0}', "function", f"{root}/é/a.ts::x::y", metrics=Metrics(complexity=0))
+    marked = _node('{"name":"b","type":"file","path":"', "function", f"{root}/é/a.ts::x", [inner], kind="function")
+    first = _node("a.ts", "file", f"{root}/é/a.ts", [marked, _node("日本 🎉", "function", "/elsewhere", kind="class")])
+    empty = _node('b"type":"folder".py', "file", f"{root}/é/b.py")
+    last = _node("c.py", "file", f"{root}/c.py", [_node("run", "function", f"{root}/c.py::run", start_line=3)])
+    tree = _node("root", "folder", root, [_node("é", "folder", f"{root}/é", [first, empty]), last, _node("none", "folder", f"{root}/none")])
+    job = scan_jobs.ScanJob(root_path=tmp_path, phase="complete", packed=cache.pack(serialize_tree(tree)))
+
+    page = json.loads(job.result_json_overlaid())
+
+    def scanned(node: dict) -> dict:
+        # On files and folders the overlays say why their own metrics are N/A; all else is the scan's.
+        metrics = {k: v for k, v in node["metrics"].items() if k != "na_reasons"}
+        return {**node, "metrics": metrics, **({"children": [scanned(c) for c in node["children"]]} if "children" in node else {})}
+
+    scan = page_tree.compact_tree(json.loads(serialize_tree(tree)))
+    assert scanned({k: page[k] for k in scan}) == scan
+    assert "na_reasons" not in page["children"][0]["children"][0]["children"][0]["metrics"], "no scope gets an overlay"
+    assert len(page_tree._without_scopes(job.packed)[1]) == 2, "both files' scopes stay text while the values are laid over: that keeps the peak low"
+    assert job.file_paths() == {first.path, empty.path, last.path}
 
 
 def test_result_routes_gzip_when_accepted(monkeypatch, tmp_path: Path) -> None:

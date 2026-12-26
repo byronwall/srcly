@@ -38,7 +38,7 @@ TERMINAL_PHASES: frozenset[str] = frozenset({"complete", "failed", "cancelled"})
 MAX_FINISHED_JOBS = 4
 # A tree whose gzipped JSON is larger than this gets its page built in a child process.
 CHILD_PAGE_BYTES = 1_000_000
-# One such child at a time: each can take 2 GB for a few seconds.
+# One such child at a time: each takes up to about 200 MB and a processor for a few seconds.
 _child_page = threading.Lock()
 # Far above the 3 s of a 156 MB tree: a child that hangs must not hold back every later page.
 PAGE_TIMEOUT_SECONDS = 300.0

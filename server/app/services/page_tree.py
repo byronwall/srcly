@@ -2,19 +2,22 @@
 The tree the browser gets: a scan's JSON with Git activity, findings and data-flow metrics laid
 over it, compact (``compact_tree``) and gzipped.
 
-``build`` reads the whole tree into Python objects, about 14 times the size of its JSON. After a
-big one the process keeps much of that memory, so ``ScanJob`` runs ``build_in_child`` in a process
-that exits. This module imports only what that child needs.
+As Python objects a whole tree takes about 14 times the size of its JSON, so ``build`` holds the
+scopes of one file at a time. What it still needs would stay in the server after a big page, so
+``ScanJob`` runs ``build_in_child`` in a process that exits. This module imports only what that
+child needs.
 """
 
 from __future__ import annotations
 
 import gc
 import gzip
+import io
 import json
+import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Iterator, Optional
 
 from pydantic import BaseModel
 from pydantic_core import PydanticUndefined
@@ -124,10 +127,54 @@ class PageInputs:
     """The data-flow check's snapshot."""
 
 
+# Two marks in JSON text. A quote inside a string is escaped, so neither is ever part of a name.
+_FILE_OR_FOLDER = re.compile(rb'"type":"(file|folder)"')
+_SCOPES = re.compile(r'\{"scopes of":(\d+)\}')
+_READ_BYTES = 1 << 20
+_encode = json.JSONEncoder(separators=(",", ":")).encode
+
+
+def _pieces(packed: bytes) -> Iterator[bytes]:
+    """The scan's JSON cut where each file's or folder's node starts. Only a file's piece holds its whole node."""
+    held = b""
+    with gzip.GzipFile(fileobj=io.BytesIO(packed)) as text:
+        while read := text.read(_READ_BYTES):
+            held += read
+            at = 0
+            for mark in _FILE_OR_FOLDER.finditer(held):
+                start = held.rfind(b'{"name":', 0, mark.start())
+                if start > at:
+                    yield held[at:start]
+                    at = start
+            held = held[at:]
+    yield held
+
+
+def _without_scopes(packed: bytes) -> tuple[dict[str, Any], list[bytes]]:
+    """
+    The scan's tree of folders and files, and each file's scopes as compact JSON. ``{"scopes of": n}`` is the only
+    child of the file that item ``n`` belongs to. The overlays set values on folders and files only, never on a scope.
+    """
+    decode = json.JSONDecoder().raw_decode
+    tree: list[str] = []
+    scopes: list[bytes] = []
+    for piece in _pieces(packed):
+        text = piece.decode()
+        if _FILE_OR_FOLDER.search(piece)[1] == b"file":
+            node, end = decode(text)
+            if node["children"]:
+                compact_tree({"type": "file", "path": node["path"], "children": node["children"]})
+                scopes.append(_encode(node["children"])[1:-1].encode())
+                node["children"] = [{"scopes of": len(scopes) - 1}]
+            text = _encode(node) + text[end:]
+        tree.append(text)
+    return json.loads("".join(tree)), scopes
+
+
 def build(inputs: PageInputs) -> tuple[bytes, frozenset[str]]:
     """The page's tree as gzipped JSON, and the paths of the files in it."""
     checks, facts, state = inputs.checks, inputs.facts, inputs.state
-    tree = json.loads(gzip.decompress(inputs.packed))
+    tree, scopes = _without_scopes(inputs.packed)
     files = tree_files(tree)
     activity.apply_to_tree(tree, inputs.activity, activity.scan_path_mapper(inputs.root, inputs.activity))
     findings.apply_to_tree(tree, checks, Projection(Path(checks.root), checks, facts, files, inputs.facts_running))
@@ -144,8 +191,12 @@ def build(inputs: PageInputs) -> tuple[bytes, frozenset[str]]:
     tree["facts_snapshot"] = facts.key()
     tree["state_snapshot"] = state.key()
     tree["dataflow_check"] = inputs.check
-    data = json.dumps(compact_tree(tree), separators=(",", ":")).encode()
-    return gzip.compress(data, compresslevel=6), files
+    page = io.BytesIO()
+    with gzip.GzipFile(fileobj=page, mode="wb", compresslevel=6) as out:
+        # Every second part is the number of the file's scopes that go there.
+        for i, part in enumerate(_SCOPES.split(_encode(compact_tree(tree)))):
+            out.write(scopes[int(part)] if i % 2 else part.encode())
+    return page.getvalue(), files
 
 
 def build_in_child(inputs: PageInputs) -> tuple[bytes, frozenset[str]]:
