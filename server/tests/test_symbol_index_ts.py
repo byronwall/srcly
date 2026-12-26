@@ -31,6 +31,7 @@ def test_members_nested_functions_and_module_code_are_symbols(tmp_path: Path):
                 "}",
                 "export const api = { get() { return outer(); } };",
                 "outer();",
+                "export let Current: string;",
             ]
         ),
     )
@@ -41,6 +42,7 @@ def test_members_nested_functions_and_module_code_are_symbols(tmp_path: Path):
     assert s["src/store.ts#outer.inner"].kind == "function" and s["src/store.ts#outer.inner"].container == "src/store.ts#outer"
     assert s["src/store.ts#outer.named"].container == "src/store.ts#outer"
     assert s["src/store.ts#api.get"].kind == "method" and s["src/store.ts#api.get"].container == "src/store.ts#api"
+    assert s["src/store.ts#Current"].kind == "variable"
     assert s["src/store.ts"].kind == "module"
     r = refs(idx)
     assert ("src/store.ts#Store.bump", "write", "src/store.ts#Store.count", "exact") in r
