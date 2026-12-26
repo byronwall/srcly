@@ -12,6 +12,7 @@ import threading
 from pathlib import Path
 from typing import Optional
 
+from app.services import inputs
 from app.services.findings import runner
 from app.services.findings.model import FindingsResult
 
@@ -24,6 +25,8 @@ class FindingsJob:
         self.fingerprint = fingerprint
         self.signature = signature
         """The planned tools' signatures: a checker can read files outside ``root``."""
+        self.reads: dict = {}
+        """The stamps of the files the tools read beyond the scan, as the saved result keeps them."""
         self._result: Optional[FindingsResult] = None
         self._done = threading.Event()
 
@@ -39,9 +42,14 @@ class FindingsJob:
     def wait(self, timeout: Optional[float] = None) -> bool:
         return self._done.wait(timeout)
 
+    def holds(self) -> bool:
+        """Whether a new scan can take this job: it still runs, or no file its tools read has changed since."""
+        return not self.finished or inputs.unchanged(self.reads)
+
     def run(self) -> None:
         try:
-            self._result = runner.collect(self.root, fingerprint=self.fingerprint)
+            with inputs.recording() as self.reads:
+                self._result = runner.collect(self.root, fingerprint=self.fingerprint)
         except Exception as exc:  # noqa: BLE001 - planning itself failed; say so
             self._result = FindingsResult(
                 root=str(self.root), status="na", reason=f"Checks failed to start: {type(exc).__name__}: {exc}"
@@ -56,12 +64,12 @@ class FindingsJobManager:
         self._lock = threading.Lock()
 
     def start(self, root: Path, fingerprint: Optional[str]) -> FindingsJob:
-        """The job for ``root`` at ``fingerprint`` and the same tool signatures, started if new."""
+        """The job for ``root`` at ``fingerprint`` and the same tool signatures while it ``holds``, else a new one."""
         root = root.resolve()
         signature = runner.tools_signature(root) if fingerprint is not None else ""
         with self._lock:
             for job in reversed(self._jobs):
-                if job.root == root and job.fingerprint == fingerprint and fingerprint is not None and job.signature == signature:
+                if job.root == root and job.fingerprint == fingerprint and fingerprint is not None and job.signature == signature and job.holds():
                     # The folder just scanned: `for_file` without a root reads it before an outer folder's.
                     self._jobs.remove(job)
                     self._jobs.append(job)

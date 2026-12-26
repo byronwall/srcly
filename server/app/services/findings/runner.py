@@ -150,7 +150,8 @@ def run_tools(root: Path, tools: Sequence[Tool], cancel: Optional[CancelToken] =
 class FindingsCache:
     """
     Results by root + srcly's code + file fingerprint + tool signatures, in memory and gzipped on disk. Each
-    entry keeps the stamps of the files its tools read beyond the scan (``inputs.note``); a hit needs them unchanged.
+    entry keeps the stamps of the files its tools read beyond the scan (``inputs.note``); a hit needs them unchanged,
+    and passes them on to a caller that is ``recording``.
     """
 
     def __init__(self, directory: Optional[Path] = None) -> None:
@@ -179,7 +180,10 @@ class FindingsCache:
             except Exception:  # noqa: BLE001 - a bad entry is a miss
                 return None
             self._remember(key, *hit)
-        return hit[0] if inputs.unchanged(hit[1]) else None
+        if not inputs.unchanged(hit[1]):
+            return None
+        inputs.carry(hit[1])
+        return hit[0]
 
     def put(self, key: str, result: FindingsResult, reads: Optional[dict] = None) -> None:
         reads = dict(reads or {})

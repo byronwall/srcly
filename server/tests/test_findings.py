@@ -900,6 +900,41 @@ def test_a_cached_result_misses_when_an_input_outside_the_scan_changes(plain_rep
     assert again() == 5 and again() == 5
 
 
+def test_a_finished_job_is_reused_only_while_the_files_its_tools_read_hold(plain_repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, in_process) -> None:
+    """The app's job asks what the saved result asks, whether its own tools ran or the saved result answered it."""
+    from app.services import cache
+    from app.services.findings import jobs
+
+    extra = tmp_path / "shared-rules.js"
+    extra.write_text("module.exports = 1;\n")
+
+    class _Reader(_CountingTool):
+        calls = 0
+
+        def check(self):
+            inputs.note(extra)
+            return super().check()
+
+    monkeypatch.setattr(runner, "findings_cache", FindingsCache(tmp_path / "cache"))
+    monkeypatch.setattr(runner, "plan_tools", lambda root, **_: [_Reader(root)])
+    fingerprint = cache.fingerprint(plain_repo)
+
+    def scan(manager: jobs.FindingsJobManager) -> jobs.FindingsJob:
+        job = manager.start(plain_repo, fingerprint)
+        assert job.wait(30) and job.result.status == "ok"
+        return job
+
+    first = jobs.FindingsJobManager()
+    ran = scan(first)
+    assert scan(first) is ran and _Reader.calls == 1
+    restarted = jobs.FindingsJobManager()
+    served = scan(restarted)
+    assert scan(restarted) is served and _Reader.calls == 1
+    extra.write_text("module.exports = 22;\n")
+    assert scan(first) is not ran and _Reader.calls == 2
+    assert scan(restarted) is not served and _Reader.calls == 2
+
+
 def test_an_edit_to_a_file_the_eslint_config_imports_reruns_eslint(tmp_path: Path) -> None:
     """#492: the config and the files it names sit above the scanned folder, so the scan fingerprint never sees them."""
     from app.services import cache
