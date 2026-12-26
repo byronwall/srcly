@@ -1740,6 +1740,26 @@ def test_guide_files_and_title_anchors_stay_in_bounds(repo, tmp_path):
     assert any(d["rule"] == "stale-guide-ref" and "'trims' matches nothing" in d["message"] for d in r["diagnostics"])
 
 
+def test_area_files_and_their_anchors_stay_in_the_repo(repo, tmp_path):
+    (tmp_path / "secret.yaml").write_text("leak:\n  title: PRIVATE\n  promise: PRIVATE\n")
+    (repo / "docs/capabilities/leak.yaml").symlink_to(tmp_path / "secret.yaml")
+    (tmp_path / "ext.ts").write_text("export function secretName() {}\n")
+    (repo / "src/ext.ts").symlink_to(tmp_path / "ext.ts")
+    _write(repo, {"docs/capabilities/ext.yaml": "ext:\n  title: Ext\n  promise: p\n  implementation:\n    - path: src/ext.ts\n      only: [secretName]\n"})
+    r = check(repo, None)
+    assert "PRIVATE" not in json.dumps(r)
+    assert any(d.get("file", "").endswith("leak.yaml") and "outside the repository" in d["message"] for d in r["diagnostics"])
+    (ref,) = next(n for n in r["nodes"] if n["id"] == "ext")["refs"]
+    assert ref["only"] == [{"name": "secretName", "resolved": None, "candidates": []}]
+    # The web map adds test outlines after the check, through the same reader.
+    from app.routers.capabilities import get_capabilities
+
+    (tmp_path / "ext.test.ts").write_text('it("PRIVATE title", () => 1);\n')
+    (repo / "src/ext.test.ts").symlink_to(tmp_path / "ext.test.ts")
+    _write(repo, {"docs/capabilities/ext.yaml": "ext:\n  title: Ext\n  promise: p\n  tests: [src/ext.test.ts]\n"})
+    assert "PRIVATE" not in json.dumps(get_capabilities(str(repo)))
+
+
 def test_a_guide_anchor_outside_the_repo_is_never_parsed(repo, tmp_path, monkeypatch):
     from app.services.capabilities import anchors as anchor_mod
 

@@ -19,6 +19,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, Iterable, List
 
+from app.services.capabilities import summaries
 from app.services.deps.typescript_deps import TS_EXTENSIONS
 
 _TEST_CALLS = {"describe", "it", "test", "suite", "context"}
@@ -51,8 +52,10 @@ def supported(rel: str) -> bool:
 def declarations(root: Path, rels: Iterable[str]) -> Dict[str, Dict[str, List[Anchor]]]:
     """``{rel: {qualified name: [Anchor]}}`` for the TS and Python files among ``rels`` under ``root``."""
     rels = list(dict.fromkeys(rels))
-    ts = [root / r for r in rels if Path(r).suffix in TS_EXTENSIONS]
-    py = [root / r for r in rels if Path(r).suffix == ".py"]
+    # A path that resolves outside the repo is never handed to a parser: it has no declarations.
+    inside = [r for r in rels if summaries.read_bytes(root, r) is not None]
+    ts = [root / r for r in inside if Path(r).suffix in TS_EXTENSIONS]
+    py = [root / r for r in inside if Path(r).suffix == ".py"]
     parts = []
     if ts:
         from app.services.symbols.typescript import extract_ts

@@ -602,8 +602,10 @@ class TreeSitterAnalyzer:
         if params_node:
             count = 0
             for child in params_node.children:
-                if child.type not in {',', '(', ')', '{', '}', 'comment'}:
-                    count += 1
+                pattern = child.child_by_field_name('pattern')
+                if child.type in {',', '(', ')', '{', '}', 'comment'} or pattern is not None and pattern.type == 'this':
+                    continue  # `this: Foo` types the receiver; no caller passes it
+                count += 1
             return count
         return 0
 

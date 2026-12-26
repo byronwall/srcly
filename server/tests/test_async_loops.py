@@ -167,3 +167,58 @@ async function history(rows, parents, listed) {
 
 def test_await_in_loop_leaves_loops_whose_results_decide_later_passes() -> None:
     assert [f.line for f in check_source("x.ts", DECIDED, "srcly-async")] == [12, 15, 33, 40, 45]
+
+
+FLUSHED = b"""
+export async function helper(rows) {
+  const batch = [];
+  async function flush() {
+    await Promise.all(batch.map(read));
+    batch.length = 0;
+  }
+  for (const row of rows) {                       // 8: silent, the helper empties the full buffer
+    batch.push(row);
+    if (batch.length === 8) await flush();
+  }
+}
+export async function inline(rows) {
+  let batch = [];
+  for (const row of rows) {                       // 15: silent
+    batch.push(row);
+    if (batch.length >= SIZE) { await save(batch); batch = []; }
+  }
+}
+export async function kept(rows) {
+  const batch = [];
+  for (const row of rows) {                       // 22: flagged, nothing empties it
+    batch.push(row);
+    if (batch.length >= 8) await save(batch);
+  }
+}
+export async function extra(rows) {
+  const batch = [];
+  for (const row of rows) {                       // 29: flagged, a second await on every pass
+    batch.push(row);
+    if (batch.length >= 8) { await save(batch); batch.length = 0; }
+    await touch(row);
+  }
+}
+export async function each(rows) {
+  const batch = [];
+  for (const row of rows) {                       // 37: flagged, "not empty" is true on every pass
+    batch.push(row);
+    if (batch.length > 0) { await save(batch); batch.length = 0; }
+  }
+}
+export async function fresh(rows) {
+  for (const row of rows) {                       // 43: flagged, the buffer is new on every pass
+    const parts = [];
+    parts.push(...row);
+    if (parts.length >= 2) { await save(parts); parts.length = 0; }
+  }
+}
+"""
+
+
+def test_await_in_loop_leaves_a_loop_that_awaits_only_to_flush_a_full_buffer() -> None:
+    assert [f.line for f in check_source("x.ts", FLUSHED, "srcly-async")] == [22, 29, 37, 43]

@@ -32,7 +32,7 @@ _DATA_SUFFIXES = {".csv", ".tsv", ".jsonl", ".ndjson", ".parquet", ".sql", ".pri
 _CONFIG_SUFFIXES = {".json", ".jsonc", ".yml", ".yaml", ".toml", ".ini", ".cfg", ".lock", ".env"}
 # Legal text and diagram sources: read by people, not run.
 _DOC_NAMES = re.compile(r"(LICEN[CS]E|COPYING|NOTICE)([-_.][\w.-]*)?")
-_DIAGRAM_SUFFIXES = {".dot", ".gv"}
+_DIAGRAM_SUFFIXES = {".dot", ".gv", ".draft"}
 # Recognize configuration by name. Extensionless scripts can still be source.
 _CONFIG_NAMES = {"Makefile": "Makefile", "GNUmakefile": "Makefile", "makefile": "Makefile", "CODEOWNERS": "CODEOWNERS"}
 _CONFIG_DIRS = {".storybook"}

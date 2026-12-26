@@ -171,10 +171,9 @@ def _head_tree(root: Path) -> Tree:
     files = {p for p, actual in disk_paths(root, _listed(root)).items() if p == actual}
 
     def read(rel: str) -> Optional[str]:
-        try:
-            return (root / rel).read_text(encoding="utf-8", errors="replace")
-        except OSError:
-            return None
+        # The reader that stays in the repo: a symlink to a file outside it reads as missing.
+        data = summaries.read_bytes(root, rel)
+        return None if data is None else summaries.decode(data).replace("\r\n", "\n").replace("\r", "\n")
 
     return Tree(files, read)
 
@@ -269,7 +268,7 @@ def _renames(repo: Path, sha: str, new: str = "", old: str = "") -> Dict[str, st
 
 
 def _area_texts(tree: Tree) -> Dict[str, str]:
-    return {p: tree.read(p) or "" for p in sorted(tree.files) if is_area_file(p)}
+    return {p: text for p in sorted(tree.files) if is_area_file(p) and (text := tree.read(p)) is not None}
 
 
 # What a capability box can be sized by. Each is a per-file count from Srcly's scan, allocated the
@@ -474,6 +473,10 @@ def check(
             diags.append(Diagnostic("invalid-data", "warning", "not read: area files end in .yaml", file=p))
         elif p.startswith(GUIDE_DIR + "/") and p.count("/") == GUIDE_DIR.count("/") + 1 and not is_guide_file(p):
             diags.append(Diagnostic("invalid-data", "warning", "not read: guide files end in .yaml", file=p))
+
+    for p in sorted(head.files):
+        if is_area_file(p) and p not in head_texts:
+            diags.append(Diagnostic("invalid-data", "error", "the area file resolves outside the repository; it is not read", file=p))
 
     result: Dict[str, Any] = {
         "root": str(root),

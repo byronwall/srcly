@@ -101,6 +101,7 @@ export const bare = x => x;
 export const bareAsync = async x => x;
 export const one = (x /* the row */) => x;
 export const parts = ({ a, b }, c) => a + b + c;
+export function bound(this: Foo, x: number) { return x; }
 '''
 
 
@@ -112,5 +113,5 @@ def test_typescript_counts_each_case_logical_assignment_and_bare_parameter(tmp_p
     found = {f.name: (f.cyclomatic_complexity, f.parameter_count) for f in TreeSitterAnalyzer().analyze_file(str(tmp_path / "a.ts")).function_list}
     assert found == {
         "label": (4, 1), "same": (4, 1), "orSet": (2, 1), "andSet": (2, 1), "nullSet": (2, 1), "orRead": (2, 1), "plain": (1, 1),
-        "none": (1, 0), "bare": (1, 1), "bareAsync": (1, 1), "one": (1, 1), "parts": (1, 2),
+        "none": (1, 0), "bare": (1, 1), "bareAsync": (1, 1), "one": (1, 1), "parts": (1, 2), "bound": (1, 1),
     }
