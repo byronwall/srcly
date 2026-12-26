@@ -787,7 +787,7 @@ def _plan_symbol(path: Path, symbol: str, at: str, shown: str, src: bytes):
         f = gen.enclosing(path, src, starts[line - 1] + len(text.rstrip()) - 1)
     # `"/api/run": (body) => run(body),` in a table inside `routes`: the line opens the handler, so it names the handler.
     own = gen.starting_in(path, src, line, line)
-    if own is not None and (f is None or (f[1] < starts[line - 1] and gen.opens_line(src, starts[line - 1], own))):
+    if own is not None and (f is None or (f[1] < starts[line - 1] and gen.opens_line(path, src, starts[line - 1], own))):
         f = own
     if f is None:
         raise SystemExit(f"srcly mutate: --at {at}: line {line} of {shown} is in no named function")
