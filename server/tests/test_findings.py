@@ -5,10 +5,11 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import signal
 import stat
+import subprocess
 import sys
 import textwrap
-import threading
 import time
 from pathlib import Path
 
@@ -17,7 +18,7 @@ from fastapi.testclient import TestClient
 
 from app.main import app
 from app.models import Node
-from app.services import analysis, findings, quadrants
+from app.services import analysis, findings, inputs, quadrants
 from app.services.dataflow.availability import ENGINE_DIR
 from app.services.findings import builtin_ts, ruff, runner, typescript
 from app.services.findings.model import Finding
@@ -501,37 +502,131 @@ def test_a_timed_out_tool_is_na_not_zero(plain_repo: Path) -> None:
 
 
 class _CountedTool(Tool):
-    lock, now, peak = threading.Lock(), 0, 0
-
     def check(self):
-        cls = type(self)
-        with cls.lock:
-            cls.now += 1
-            cls.peak = max(cls.peak, cls.now)
-        time.sleep(0.05)
-        with cls.lock:
-            cls.now -= 1
+        if "SRCLY_SET_AFTER_START" not in os.environ:
+            raise ToolFailed("the worker has the environment of the fork server, not of its caller")
+        with open(self.root / "spans.txt", "a") as fh:
+            fh.write(f"{time.time()} 1\n")
+            fh.flush()
+            time.sleep(0.05)
+            fh.write(f"{time.time()} -1\n")
         return [], None
 
 
 class _StuckTool(Tool):
+    """Past its own timeout with a process running and a helper beside it, as ESLint's coverage query is."""
+
     def check(self):
-        time.sleep(3)
+        (self.root / f"{self.id}.pid").write_text(str(os.getpid()))
+        subprocess.Popen(["sh", "-c", f"echo $$ > '{self.root / self.id}.helper'; sleep 60"])
+        run_process(["sh", "-c", f"echo $$ > '{self.root / self.id}.child'; sleep 60"], self.root, 60)
         return [], None
 
 
-def test_tools_queue_behind_a_limit_and_a_stuck_one_frees_its_place(plain_repo: Path, monkeypatch) -> None:
-    monkeypatch.setattr(runner, "MAX_RUNNING_TOOLS", 2)
-    monkeypatch.setattr(runner, "GRACE_SECONDS", 0.1)
-    def tool(cls, name, timeout=60.0):
-        return cls(id=name, tool=name, label=name, source="project", root=plain_repo, extensions=(".py",), timeout=timeout)
+class _DyingTool(Tool):
+    def check(self):
+        os._exit(3)
 
+
+def _plain(cls, root: Path, name: str, timeout: float = 60.0) -> Tool:
+    return cls(id=name, tool=name, label=name, source="project", root=root, extensions=(".py",), timeout=timeout)
+
+
+def _gone(pid_file: Path) -> bool:
+    try:
+        os.kill(int(pid_file.read_text()), 0)
+    except ProcessLookupError:
+        return True
+    return False
+
+
+def test_tools_queue_behind_a_limit_and_a_stuck_one_is_killed_with_its_process(plain_repo: Path, monkeypatch) -> None:
+    """The server waited for as long as a stuck checker did (#1257)."""
+    monkeypatch.setattr(runner, "MAX_RUNNING_TOOLS", 2)
+    monkeypatch.setattr(runner, "GRACE_SECONDS", 5.0)
+    monkeypatch.setenv("SRCLY_SET_AFTER_START", "1")
+    planned = [*(_plain(_StuckTool, plain_repo, f"stuck{i}", 0.1) for i in range(2)), _plain(_DyingTool, plain_repo, "dies"),
+               *(_plain(_CountedTool, plain_repo, f"t{i}") for i in range(8))]
     started = time.monotonic()
-    result = run_tools(plain_repo, [*(tool(_StuckTool, f"stuck{i}", 0.1) for i in range(2)), *(tool(_CountedTool, f"t{i}") for i in range(8))])
-    assert time.monotonic() - started < 2.5, "two stuck tools must not hold both places"
-    assert [t.id for t in result.tools] == ["stuck0", "stuck1", *(f"t{i}" for i in range(8))]
-    assert [t.outcome for t in result.tools] == ["timed-out"] * 2 + ["ran"] * 8
-    assert _CountedTool.peak == 2
+    result = run_tools(plain_repo, planned)
+    assert time.monotonic() - started < 30, "two stuck tools must not hold both places"
+    assert [t.id for t in result.tools] == ["stuck0", "stuck1", "dies", *(f"t{i}" for i in range(8))]
+    assert [t.outcome for t in result.tools] == ["timed-out"] * 2 + ["failed"] + ["ran"] * 8
+    assert result.tools[2].reason.startswith("dies crashed: worker exited")
+    assert all(_gone(plain_repo / f"stuck{i}.{which}") for i in range(2) for which in ("pid", "child", "helper"))
+    now = peak = 0
+    for line in sorted((plain_repo / "spans.txt").read_text().splitlines()):
+        peak = max(peak, now := now + int(line.split()[1]))
+    assert peak <= 2
+
+
+class _NotingTool(Tool):
+    def check(self):
+        inputs.note(self.root / "outside.json")
+        (self.root / "outside.json").write_text(f"{self.id}{time.time()}")
+        return [], None
+
+
+def test_a_result_keeps_the_reads_of_every_worker(plain_repo: Path, monkeypatch) -> None:
+    """A file that two tools read in two states has no stamp that holds, so the older answer is never served."""
+    monkeypatch.setattr(runner, "MAX_RUNNING_TOOLS", 1)
+    outside = plain_repo / "outside.json"
+    with inputs.recording() as reads:
+        run_tools(plain_repo, [_plain(_NotingTool, plain_repo, "one")])
+    assert reads == {outside: None}
+    outside.unlink()
+    with inputs.recording() as reads:
+        run_tools(plain_repo, [_plain(_NotingTool, plain_repo, "one"), _plain(_NotingTool, plain_repo, "two")])
+    assert list(reads) == [outside] and not inputs.unchanged(reads)
+
+
+def test_two_workers_that_read_two_states_of_a_file_leave_no_stamp_that_holds(tmp_path: Path) -> None:
+    """The later read can come back first, and its stamp matches the file as it is: the other worker's answer is still old."""
+    path = tmp_path / "eslint.config.js"
+    path.write_text("old")
+    old = inputs.stamp(path)
+    path.write_text("newer")
+    with inputs.recording() as reads:
+        inputs.carry({path: inputs.stamp(path)})
+        assert inputs.unchanged(reads)
+        inputs.carry({path: old})
+    assert not inputs.unchanged(reads)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="needs SIGINT")
+def test_ctrl_c_stops_a_scan_and_its_checkers_at_once(plain_repo: Path, tmp_path: Path) -> None:
+    """`srcly scan` waited about 20 s after Ctrl+C for the checkers and the data-flow engine, each on a thread of its own (PR1222-F1)."""
+    script = tmp_path / "scan.py"
+    script.write_text(textwrap.dedent(f"""
+        import sys
+        import time
+        from pathlib import Path
+        sys.path.insert(0, {str(Path(__file__).parent)!r})
+        from app import run
+        from app.services.dataflow import facts
+        from app.services.findings import runner
+        from test_findings import _StuckTool, _plain
+        if __name__ == "__main__":
+            runner.plan_tools = lambda root, **kw: [_plain(_StuckTool, root, "stuck")]
+            facts.collect = lambda *a, **kw: time.sleep(60)
+            run.main(["scan", {str(plain_repo)!r}, "--out", "-"])
+    """))
+    proc = subprocess.Popen([sys.executable, str(script)], cwd=Path(__file__).parents[1], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                            text=True, start_new_session=True, env={**os.environ, "PYTHONPATH": str(Path(__file__).parents[1])})
+    try:
+        deadline = time.monotonic() + 60
+        while not (plain_repo / "stuck.child").exists() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        time.sleep(0.2)
+        os.killpg(proc.pid, signal.SIGINT)
+        started = time.monotonic()
+        _, err = proc.communicate(timeout=50)
+        assert time.monotonic() - started < 10
+        assert proc.returncode == 130 and err.rstrip().endswith("Stopped."), err
+        assert _gone(plain_repo / "stuck.pid") and _gone(plain_repo / "stuck.child")
+    finally:
+        proc.kill()
+        proc.wait()
 
 
 def test_a_crashing_tool_is_na_and_others_still_count(plain_repo: Path) -> None:
@@ -588,7 +683,7 @@ class _FailingTool(_CountingTool):
         self.id, self.fail = "fails", self.fail_all
 
 
-def test_results_are_cached_by_fingerprint_and_a_failed_tool_is_not_run_again(plain_repo: Path, tmp_path: Path) -> None:
+def test_results_are_cached_by_fingerprint_and_a_failed_tool_is_not_run_again(plain_repo: Path, tmp_path: Path, in_process) -> None:
     store = FindingsCache(tmp_path / "cache")
     _CountingTool.calls = 0
     first = collect(plain_repo, fingerprint="fp1", tools=[_CountingTool(plain_repo)], cache=store)
@@ -736,7 +831,7 @@ def test_run_process_kills_the_whole_group(tmp_path: Path) -> None:
 
 
 @pytest.mark.skipif(shutil.which("node") is None or not (ENGINE_DIR / "node_modules" / "typescript").is_dir(), reason="needs Node and engine/node_modules")
-def test_a_tsgo_package_keeps_a_misspelled_compiler_option(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_tsgo_package_keeps_a_misspelled_compiler_option(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, in_process) -> None:
     """#721: an option the package's TypeScript does not know is hidden only when a newer TypeScript knows it."""
     root = tmp_path.resolve()
     ts = ENGINE_DIR / "node_modules" / "typescript"
@@ -766,7 +861,7 @@ def test_a_tsgo_package_keeps_a_misspelled_compiler_option(tmp_path: Path, monke
     assert list(got) == [3, 4, 5, 6] and all("9.9.9" in m for m in got.values())
 
 
-def test_a_cached_result_misses_when_an_input_outside_the_scan_changes(plain_repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_cached_result_misses_when_an_input_outside_the_scan_changes(plain_repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, in_process) -> None:
     """The input record: a file a tool read beyond the scan (#492), a lost read permission (#597), srcly's own code (#825)."""
     from app.services import cache, inputs
 
@@ -778,7 +873,7 @@ def test_a_cached_result_misses_when_an_input_outside_the_scan_changes(plain_rep
         calls = 0
 
         def check(self):
-            inputs.note(extra)  # runs on a pool thread: the note must reach collect's recording
+            inputs.note(extra)
             return super().check()
 
     def again() -> int:
@@ -831,7 +926,7 @@ def test_an_edit_to_a_file_the_eslint_config_imports_reruns_eslint(tmp_path: Pat
     assert runs() == 3 and runs() == 3
 
 
-def test_a_stage_during_a_run_never_caches_its_tier_under_the_old_index(tmp_path: Path) -> None:
+def test_a_stage_during_a_run_never_caches_its_tier_under_the_old_index(tmp_path: Path, in_process) -> None:
     """#821: the key reads the index before the run, the tier reads it again inside. A stage between the two,
     then an unstage, must not serve the tier computed from the staged index."""
     import subprocess

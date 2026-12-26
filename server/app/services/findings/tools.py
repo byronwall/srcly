@@ -245,14 +245,44 @@ class ProcessOutput:
     stderr: str
 
 
+_running: Optional[subprocess.Popen] = None
+_starting = False
+_stopped = False
+"""What ``_stop_worker`` needs: the process this worker runs now, and a stop that came while it was starting."""
+
+
+def start_worker(env: dict[str, str]) -> None:
+    """Set up a worker process: the caller's environment (the fork server keeps an old one), and a stop
+    (``terminate``) that takes along the running tool's process group and the worker's own, which its helpers share."""
+    os.environ.clear()
+    os.environ.update(env)
+    if hasattr(os, "setpgrp"):
+        os.setpgrp()
+    signal.signal(signal.SIGTERM, _stop_worker)
+
+
+def _stop_worker(*_) -> None:
+    global _stopped
+    _stopped = True
+    if _starting:
+        return  # `run_process` ends the worker as soon as it knows the group to kill
+    if _running is not None:
+        _kill_group(_running)
+    if hasattr(os, "killpg"):
+        os.killpg(os.getpgrp(), signal.SIGKILL)
+    os._exit(1)
+
+
 def run_process(cmd: Sequence[str], cwd: Path, timeout: float) -> ProcessOutput:
     """
     Run ``cmd`` in its own process group and kill the whole group on timeout,
     so a tool's children (node workers) die with it.
     """
+    global _running, _starting
     env = {**os.environ, "NO_COLOR": "1", "FORCE_COLOR": "0", "CI": "1"}
+    _starting = True
     try:
-        proc = subprocess.Popen(
+        proc = _running = subprocess.Popen(
             list(cmd),
             cwd=str(cwd),
             stdin=subprocess.DEVNULL,
@@ -263,12 +293,18 @@ def run_process(cmd: Sequence[str], cwd: Path, timeout: float) -> ProcessOutput:
         )
     except OSError as exc:
         raise ToolFailed(f"could not start {Path(cmd[0]).name}: {exc.strerror or exc}") from exc
+    finally:
+        _starting = False
+        if _stopped:
+            _stop_worker()
     try:
         out, err = proc.communicate(timeout=timeout)
     except subprocess.TimeoutExpired as exc:
         _kill_group(proc)
         proc.communicate()
         raise ToolTimeout(str(exc)) from exc
+    finally:
+        _running = None
     return ProcessOutput(proc.returncode, out.decode("utf-8", "replace"), err.decode("utf-8", "replace"))
 
 

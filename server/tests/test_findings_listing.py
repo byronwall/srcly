@@ -253,7 +253,7 @@ def test_an_eslint_parse_error_leaves_that_file_unchecked(tmp_path):
     assert files == [a, b] and unread == {b: "parse error at line 7"} and hidden == {}
 
 
-def test_an_ast_grep_rule_with_no_file_in_its_language_is_not_a_clean_zero(tmp_path):
+def test_an_ast_grep_rule_with_no_file_in_its_language_is_not_a_clean_zero(tmp_path, in_process):
     """#491: a mixed-language pack; the Python rule checked no file, so its count is N/A, not 0 from the TS files."""
     from app.services.findings.astgrep import AstGrepTool
 

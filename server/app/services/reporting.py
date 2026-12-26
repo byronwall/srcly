@@ -5,7 +5,9 @@ import json
 import math
 import re
 import sys
+import threading
 import time
+from concurrent.futures import Future, wait
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Iterable, Literal, Optional
@@ -16,6 +18,7 @@ from app.services import activity, analysis, findings as lint_findings, metric_c
 from app.services.capabilities import facts as capability_facts
 from app.services.findings import listing as rule_listing, stakes
 from app.services.file_classes import classify
+from app.services.scan_workers import CancelToken
 
 ARTIFACT_VERSION = 1
 
@@ -56,8 +59,6 @@ def scan_tree(
     ``reads`` names the metrics the caller reads: activity and findings that
     none of them need are left off (N/A), and the checks never run.
     """
-    from concurrent.futures import ThreadPoolExecutor
-
     from app.services import cache
 
     root = root_path.resolve()
@@ -75,13 +76,14 @@ def scan_tree(
         flow = dataflow_signals.collect(root, fingerprint=fingerprint, use_cache=not refresh) if dataflow else None
         return found, machines, flow
 
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        checks = (
-            pool.submit(lambda: lint_findings.collect(root, fingerprint=fingerprint, use_cache=not refresh))
-            if reads is None or reads & FINDINGS_METRICS
-            else None
-        )
-        engine = pool.submit(run_engine) if facts or dataflow else None
+    cancel = CancelToken()
+    checks = (
+        _background(lambda: lint_findings.collect(root, fingerprint=fingerprint, use_cache=not refresh, cancel=cancel))
+        if reads is None or reads & FINDINGS_METRICS
+        else None
+    )
+    engine = _background(run_engine) if facts or dataflow else None
+    try:
         data, entry, scanned_at, scan_seconds = load_or_scan(root, fingerprint, refresh=refresh, verbose=verbose)
         if reads is None or reads & ACTIVITY_METRICS:
             data = activity.apply_to_scan(data, root, activity_window)
@@ -93,6 +95,12 @@ def scan_tree(
         dataflow_facts.apply_to_tree(data, facts_report or dataflow_facts.FactsReport(str(root), "na", dataflow_facts.NOT_RUN))
         dataflow_state.apply_to_tree(data, state_report or dataflow_state.StateReport(str(root), "na", dataflow_state.NOT_RUN))
         dataflow_signals.apply_to_tree(data, signals or dataflow_signals.Signals(str(root), "na", dataflow_signals.NOT_RUN))
+    except BaseException:
+        # Ctrl+C: the checkers stop now. The engine's process ends with this one, and a request cut short saves nothing.
+        cancel.cancel()
+        if checks:
+            wait([checks])
+        raise
     tree = Node.model_validate(data)
     if not tree.metrics.file_count and (tree := tree.model_copy(update={"ignored": analysis.ignored_root(root)})).ignored:
         print(f"Warning: {ignored_note(tree.ignored)}", file=sys.stderr, flush=True)
@@ -108,6 +116,20 @@ def scan_tree(
         files_failed=tree.metrics.analysis_failed_count,
     )
     return tree
+
+
+def _background(fn: Callable[[], Any]) -> Future:
+    """``fn`` on a daemon thread, so a command that stops does not wait for it. An executor's threads hold the exit."""
+    job: Future = Future()
+
+    def work() -> None:
+        try:
+            job.set_result(fn())
+        except BaseException as exc:  # noqa: BLE001 - `result` raises it
+            job.set_exception(exc)
+
+    threading.Thread(target=work, daemon=True).start()
+    return job
 
 
 def ignored_note(ignored: IgnoredRoot) -> str:
