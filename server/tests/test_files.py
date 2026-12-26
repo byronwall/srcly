@@ -89,3 +89,39 @@ def test_pinned_historical_source_does_not_follow_live_symlink(tmp_path: Path) -
 
 
 
+
+
+def test_findings_and_marks_come_from_the_scan_on_screen(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # #1233: two tabs hold an older and a newer scan of one folder. Each file view shows its own scan's checks.
+    from app.services import findings, scan_jobs
+    from app.services.findings import runner
+    from app.services.findings.runner import FindingsCache
+
+    monkeypatch.setenv("SRCLY_CACHE_DIR", str(tmp_path / "srcly-cache"))
+    monkeypatch.setattr(runner, "findings_cache", FindingsCache(tmp_path / "findings-cache"))
+    findings.manager.clear()
+    root = tmp_path / "repo"
+    root.mkdir()
+    file = root / "a.py"
+    file.write_text("import os\nmissing_name\n")
+
+    def scan(rule: str) -> scan_jobs.ScanJob:
+        (root / "ruff.toml").write_text(f'lint.select = ["{rule}"]\n')
+        job = scan_jobs.manager.start(root, force=True)
+        assert job.wait(60) and job.findings_job is not None and job.findings_job.wait(60)
+        return job
+
+    def view(**scan_id: str) -> tuple[str, list[str], list[int]]:
+        query = {"path": str(file), "root": str(root), **scan_id}
+        data = _client().get("/api/files/findings", params=query).json()
+        marks = _client().get("/api/files/markers", params=query).json()["markers"].get("finding_count", [])
+        return data["status"], [f["rule"] for f in data["findings"]], [m["line"] for m in marks]
+
+    older, newer = scan("F821"), scan("F401")
+    assert view(scan=older.id) == ("ok", ["F821"], [2])
+    assert view(scan=newer.id) == ("ok", ["F401"], [1])
+    assert view() == ("ok", ["F401"], [1])  # no scan named: the folder's last checks
+    # A scan the server dropped has no checks to show; the newer scan's are not its own.
+    gone = _client().get("/api/files/findings", params={"path": str(file), "root": str(root), "scan": "gone"}).json()
+    assert (gone["status"], gone["reason"]) == ("na", "This scan is no longer kept: scan again")
+    assert view(scan="gone") == ("na", [], [])

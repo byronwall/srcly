@@ -20,8 +20,8 @@ type FileFindingsResponse = {
   findings: Finding[];
 };
 
-async function fetchFindings(path: string, root: string): Promise<FileFindingsResponse> {
-  const query = new URLSearchParams(root ? { path, root } : { path });
+async function fetchFindings(path: string, root: string, scan: string | null): Promise<FileFindingsResponse> {
+  const query = new URLSearchParams({ path, ...(root && { root }), ...(scan && { scan }) });
   const res = await fetch(`/api/files/findings?${query}`);
   if (!res.ok) return { status: "na", reason: `Couldn't read the checks (${res.status})`, tools: [], findings: [] };
   return (await res.json()) as FileFindingsResponse;
@@ -38,7 +38,7 @@ const toolName = (tools: FindingsTool[], id: string) => tools.find((t) => t.id =
 export function FileFindings(props: { path: string; onJump: (line: number) => void }) {
   const status = () => (scanStore.data()?.findings as { status?: string } | undefined)?.status;
   const root = () => String(scanStore.data()?.path ?? "");
-  const [data] = createResource(() => ({ path: props.path, root: root(), status: status() }), (k) => fetchFindings(k.path, k.root));
+  const [data] = createResource(() => ({ path: props.path, root: root(), scan: scanStore.scanId(), status: status() }), (k) => fetchFindings(k.path, k.root, k.scan));
   const inScan = () => Boolean(scanStore.scanId() && root() && props.path.startsWith(root()));
   return (
     <section class="mb-3 border-b border-[var(--plc-divider)] pb-2.5" aria-label="Findings">
