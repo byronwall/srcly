@@ -35,8 +35,13 @@ Entries, with no configuration:
   ``src/``;
 - in a Nuxt package or layer (a ``nuxt.config.*`` file or ``nuxt`` in its
   dependencies), the files Nuxt loads or auto-imports by folder
-  (``_nuxt_loads``), under the root, ``app/`` or the config's ``srcDir``; the
-  ``~/`` paths its config names, and the files a local module names;
+  (``_nuxt_loads``), under the root, ``app/`` or the config's ``srcDir``; every
+  file and every folder that its config, a file the config imports or a local
+  module names (``langDir``, ``storesDirs``, ``imports.dirs``), and the ``i18n/``
+  folder of ``@nuxtjs/i18n``. A Nuxt module can load any folder with no trace in
+  the project (``server/mcp/`` for ``@nuxtjs/mcp-toolkit``), so an unreachable
+  file of a Nuxt package is listed at ``medium`` with no fix: ``srcly fix``
+  never deletes it;
 - files directly in a ``scripts`` or ``bin`` folder beside a ``package.json``
   (run by hand or by another program);
 - every ``*.config.*`` and ``.*rc.*`` file (``.eslintrc.cjs``), and each string in it, in a JSON file it
@@ -108,9 +113,8 @@ _NEXT_CONFIG = re.compile(r"^next\.config\.[cm]?[jt]s$")
 _NEXT_DEPS = ("dependencies", "devDependencies", "peerDependencies")
 _NUXT_CONFIG = re.compile(r"^nuxt\.config\.[cm]?[jt]s$")
 _NUXT_SRC_DIR = re.compile(r"""\bsrcDir["']?\s*:\s*["'`]([^"'`]+)["'`]""")
-# `imports: { dirs: ["stores", "~/composables/**"] }`: more folders whose files Nuxt auto-imports.
-_NUXT_DIRS = re.compile(r"""\bdirs["']?\s*:\s*\[([^\]]*)\]""")
-_NUXT_ALIASED = re.compile(r"""["'`]((?:~~?|@@?)/[^"'`\s]+)["'`]""")
+# A string that can name a file or a folder, without the alias or `${dir}` it starts with.
+_NUXT_NAME = re.compile(r"""["'`](?:(?:~~?|@@?|\$\{[^}"'`]*\})/)?([^"'`\s]+)["'`]""")
 # The files Nuxt finds beside `app.vue`.
 _NUXT_APP_FILES = frozenset({"app", "error", "app.config", "router.options"})
 _NUXT_SERVER_DIRS = frozenset({"api", "routes", "middleware", "plugins", "utils", "types", "tasks", "assets"})
@@ -543,8 +547,16 @@ def _next_app_entries(graph: Graph) -> set[Path]:
 
 def _nuxt_projects(graph: Graph) -> dict[Path, list[Path]]:
     """Each Nuxt project or layer (a ``nuxt.config.*`` file, or ``nuxt`` in the dependencies) → its source folders, a ``srcDir`` first."""
-    out = {f.parent: [f.parent / s for s in _NUXT_SRC_DIR.findall(_text(f))] for f in graph.infos if _NUXT_CONFIG.match(f.name)}
-    for pkg in graph.resolver.packages:
+    configs = {f for f in graph.infos if _NUXT_CONFIG.match(f.name)}
+    packages = set(graph.resolver.packages)
+    if not (graph.root / ".git").exists():
+        # A scan of `app/` in an unpacked copy: the project that holds it is above the root, with no repository to find it by.
+        above = next((d for d in (graph.root, *graph.root.parents) if (d / "package.json").is_file()), None)
+        if above is not None:
+            configs |= {f for f in above.glob("nuxt.config.*") if _NUXT_CONFIG.match(f.name)}
+            packages.add(above)
+    out = {f.parent: [f.parent / s for s in _NUXT_SRC_DIR.findall(_text(f))] for f in configs}
+    for pkg in packages:
         data = graph.resolver._package_json(pkg)
         if any(isinstance(data.get(k), dict) and "nuxt" in data[k] for k in _NEXT_DEPS):
             out.setdefault(pkg, [])
@@ -567,40 +579,77 @@ def _nuxt_loads(parts: tuple[str, ...], stem: str) -> bool:
         return len(below) > 1 and below[0] in _NUXT_SERVER_DIRS
     if top == "shared":
         return len(below) == 2 and below[0] in ("utils", "types")
-    return top in ("composables", "utils") and len(below) == 1
+    # `stores`: @pinia/nuxt auto-imports it as Nuxt does `composables` (pinia.vuejs.org/ssr/nuxt.html).
+    return top in ("composables", "utils", "stores") and len(below) == 1
+
+
+def _nuxt_project(f: Path, graph: Graph) -> Optional[Path]:
+    """The Nuxt project that ``f`` belongs to: its nearest package or layer, when that is one."""
+    nearest = next((d for d in f.parents if d in graph.resolver.packages or d in graph.nuxt), None)
+    return nearest if nearest in graph.nuxt else None
+
+
+def _nuxt_named(project: Path, start: Iterable[Path], graph: Graph) -> tuple[set[Path], set[Path]]:
+    """
+    The files and the folders that a project's config and local modules (``start``) name, with the files they import
+    and the modules the config names. A module can read a name from the root, a source folder, ``i18n/``
+    (``langDir``) or another named folder (a locale's ``file``), so each name is tried from all of them.
+    """
+    sources = graph.nuxt[project]
+    names: dict[str, set[Path]] = {}
+    """Name → the folders of the files that hold it."""
+    todo = list(start)
+    read = set(todo)
+    while todo:
+        f = todo.pop()
+        here = set(_NUXT_NAME.findall(_text(f)))
+        for name in here:
+            names.setdefault(name, set()).add(f.parent)
+        hits = {graph.resolver._try_module(d / name) for name in here for d in (f.parent, *sources)}
+        more = {h for h in hits if h in graph.infos and "defineNuxtModule" in _text(h)} | (graph.edges.get(f, set()) & graph.infos.keys())
+        todo += more - read
+        read |= more
+    # A name for a whole project or source folder (`extends: ["./layers/base"]`, `srcDir`) says nothing about one file.
+    whole = {d for p in graph.nuxt for s in graph.nuxt[p] for d in (s, *s.parents)}
+    known = {d for f in graph.infos for d in f.parents}
+    files: set[Path] = set()
+    folders: set[Path] = {project / "i18n"}
+    for _ in range(2):  # the second time from the folders that the first one found
+        for name, dirs in names.items():
+            # `stores/**` and `composables/*/index.{ts,js}` name the folder before the glob.
+            name = name.partition("*")[0].rpartition("/")[0] if "*" in name else name
+            for base in {*dirs, *sources, *folders}:
+                at = Path(os.path.normpath(base / name))
+                if at in known and at not in whole:
+                    folders.add(at)
+                if (hit := graph.resolver._try_module(at)) is not None:
+                    files.add(hit)
+    return files, folders
 
 
 def _nuxt_entries(graph: Graph) -> set[Path]:
-    """Nuxt entries: the files it loads by folder, and those that its config and its local modules name."""
+    """Nuxt entries: the files it loads by folder, and the files and folders that its config and its local modules name."""
     out: set[Path] = set()
-    scanned: dict[Path, set[Path]] = {d: set() for d in graph.nuxt}
-    """Folder → more folders whose files are auto-imported; a glob's folder with every folder below it."""
-    for f in graph.infos:
-        if not _NUXT_CONFIG.match(f.name):
-            continue
-        text = _text(f)
-        sources = graph.nuxt[f.parent]
-        for spec in _NUXT_ALIASED.findall(text):
-            out.update(hit for s in sources if (hit := graph.resolver._try_module(s / spec.split("/", 1)[1])) is not None)
-        for spec in (m for dirs in _NUXT_DIRS.findall(text) for m in re.findall(r"""["'`]([^"'`]+)["'`]""", dirs)):
-            folder, star, _ = re.sub(r"^(?:~~?|@@?|\.)/", "", spec).partition("*")
-            for s in sources:
-                scanned[f.parent].add(Path(os.path.normpath(s / folder)) / ("*" if star else ""))
+    start: dict[Path, set[Path]] = {d: set() for d in graph.nuxt}
+    """Project → its config and local modules."""
     for f in graph.infos if graph.nuxt else ():
-        project = next((d for d in f.parents if d in graph.resolver.packages or d in graph.nuxt), None)
-        if project not in graph.nuxt or is_test_path(_rel(f, graph.root)):
+        project = _nuxt_project(f, graph)
+        if project is None or is_test_path(_rel(f, graph.root)):
             continue
-        if f.parent in scanned[project] or any(d / "*" in scanned[project] for d in f.parents):
-            out.add(f)
+        if f.parent == project and _NUXT_CONFIG.match(f.name):
+            start[project].add(f)
         for source in graph.nuxt[project]:
-            if source not in f.parents:
-                continue
-            parts = f.relative_to(source).parts
-            if _nuxt_loads(parts, f.stem):
+            parts = f.relative_to(source).parts if source in f.parents else ()
+            if parts and _nuxt_loads(parts, f.stem):
                 out.add(f)
-                if parts[0] == "modules":
-                    # `addPlugin(resolve("./extra/plugin"))`
-                    out |= _strings_to_files(_text(f), f.parent, graph)
+                if parts[0] == "modules" and "runtime" not in parts:
+                    start[project].add(f)
+    folders: set[Path] = set()
+    for project, files in start.items():
+        named = _nuxt_named(project, files, graph)
+        out |= named[0]
+        folders |= named[1]
+    out.update(f for f in graph.infos if not folders.isdisjoint(f.parents) and not is_test_path(_rel(f, graph.root)))
     return out
 
 
@@ -1401,10 +1450,9 @@ def analyze(root: Path, files: Optional[list[Path]] = None, tool_id: str = "srcl
 
     for f, info in sorted(graph.infos.items()):
         if f not in from_any:
-            add(
-                f, 1, 1, 1, "unreachable-file", "No entry imports this file, directly or through other files",
-                {"title": f"delete {_rel(f, root)}", "delete": True, "sha256": info.digest},
-            )
+            # No fix in a Nuxt project: a module can load the file by its folder, with nothing in the project that says so.
+            fix = None if _nuxt_project(f, graph) else {"title": f"delete {_rel(f, root)}", "delete": True, "sha256": info.digest}
+            add(f, 1, 1, 1, "unreachable-file", "No entry imports this file, directly or through other files", fix)
             continue
         if f in entries or f in graph.whole:
             continue
@@ -1492,4 +1540,7 @@ class ReachabilityTool(Tool):
         if findings is None:
             return [], []
         confidence.tier_reach(findings, self.root)
+        for f in findings:
+            if f.rule == "unreachable-file" and f.fix is None and f.confidence == "high":
+                f.confidence, f.why = "medium", "a Nuxt module can load a file by its folder"
         return findings, [str(f) for f in files]
