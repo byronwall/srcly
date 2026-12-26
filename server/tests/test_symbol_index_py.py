@@ -40,6 +40,10 @@ def test_classes_methods_fields_and_self(tmp_path: Path):
                 "    def total(self): return self.count",
                 "    @total.setter",
                 "    def total(self, v): self.count = v",
+                "    def split(self, spare):",
+                "        self.low, (self.high, *self.rest) = Store()",
+                "        self.low.bump()",
+                "        return self.high, self.rest",
                 "",
                 "store = Store()",
                 "store.bump()",
@@ -64,6 +68,19 @@ def test_classes_methods_fields_and_self(tmp_path: Path):
     assert ("app/store.py#Store.total", "write", "app/store.py#Store.count", "exact") in r
     assert ("app/store.py#store", "instantiate", "app/store.py#Store", "exact") in r
     assert ("app/store.py", "call", "app/store.py#Store.bump", "typed") in r
+    # An unpacked target is a field too, and the right side is not its value.
+    assert {(k, t.partition("#")[2]) for src, k, t, _r in r if src == "app/store.py#Store.split"} == {
+        ("write", "Store.low"),
+        ("write", "Store.high"),
+        ("write", "Store.rest"),
+        ("read", "Store.low"),
+        ("read", "Store.high"),
+        ("read", "Store.rest"),
+        ("instantiate", "Store"),
+        ("call", "Store.bump"),
+    }
+    assert s["app/store.py#Store.low"].kind == "field" and s["app/store.py#Store.low"].typed_as is None
+    assert ("app/store.py#Store.split", "call", "app/store.py#Store.bump", "name") in r
     # Only one `total` symbol for the getter and setter; the decorator names no reference.
     assert sum(1 for sym in s.values() if sym.name == "total") == 1
 

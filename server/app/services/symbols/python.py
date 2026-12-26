@@ -5,10 +5,10 @@ the TypeScript extractor.
 A class's methods see the class only through ``self``, ``cls``, ``super()``
 or the class name (Python scoping), so a class scope resolves names only
 while the walk is directly in the class body. Fields come from class-body
-assignments and from ``self.<name> = …`` in any method. A function-local
-import binds names for that function alone. Module attribute chains
-(``pkg.sub.func``) descend to the deepest module the index knows and take
-the next part as the member.
+assignments and from ``self.<name> = …`` in any method, alone or unpacked
+(``self.a, self.b = …``). A function-local import binds names for that function
+alone. Module attribute chains (``pkg.sub.func``) descend to the deepest module
+the index knows and take the next part as the member.
 """
 
 from __future__ import annotations
@@ -635,8 +635,8 @@ class PyFileExtractor:
             # else a local: declared, not a reference
         elif t == "attribute":
             self._on_attribute(target, "write")
-        elif t in ("pattern_list", "tuple_pattern", "list_pattern", "list", "tuple"):
-            for c in target.named_children:
+        elif t in _UNPACKED:
+            for c in _unpacked(target):
                 self._visit_write_target(c)
         elif t == "subscript":
             value = target.child_by_field_name("value")
@@ -775,14 +775,15 @@ class PyFileExtractor:
                 kind: SymbolKind = "method" if t.type == "function_definition" else "class"
                 m = self._add(mname, kind, stmt, sym.id, sym.exported)
                 scope.named[mname] = m.id
-        for assign in _self_assignments(body):
-            target = assign.child_by_field_name("left")
-            attr = target.child_by_field_name("attribute") if target is not None else None
-            if attr is not None:
-                f = self._add(_text(attr), "field", assign, sym.id, sym.exported)
-                if f.typed_as is None:
-                    f.typed_as = self._declared_type(assign)
-                f.declared_as = f.declared_as or self._annotated_class(assign)
+        # A field's own assignment declares it before an unpacked one, whose right side is not the field's value.
+        fields = [(assign.child_by_field_name("left") != attr.parent, assign, attr) for assign, attr in _self_assignments(body)]
+        for unpacked, assign, attr in sorted(fields, key=lambda f: f[0]):
+            f = self._add(_text(attr), "field", assign, sym.id, sym.exported)
+            if unpacked:
+                continue
+            if f.typed_as is None:
+                f.typed_as = self._declared_type(assign)
+            f.declared_as = f.declared_as or self._annotated_class(assign)
         for c in body.named_children:
             self.visit(c)
         self._pop()
@@ -847,17 +848,23 @@ def _top_statements(block: Node) -> Iterator[Node]:
             yield stmt
 
 
-def _assignment_targets(left: Optional[Node]) -> Iterator[Node]:
+_UNPACKED = ("pattern_list", "tuple_pattern", "list_pattern", "list", "tuple", "parenthesized_expression", "list_splat_pattern", "splat_pattern")
+
+
+def _unpacked(left: Optional[Node]) -> Iterator[Node]:
+    """Each target of an assignment's left side: `a, (b.c, *d) = …` → a, b.c, d."""
     if left is None:
         return
-    if left.type == "identifier":
+    if left.type in _UNPACKED:
+        for c in left.named_children:
+            yield from _unpacked(c)
+    else:
         yield left
-    elif left.type in ("pattern_list", "tuple_pattern", "list_pattern", "list", "tuple", "parenthesized_expression"):
-        for c in left.named_children:
-            yield from _assignment_targets(c)
-    elif left.type in ("list_splat_pattern", "splat_pattern"):
-        for c in left.named_children:
-            yield from _assignment_targets(c)
+
+
+def _assignment_targets(left: Optional[Node]) -> Iterator[Node]:
+    """The names among them."""
+    return (t for t in _unpacked(left) if t.type == "identifier")
 
 
 def _bound_names(body: Node) -> Iterator[str]:
@@ -881,8 +888,8 @@ def _bound_names(body: Node) -> Iterator[str]:
             stack.extend(node.named_children)
 
 
-def _self_assignments(body: Node) -> Iterator[Node]:
-    """`<first param>.name = …` assignments in the class's methods (any depth inside them)."""
+def _self_assignments(body: Node) -> Iterator[Tuple[Node, Node]]:
+    """Each `<first param>.name = …` in the class's methods (any depth inside them), alone or unpacked: the assignment and the name."""
     for stmt in _top_statements(body):
         t = stmt.child_by_field_name("definition") if stmt.type == "decorated_definition" else stmt
         if t is None or t.type != "function_definition":
@@ -898,12 +905,11 @@ def _self_assignments(body: Node) -> Iterator[Node]:
                 continue
             if node.type in ("function_definition", "class_definition", "lambda"):
                 continue
-            if node.type in ("assignment", "augmented_assignment"):
-                left = node.child_by_field_name("left")
-                if left is not None and left.type == "attribute":
-                    obj = left.child_by_field_name("object")
-                    if obj is not None and obj.type == "identifier" and _text(obj) == first and node.type == "assignment":
-                        yield node
+            if node.type == "assignment":
+                for target in _unpacked(node.child_by_field_name("left")):
+                    obj, attr = target.child_by_field_name("object"), target.child_by_field_name("attribute")
+                    if attr is not None and obj is not None and obj.type == "identifier" and _text(obj) == first:
+                        yield node, attr
             stack.extend(node.named_children)
 
 
