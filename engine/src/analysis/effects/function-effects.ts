@@ -188,9 +188,9 @@ function effectsOf(ts: typeof TypeScript, program: TypeScript.Program, root: str
   };
   const returnsPromise = (call: TypeScript.CallExpression): boolean => {
     try {
-      const type = checker.getTypeAtLocation(call);
-      const symbol = type.getSymbol() ?? type.aliasSymbol;
-      return symbol?.getName() === "Promise";
+      // `store?.save()` is a promise or undefined: when it runs, it is a promise.
+      const type = checker.getNonNullableType(checker.getTypeAtLocation(call));
+      return (type.isUnion() ? type.types : [type]).every((part) => (part.getSymbol() ?? part.aliasSymbol)?.getName() === "Promise");
     } catch {
       return false;
     }

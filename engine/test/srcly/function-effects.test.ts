@@ -127,6 +127,8 @@ describe("functionEffects on effects-basics", () => {
   it("13 to 16 awaits and how a promise is handled", () => {
     expect(summary(effects("export async function asyncLogAfterAwait"))).toEqual({ facts: ["await direct", "network-request direct", "stdout after-await"], frontiers: [], handling: ["fetch awaited"] });
     expect(summary(effects("export function discardedPromise")).handling).toEqual(["fetch discarded"]);
+    // An optional call is a promise or undefined; one that gives no promise when it runs is not listed.
+    expect(effects("export async function optionalCalls").resultHandling.map((h) => h.handling)).toEqual(["discarded", "caught", "passed", "awaited"]);
     expect(summary(effects("export async function awaitedPromise")).handling).toEqual(["fetch awaited"]);
     expect(summary(effects("export function returnedPromise")).handling).toEqual(["fetch returned"]);
   });
