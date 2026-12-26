@@ -745,6 +745,13 @@ def discover_files(
     return result
 
 
+def file_root_message(root: Path) -> str | None:
+    """Why ``root`` cannot be analyzed when it is a file: a scan lists a folder, so a file gave an empty result that read as complete."""
+    if not root.is_file():
+        return None
+    return f"{root} is a file, and Srcly analyzes a folder. Use its folder: {root.parent}"
+
+
 def ignored_root(root: Path) -> IgnoredRoot | None:
     """The Git ignore rule that hides ``root`` itself, else None. The topmost ignored folder is the one the rule names."""
     from app.models import IgnoredRoot

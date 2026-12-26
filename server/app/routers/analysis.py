@@ -27,6 +27,11 @@ def result_response(job: scan_jobs.ScanJob, request: Request, activity_window: s
         raise HTTPException(status_code=503, detail="The server is stopping") from exc
 
 
+def refuse_file_root(root: Path) -> None:
+    if message := analysis.file_root_message(root):
+        raise HTTPException(status_code=400, detail=message)
+
+
 def _scan_response(
     target_path: Path, request: Request, force: bool = False, activity_window: str | None = None
 ) -> Response:
@@ -42,6 +47,7 @@ def _scan_response(
     pre-encoded JSON so the encoding happens here, in a worker thread, rather
     than on the event loop.
     """
+    refuse_file_root(target_path)
     job = scan_jobs.manager.start(target_path, force=force)
     job.wait()
     if job.phase == "cancelled":

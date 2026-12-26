@@ -221,6 +221,12 @@ def test_scan_api_rejects_unknown_job_and_bad_path(fresh_manager, tmp_path: Path
     assert client.get("/api/scans/nope").status_code == 404
     assert client.get("/api/scans/nope/events").status_code == 404
     assert client.post("/api/scans", json={"path": str(tmp_path / "missing")}).status_code == 404
+    # A scan lists a folder: a file as the root gave an empty page that read as complete.
+    file = tmp_path / "plain.py"
+    file.write_text("import os\n")
+    for refused in (client.post("/api/scans", json={"path": str(file)}), client.get("/api/analysis", params={"path": str(file)})):
+        assert refused.status_code == 400
+        assert str(tmp_path) in refused.json()["detail"]
 
 
 def test_real_scan_job_end_to_end(fresh_manager, tmp_path: Path) -> None:
