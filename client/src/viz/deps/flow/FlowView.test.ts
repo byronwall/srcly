@@ -48,6 +48,15 @@ it("asks for the routes again when the engine rebuilds, so a new route shows in 
     await vi.waitFor(() => expect(fetchRoutes).toHaveBeenCalledTimes(2));
     expect(fetchRoutes).toHaveBeenLastCalledWith("/repo");
     await vi.waitFor(() => expect(document.body.textContent).toContain("/about"));
+
+    // The next rebuild's reply is slow. The old build's rows are not offered while it loads (#1147).
+    let answer = () => {};
+    fetchRoutes.mockImplementationOnce(() => new Promise((resolve) => (answer = () => resolve({ outcome: "ok", routes: structuredClone(routes) }))));
+    setGeneration(3);
+    await vi.waitFor(() => expect(fetchRoutes).toHaveBeenCalledTimes(3));
+    expect(document.body.textContent).not.toContain("/about");
+    answer();
+    await vi.waitFor(() => expect(document.body.textContent).toContain("/about"));
   } finally {
     unmount();
     host.remove();

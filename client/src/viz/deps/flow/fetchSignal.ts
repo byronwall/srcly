@@ -7,6 +7,8 @@ import { createEffect, createSignal, on } from "solid-js";
  */
 export function createFetch<S, T>(source: () => S | null | undefined, fetcher: (key: S) => Promise<T>, options: { keepPrevious?: boolean } = {}) {
   const [value, setValue] = createSignal<T | undefined>();
+  // The key `value` answers. With `keepPrevious`, the value outlives its key while the next one loads.
+  const [valueKey, setValueKey] = createSignal<S | undefined>();
   const [loading, setLoading] = createSignal(false);
   const [error, setError] = createSignal<Error | null>(null);
   // Bumped by `retry` to ask again for the same key.
@@ -28,6 +30,7 @@ export function createFetch<S, T>(source: () => S | null | undefined, fetcher: (
         (v) => {
           if (mine !== token) return;
           setValue(() => v);
+          setValueKey(() => key);
           setLoading(false);
         },
         (e) => {
@@ -38,5 +41,5 @@ export function createFetch<S, T>(source: () => S | null | undefined, fetcher: (
       );
     }),
   );
-  return { value, loading, error, retry: () => setAttempt((n) => n + 1) };
+  return { value, valueKey, loading, error, retry: () => setAttempt((n) => n + 1) };
 }

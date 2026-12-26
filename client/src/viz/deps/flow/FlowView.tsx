@@ -99,6 +99,9 @@ export default function FlowView(props: {
   const routesKey = createMemo(() => (availability() === "ready" ? `${root()}\n${generation() ?? ""}` : null));
   const routesFetch = createFetch(routesKey, (key) => fetchRoutes(key.split("\n")[0]));
   const routes = routesFetch.value;
+  // After a rebuild the last reply stays while the next one loads, and its lines are the old build's:
+  // a route is picked or opened only from the reply for this build (#1147).
+  const routesCurrent = () => routes() !== undefined && routesFetch.valueKey() === routesKey();
   // Memos, so a change elsewhere in the URL (the code view's `code`) neither rebuilds the layout nor refits the camera.
   const routeKey = createMemo(() => location().flow ?? "");
   const field = createMemo(() => location().field);
@@ -277,7 +280,7 @@ export default function FlowView(props: {
   };
   // A link to a route opens its data: a handler, or a page's component, in anchor mode. `lens=components` keeps the render tree.
   createEffect(() => {
-    if (!routeKey() || anchorKey() || location().lens === "components") return;
+    if (!routeKey() || anchorKey() || location().lens === "components" || !routesCurrent()) return;
     const target = routeTarget(routeKey());
     if (target.anchor) untrack(() => replace({ ...target, field: undefined, dest: undefined }));
   });
@@ -300,7 +303,12 @@ export default function FlowView(props: {
   const failure = (fetch: { error: () => Error | null }, reply?: { outcome: "ok" | "assumed" | "partial" | "not-analyzed" | "unsupported" | "stale" | "cancelled" | "budget"; reason?: string | null; message?: string | null; exports?: unknown }) =>
     fetch.error()?.message ?? (reply && !reply.exports ? labelFor(reply.outcome, reply.reason as NaReason | null, reply.message) : null);
   const sections = createMemo((): StartSection[] => [
-    { title: "Routes", items: starts().routes, loading: routesFetch.loading(), error: routesFetch.error()?.message },
+    {
+      title: "Routes",
+      items: routesCurrent() ? starts().routes : [],
+      loading: routesFetch.loading() || (routes() !== undefined && !routesCurrent() && !routesFetch.error()),
+      error: routesFetch.error()?.message,
+    },
     { title: "Entry points", items: starts().entries, loading: flowsFetch.loading(), error: flowsFetch.error()?.message },
     { title: "Files with exports", items: starts().files, loading: rootExportsFetch.loading(), error: failure(rootExportsFetch, rootExportsFetch.value()) },
   ]);
@@ -465,6 +473,7 @@ export default function FlowView(props: {
     setOpen(openList().includes(id) ? openList().filter((x) => x !== id) : [...openList(), id]);
   };
   const pickRoute = (key: string) => {
+    if (!routesCurrent()) return;
     setSelected(null);
     go({ ...routeTarget(key), open: undefined, field: undefined, dest: undefined });
   };
@@ -628,6 +637,7 @@ export default function FlowView(props: {
               route={anchorSpec() ? route().pathPattern : ""}
               lens={anchorSpec() ? "data" : "components"}
               onChange={(lens) => {
+                if (!routesCurrent()) return;
                 setSelected(null);
                 go({ ...routeTarget(route().key, lens === "components" ? "components" : undefined), open: undefined, field: undefined, dest: undefined });
               }}
