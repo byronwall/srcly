@@ -4,6 +4,7 @@ from pathlib import Path
 from app.run import main
 from app.services import packages
 from app.services import reporting
+from app.services.deps.typescript_deps import TsModuleResolver
 from app.services.findings import listing, typescript
 from app.services.findings.runner import collect, plan_tools
 from app.services.findings.tools import run
@@ -203,7 +204,18 @@ def test_tshy_output_maps_to_src_and_a_tsconfig_exclude_is_not_published(tmp_pat
         for name in ("a", "a.test", "tests/b", "mytests/c"):
             write(root, f"packages/{package}/src/{name}.ts", "export const x = 1;\n")
 
+    # #1255: a package that names its entries only in `tshy.exports` was never built.
+    write(root, "packages/unbuilt/package.json", json.dumps({"name": "unbuilt", "tshy": {"exports": {".": "./src/index.ts"}}}))
+    write(root, "packages/unbuilt/src/index.ts", "export const x = 1;\n")
+
     found = {p.path: p for p in packages.find_packages(root)}
+    assert [(e.key, e.source) for e in found["packages/unbuilt"].entries] == [(".", "packages/unbuilt/src/index.ts")]
+    # `findings` reads the same folders, so both commands name the same source.
+    for package, value in (("tshy", "./dist/browser/index.js"), ("tshy", "./dist/webpack/index.js"), ("unbuilt", "./src/index.ts")):
+        folder = root / "packages" / package
+        source = folder / "src/index.ts"
+        assert TsModuleResolver(root, {source}).package_entries(folder) >= {source}, package
+        assert TsModuleResolver(root, {source}).output_source(folder, value) == [source], value
     assert [(e.key, e.source, e.via) for e in found["packages/tshy"].entries] == [
         (key, "packages/tshy/src/index.ts", "package.json tshy") for key in ("./esm", "./cjs", "./browser", "./webpack")
     ]

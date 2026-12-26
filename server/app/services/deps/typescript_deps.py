@@ -474,6 +474,7 @@ class TsModuleResolver:
         values: List[str] = []
         for key in ("main", "module", "source", "types", "typings", "bin", "exports"):
             _strings(data.get(key), values)
+        _strings(tshy_exports(data), values)  # a package that was never built has no `exports` yet
         return {hit for v in values for hit in self.output_source(pkg, v)}
 
     def package_files(self, pkg: Path, subpath: str = ".") -> List[Path]:
@@ -520,6 +521,9 @@ class TsModuleResolver:
             tail = "/".join(parts[i:])
             hits = sorted({src for out, src in built.items() if fnmatch.fnmatchcase(out, tail)})
             if hits:
+                return hits
+        for folder in tshy_outputs(self._package_json(pkg)):
+            if name.startswith(folder + "/") and (hits := self._under_src(pkg, name[len(folder) + 1 :])):
                 return hits
         if len(parts) < 2:
             return []
@@ -626,6 +630,21 @@ def _strings(v, out: List[str]) -> List[str]:
         for x in v:
             _strings(x, out)
     return out
+
+
+def tshy_exports(manifest: dict):
+    """``tshy.exports``: the source file of each entry, which tshy turns into ``exports`` when it builds."""
+    tshy = manifest.get("tshy")
+    return tshy.get("exports") if isinstance(tshy, dict) else None
+
+
+def tshy_outputs(manifest: dict) -> List[str]:
+    """The folders tshy writes from ``src/``, one for each dialect, with no tsconfig to say so."""
+    tshy = manifest.get("tshy")
+    if not isinstance(tshy, dict):
+        return []
+    extra = [d for key in ("esmDialects", "commonjsDialects") for d in tshy.get(key) or [] if isinstance(d, str)]
+    return [f"dist/{d}" for d in ("esm", "commonjs", *extra)]
 
 
 def external_package(spec: str) -> str:

@@ -31,6 +31,8 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Iterable, Optional
 
+from app.services.deps.typescript_deps import tshy_exports, tshy_outputs
+
 MANIFESTS = ("package.json", "pyproject.toml")
 CHECK_SCRIPTS = ("check-types", "typecheck", "type-check", "lint", "build", "check")
 # The condition picked first when an export lists several (a source condition wins: it names the file itself).
@@ -272,7 +274,7 @@ def _leaves(value: Any, out: list[str]) -> None:
 def _raw_entries(manifest: dict) -> list[tuple[str, list[str]]]:
     """(key, targets in preference order) for every entry field of a ``package.json``."""
     out: list[tuple[str, list[str]]] = []
-    exports = manifest.get("exports")
+    exports = manifest.get("exports", tshy_exports(manifest))
     if isinstance(exports, (str, list)) or (isinstance(exports, dict) and not any(k.startswith(".") for k in exports)):
         exports = {".": exports}
     if isinstance(exports, dict):
@@ -662,10 +664,7 @@ class _Mapper:
         self.folder = folder
         self.builds = _tsup_builds(folder, manifest)
         self.tsconfigs = _tsconfig_dirs(folder, repo)
-        if isinstance(tshy := manifest.get("tshy"), dict):
-            # tshy writes each dialect from `src/`, and no tsconfig says so.
-            dialects = ["esm", "commonjs", *(d for key in ("esmDialects", "commonjsDialects") for d in tshy.get(key) or [])]
-            self.tsconfigs += [(f"dist/{d}", "src", "package.json", "tshy", None) for d in dialects]
+        self.tsconfigs += [(out, "src", "package.json", "tshy", None) for out in tshy_outputs(manifest)]
         self.out_dirs = [b.out_dir for b in self.builds] + [t[0] for t in self.tsconfigs]
 
     def rel(self, file: str) -> str:
