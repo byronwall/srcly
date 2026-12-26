@@ -696,9 +696,23 @@ def test_files_nuxt_loads_by_folder_are_entries(tmp_path: Path, source: str) -> 
     rest = [f"site/{folder}{name}" for folder in ("", "layers/base/") for name in [*(source + d for d in dead), "server/lib/dead.ts", "shared/dead.ts"]]
     assert unreachable() == sorted(["other/plugins/dead.ts", *rest])
 
-    # The documented setting that also scans nested composables.
-    _write(site / "nuxt.config.ts", f'export default defineNuxtConfig({{ srcDir: "{source or "."}", imports: {{ dirs: ["~/composables/**"] }}, plugins: ["~/plugins/named/one"] }});\n')
-    assert f"site/{source}composables/nested/dead.ts" not in unreachable()
+    # The documented setting that scans more folders, by a glob or by name.
+    _write(site / "nuxt.config.ts", f'export default defineNuxtConfig({{ "srcDir": "{source or "."}", imports: {{ dirs: ["~/composables/**", "utils/nested"] }}, plugins: ["~/plugins/named/one"] }});\n')
+    assert unreachable() == sorted({"other/plugins/dead.ts", *rest} - {f"site/{source}composables/nested/dead.ts", f"site/{source}utils/nested/dead.ts"})
+
+
+def test_a_nuxt_project_with_no_component_resolves_its_aliases(tmp_path: Path) -> None:
+    """The server handler and the plugin are entries, so the files they import through Nuxt's aliases are used."""
+    root = tmp_path.resolve()
+    _write(root / "package.json", '{"name": "api", "dependencies": {"nuxt": "4.0.0"}}')
+    _write(root / "nuxt.config.ts", 'export default defineNuxtConfig({ srcDir: "web/" });\n')
+    _write(root / "server" / "api" / "pay.ts", 'import { check } from "#shared/check";\nexport default () => check();\n')
+    _write(root / "shared" / "check.ts", "export const check = () => 1;\n")
+    _write(root / "web" / "plugins" / "http.ts", 'import { http } from "~/lib/http";\nexport default http;\n')
+    _write(root / "web" / "lib" / "http.ts", "export const http = 1;\n")
+    _write(root / "web" / "lib" / "dead.ts", "export const dead = 1;\n")
+
+    assert [Path(f.path).relative_to(root).as_posix() for f in analyze(root)] == ["web/lib/dead.ts"]
 
 
 def test_a_package_script_holding_a_double_slash_does_not_crash(tmp_path: Path) -> None:
