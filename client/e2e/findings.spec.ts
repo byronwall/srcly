@@ -116,3 +116,27 @@ test("two tabs on an older and a newer scan each show their own scan's checks in
   // The edit may have moved the older scan's lines, and the view says so.
   await expect(page.getByRole("dialog")).toContainText("The file changed after this scan");
 });
+
+const small = fs.mkdtempSync(path.join(os.tmpdir(), "srcly-findings-cells-"));
+const loop = "export async function load(ids: string[]) {\n  for (const id of ids) await fetch(id);\n}\n";
+for (const dir of ["app", "lib", "tests"]) fs.mkdirSync(path.join(small, dir));
+fs.writeFileSync(path.join(small, "app/load.ts"), loop);
+fs.writeFileSync(path.join(small, "lib/load.ts"), loop);
+fs.writeFileSync(path.join(small, "tests/page.css"), ".card { color: red; }\n");
+
+test("a level that no checker covers reads N/A, and a folder chip opens its own rows' folder", async ({ page }) => {
+  test.setTimeout(120_000);
+  const url = (params: Record<string, string>) => `/?${new URLSearchParams({ repo: small, view: "findings", ...params })}`;
+  await page.goto(url({ at: "tests", fstakes: "bug" }));
+  await expect(page.locator("[data-findings-empty]")).toHaveAttribute("data-findings-empty", "na", { timeout: 90_000 });
+  await expect(page.locator("[data-findings-shown]")).toHaveText("Not checked");
+
+  await page.goto(url({ frule: "await-in-loop" }));
+  const chip = (name: string) => page.locator(`[data-findings-folder="${name}"]`);
+  await expect(chip("lib")).toBeVisible({ timeout: 90_000 });
+  // The next folder's rows are slow: the chips on screen are still the root's.
+  await page.route(/\/findings\/rows\?at=app/, () => {});
+  await chip("app").click();
+  await chip("lib").click();
+  await expect.poll(() => new URL(page.url()).searchParams.get("at")).toBe("lib");
+});

@@ -91,7 +91,7 @@ def test_payload_names_each_part_sorts_rules_and_carries_a_partial_rule(tmp_path
     api, view_ts, broken = root / "a" / "api.ts", root / "a" / "view.ts", root / "a" / "broken.ts"
     got = surface.payload(_view(root, result, api, view_ts), at="a")
     assert (got["status"], got["reason"], got["at"], got["complete"]) == ("ok", "", "a", True)
-    assert got["levels"] == {"style": 1} and got["checks"] == [t.summary() for t in result.tools]
+    assert {level: c["count"] for level, c in got["levels"].items()}["style"] == 1 and got["checks"] == [t.summary() for t in result.tools]
 
     # Rules list in rule order, not rank order: `zzz-rule` ranks first (high confidence), `aaa-rule` sorts first.
     ranked = FindingsResult(root=str(root), status="ok", tools=result.tools, findings=[
@@ -123,6 +123,15 @@ def test_a_rule_counts_what_the_tree_counts_and_names_its_rows_on_skipped_files(
     # Data flow's rows on skipped files are named too: every data-flow file is skipped in this scan.
     flow_rows = [r for r in got["rows"] if r["source"] == "dataflow"]
     assert got["outside"] == 1 + len(flow_rows) and got["dataflow"]["total"] == 0
+    # A rule found only on a skipped file, and not measured in the scanned one, is N/A (the column's cell), not 0.
+    result = FindingsResult(root=str(root), status="ok", findings=[_finding(skipped, rule="only-outside")])
+    view = _view(root, result, seen)
+    got = surface.payload(view)
+    (rule,) = got["rules"]
+    assert (rule["count"], rule["outside"]) == (view.cell("only-outside")["count"], 1) == (None, 1)
+    # Each level is the column's cell for that level alone, so N/A there is N/A here.
+    for level, cell in got["levels"].items():
+        assert cell["count"] == view.cell(level=level)["count"]
 
 
 def test_a_rule_is_na_where_none_of_its_checkers_read_a_file(tmp_path: Path):
