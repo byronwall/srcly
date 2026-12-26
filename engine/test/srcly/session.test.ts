@@ -145,7 +145,7 @@ describe("the Program hash follows what the build reads", () => {
     "src/types.d.ts": "type Count = number;\n",
   };
   const built = () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), "srcly-key-"));
+    const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "srcly-key-")));
     temporary.push(root);
     for (const [name, text] of Object.entries(files)) {
       fs.mkdirSync(path.dirname(path.join(root, name)), { recursive: true });
@@ -190,9 +190,36 @@ describe("the Program hash follows what the build reads", () => {
     write("src/app.ts", 'import { size } from "dep";\nexport const app = size;\n');
     engine.refresh();
     const { generation, inputs } = engine.tier1();
-    expect(statusOp({ generation: 1, programHash: generation.programHash, inputs }, null, true).declarations).toEqual([path.join(fs.realpathSync(root), "node_modules/dep/index.d.ts")]);
+    expect(statusOp({ generation: 1, programHash: generation.programHash, inputs }, null, true).declarations).toEqual([path.join(root, "node_modules/dep/index.d.ts")]);
     write("node_modules/dep/index.d.ts", "export declare const size: number | null;\n");
     expect(engine.currentHash()).not.toBe(generation.programHash);
+  }, 60_000);
+
+  it("changes when a package link leads to another folder, and lists the link (#1216)", () => {
+    const { root, engine, write } = built();
+    // As pnpm lays out two versions: the entry file is one inode, so its size and time say nothing.
+    for (const version of ["1", "2"]) {
+      write(`store/dep@${version}/node_modules/dep/package.json`, JSON.stringify({ name: "dep", version, types: "index.d.ts" }));
+      write(`store/dep@${version}/node_modules/dep/size.d.ts`, `export declare const size: number${version === "2" ? " | null" : ""};\n`);
+    }
+    write("store/dep@1/node_modules/dep/index.d.ts", 'export * from "./size";\n');
+    fs.linkSync(path.join(root, "store/dep@1/node_modules/dep/index.d.ts"), path.join(root, "store/dep@2/node_modules/dep/index.d.ts"));
+    const link = path.join(root, "node_modules/dep");
+    const point = (version: string) => {
+      fs.rmSync(link, { force: true });
+      fs.mkdirSync(path.dirname(link), { recursive: true });
+      fs.symlinkSync(path.join(root, `store/dep@${version}/node_modules/dep`), link);
+    };
+    point("1");
+    write("src/app.ts", 'import { size } from "dep";\nexport const app = size;\n');
+    engine.refresh();
+    const { generation, inputs } = engine.tier1();
+    expect(engine.currentHash()).toBe(generation.programHash);
+    expect(statusOp({ generation: 1, programHash: generation.programHash, inputs }, null, true).declarations).toContain(link);
+    point("2");
+    expect(engine.currentHash()).not.toBe(generation.programHash);
+    point("1");
+    expect(engine.currentHash()).toBe(generation.programHash);
   }, 60_000);
 
   it("keeps the hash for files the build does not read: an excluded test, a .d.ts nothing references", () => {

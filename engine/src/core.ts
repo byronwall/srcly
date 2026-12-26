@@ -30,7 +30,7 @@ export async function analyzeProject(args: AnalyzerArgs) {
 // call is a fresh graph trace, but skips program construction). `overrides` is
 // merged onto the base args — typically `{ file: [path] }` or `{ scope }`.
 export function createAnalyzer(args: AnalyzerArgs, reportProgress?: AnalyzerProgressReporter) {
-  const { ts, modulePath, program, resolution } = buildPrimaryProgram(args, reportProgress);
+  const { ts, modulePath, program, resolution, links } = buildPrimaryProgram(args, reportProgress);
   // The routing programs and the identity index serve reports and identity
   // lookups only, and the routing programs are a second copy of the project:
   // build both on first use, so a caller that only needs the primary program
@@ -51,6 +51,8 @@ export function createAnalyzer(args: AnalyzerArgs, reportProgress?: AnalyzerProg
     args,
     /** The tsconfigs found and the primary one, whose options the Program uses. */
     resolution,
+    /** Each path a module was found at through a link, and its real path then. */
+    links,
     identitiesForFile: (file: string) => prepare().identityIndex.evidenceForFile(file),
     report: (overrides: Partial<AnalyzerArgs> = {}) => {
       const { routing, identityIndex } = prepare();

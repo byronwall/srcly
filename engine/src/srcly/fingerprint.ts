@@ -19,7 +19,9 @@ export type ProjectArgs = Pick<AnalyzerArgs, "root" | "source" | "tsconfig" | "t
  * arguments its build resolved configs and root files from, and
  * `declarations`, every other file it read except TypeScript's own library:
  * the `.d.ts` files of the project and its packages, and a linked package's
- * source outside the root.
+ * source outside the root. `links` holds each link an import went through to
+ * such a file (`node_modules/dep`) and the folder it led to: the Program names
+ * the file by its real path, which stays the same when the link moves (#1216).
  */
 export type ProgramInputs = {
   files: string[];
@@ -27,6 +29,7 @@ export type ProgramInputs = {
   typescript: string;
   project?: ProjectArgs;
   declarations?: string[];
+  links?: [link: string, target: string][];
 };
 
 /** The build's arguments as they were before it resolved its configs: the build writes the resolved ones back onto `args`. */
@@ -46,16 +49,21 @@ export function projectArgs(args: AnalyzerArgs): ProjectArgs {
  * root files `programRoots` takes from them. A file added in a new folder, the
  * first `.tsx`, an edit to an extended config or a config discovery now finds
  * changes the hash; a file the configs exclude, such as a test, does not. The
- * `.d.ts` files the Program read, a package's included, count by their stat too.
+ * `.d.ts` files the Program read, a package's included, count by their stat too,
+ * and each link by the folder it leads to. `built` takes the folder the build
+ * went to, so a link that moved during the build leaves a hash that is stale.
  *
  * A Python root has no such step here, so each folder of its build is listed
  * with the build's own extensions instead (#796).
  */
-export function hashProgramInputs(inputs: ProgramInputs): string {
+export function hashProgramInputs(inputs: ProgramInputs, built = false): string {
   const hash = createHash("sha256");
   hash.update(`engine:${ENGINE_VERSION}\0typescript:${inputs.typescript}\0`);
   for (const file of [...inputs.files, ...(inputs.declarations ?? [])].sort()) {
     hash.update(`${file}\0${statKey(file)}\0`);
+  }
+  for (const [link, target] of inputs.links ?? []) {
+    hash.update(`${link}\0${built ? target : realPath(link)}\0`);
   }
   for (const config of [...inputs.tsconfigs].sort()) {
     let text = "missing";
@@ -103,6 +111,37 @@ function listed(folder: string, extensions: Set<string>): string {
       .filter((name) => extensions.has(extension(name)))
       .sort()
       .join("/");
+  } catch {
+    return "missing";
+  }
+}
+
+/** The links that `found` (a path a module was found at → its real path) went through: the last link of each, and where it led. */
+export function linksOf(found: Map<string, string>): [link: string, target: string][] {
+  const links = new Map<string, string>();
+  for (const [file, real] of found) {
+    let link = path.normalize(file);
+    let target = path.normalize(real);
+    while (!isLink(link) && path.basename(link) === path.basename(target) && path.dirname(link) !== link) {
+      link = path.dirname(link);
+      target = path.dirname(target);
+    }
+    links.set(link, target);
+  }
+  return [...links].sort(([a], [b]) => (a < b ? -1 : 1));
+}
+
+function isLink(file: string): boolean {
+  try {
+    return fs.lstatSync(file).isSymbolicLink();
+  } catch {
+    return false;
+  }
+}
+
+function realPath(file: string): string {
+  try {
+    return fs.realpathSync.native(file);
   } catch {
     return "missing";
   }

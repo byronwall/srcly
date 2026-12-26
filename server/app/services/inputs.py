@@ -26,6 +26,7 @@ from collections import deque
 from contextlib import contextmanager
 from contextvars import ContextVar
 from pathlib import Path
+from stat import S_ISDIR, S_ISLNK
 from typing import Any, Callable, Iterator, Optional
 
 reads: ContextVar[Optional[dict]] = ContextVar("reads", default=None)
@@ -58,16 +59,21 @@ def html_pages(folder: Path, limit: Optional[int] = None) -> Iterator[Path]:
 def stamp(path: Path) -> object:
     """A file's ``[mtime, size, mode]`` (a lost read permission is a change); for a folder, the tsconfig
     names in it (the resolver searches folders for configs); for ``<folder>/*.html``, a hash of the paths of
-    the pages under the folder; None when missing."""
+    the pages under the folder; None when missing. A link also has the path it leads to: two versions of a
+    package can hold the same bytes at the same time stamps (#1216)."""
     if path.name == PAGES:
         return hashlib.sha256("\n".join(map(str, html_pages(path.parent, MAX_PAGE_FOLDERS))).encode("utf-8", "surrogateescape")).hexdigest()
     try:
-        if path.is_dir():
-            return sorted(f.name for f in path.glob(CONFIG_GLOB))
-        st = path.stat()
+        st = path.lstat()
+        target = []
+        if S_ISLNK(st.st_mode):
+            st = path.stat()
+            target = [os.path.realpath(path)]
+        if S_ISDIR(st.st_mode):
+            return sorted(f.name for f in path.glob(CONFIG_GLOB)) + target
     except OSError:
         return None
-    return [st.st_mtime_ns, st.st_size, st.st_mode]
+    return [st.st_mtime_ns, st.st_size, st.st_mode, *target]
 
 
 def note(path: Path) -> None:
