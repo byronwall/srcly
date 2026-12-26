@@ -211,6 +211,9 @@ def test_a_rebuilt_package_makes_the_saved_result_old_and_a_scan_checks_it_again
     assert facts.snapshot(tmp_path, "f1").status == "ok"
     shutil.copytree(types.parent, tmp_path / "node_modules" / "dep2")
     link.unlink()
+    link.mkdir()  # a plain install in place of the link: no tsconfig in it
+    assert checks.saved.declaration_stamps(engine, tmp_path, 0.0)[str(link)] == []
+    link.rmdir()
     link.symlink_to(tmp_path / "node_modules" / "dep2")
     assert facts.snapshot(tmp_path, "f1").reason.startswith("Checked on older source")
 

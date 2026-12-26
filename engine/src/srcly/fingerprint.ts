@@ -126,7 +126,8 @@ export function linksOf(found: Map<string, string>): [link: string, target: stri
       link = path.dirname(link);
       target = path.dirname(target);
     }
-    links.set(link, target);
+    // A link that moved during the build led to two folders: the first one keeps the hash stale.
+    if (!links.has(link)) links.set(link, target);
   }
   return [...links].sort(([a], [b]) => (a < b ? -1 : 1));
 }

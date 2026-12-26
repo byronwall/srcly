@@ -112,7 +112,7 @@ def note_read(path: Path, since_ns: int) -> None:
     if (collected := reads.get()) is None or path in collected:
         return
     st = stamp(path)
-    collected[path] = CHANGED_DURING_BUILD if isinstance(st, list) and isinstance(st[0], int) and st[0] >= since_ns else st
+    collected[path] = CHANGED_DURING_BUILD if isinstance(st, list) and st and isinstance(st[0], int) and st[0] >= since_ns else st
 
 
 def carry(stamps: dict) -> None:

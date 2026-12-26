@@ -113,9 +113,20 @@ class Report:
         raise NotImplementedError
 
     def holds(self) -> bool:
-        """Whether what the Program read beyond the project's own source is the same now. Every reader of a saved
-        result asks this."""
+        """Whether what the Program read beyond the project's own source is the same now. A saved result is used
+        for a scan only when it does."""
         return inputs.unchanged(self.declarations)
+
+    def packages_hold(self) -> bool:
+        """``holds`` for the packages alone: a declaration file of the project itself is an edit to its source."""
+        # The stamp of a link ends in the folder it leads to; a workspace package is there, in the project.
+        linked = [st[-1] for st in self.declarations.values() if st and isinstance(st[-1], str) and os.path.isabs(st[-1])]
+
+        def package(path: str) -> bool:
+            folders = Path(path).parents
+            return "node_modules" in Path(path).parts or Path(self.root) not in folders or any(Path(link) in folders for link in linked)
+
+        return inputs.unchanged({p: st for p, st in self.declarations.items() if package(p)})
 
     def key(self) -> Optional[str]:
         """Which result this is: the tree carries it, so the code viewer marks from this very result or not at all.
@@ -238,7 +249,7 @@ def for_marks(cls: type[R], file_path: Path, scan_root: Optional[str], key: Opti
     path = str(file_path.resolve())
     if digest(path) != report.digests.get(path):
         return None
-    return report if report.holds() else None
+    return report if report.packages_hold() else None
 
 
 def collect(

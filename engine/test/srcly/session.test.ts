@@ -4,6 +4,7 @@ import path from "node:path";
 import { afterAll, describe, expect, it, vi } from "vitest";
 import type * as ReportBuilder from "../../src/analysis/report-builder";
 import { createEngineSession, requireTypescript } from "../../src/srcly/session";
+import { linksOf } from "../../src/srcly/fingerprint";
 import { routesOp } from "../../src/srcly/ops/routes";
 import { statusOp } from "../../src/srcly/ops/status";
 import { ENGINE_PACKAGE_DIR } from "../../src/srcly/typescript-choice";
@@ -220,6 +221,9 @@ describe("the Program hash follows what the build reads", () => {
     expect(engine.currentHash()).not.toBe(generation.programHash);
     point("1");
     expect(engine.currentHash()).toBe(generation.programHash);
+    // The link moved between two imports of the build: the folder it led to first counts.
+    const real = (version: string, file: string) => path.join(root, `store/dep@${version}/node_modules/dep/${file}`);
+    expect(linksOf(new Map([[path.join(link, "index.d.ts"), real("1", "index.d.ts")], [path.join(link, "size.d.ts"), real("2", "size.d.ts")]]))).toEqual([[link, path.dirname(real("1", "index.d.ts"))]]);
   }, 60_000);
 
   it("keeps the hash for files the build does not read: an excluded test, a .d.ts nothing references", () => {

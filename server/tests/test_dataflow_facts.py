@@ -105,21 +105,30 @@ def test_snapshot_never_checked_older_source_and_the_marks_run(tmp_path):
     (tmp_path / "src").mkdir()
     app = tmp_path / "src" / "app.ts"
     app.write_text("x\n")
-    types = tmp_path / "dep.d.ts"
+    # A workspace package, reached through a link, and the project's own declarations.
+    types, own = tmp_path / "packages" / "dep" / "index.d.ts", tmp_path / "src" / "own.d.ts"
+    types.parent.mkdir(parents=True)
     types.write_text("export declare const x: number;\n")
+    own.write_text("type Id = number;\n")
+    link = tmp_path / "node_modules" / "dep"
+    link.parent.mkdir()
+    link.symlink_to(types.parent)
     report = facts.FactsReport(str(tmp_path), "ok", result=_result(), fingerprint="fp", started=app.stat().st_mtime + 1)
     report.digests = facts.saved.file_digests(report)
-    report.declarations = {str(types): inputs.stamp(types)}
+    report.declarations = {str(p): inputs.stamp(p) for p in (types, own, link)}
     facts.saved.save(facts.KIND, tmp_path, report.as_dict())
     assert facts.snapshot(tmp_path, "fp").status == "ok"
     assert facts.snapshot(tmp_path, "newer").reason.startswith("Checked on older source")
     shown = report.key()
     assert len(_facts_markers(app, str(tmp_path), shown)["dataflow_impossible_defenses"]) == 2
     assert _facts_markers(app, str(tmp_path), None) == {}
+    # An edit to the project's own types keeps the marks of the other files, as any edit to its source does.
+    own.write_text("type Id = number | string;\n")
+    assert len(_facts_markers(app, str(tmp_path), shown)["dataflow_impossible_defenses"]) == 2
     # A package's types changed since the scan, which is still open (#1217).
     types.write_text("export declare const x: number | null;\n")
     assert _facts_markers(app, str(tmp_path), shown) == {}
-    report.declarations = {str(types): inputs.stamp(types)}
+    report.declarations = {str(p): inputs.stamp(p) for p in (types, own, link)}
     facts.saved.save(facts.KIND, tmp_path, report.as_dict())
     assert _facts_markers(app, str(tmp_path), shown) != {}
     # A run that finds something else is another result: the open tree's key no longer marks.
