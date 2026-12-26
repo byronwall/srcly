@@ -75,17 +75,26 @@ def test_a_rule_a_files_own_comment_turns_off_is_not_measured(tmp_path: Path):
         "late.js": "foo();\n/* eslint-disable no-console */\n",
         "line.js": "/* eslint-disable-next-line no-console */\nfoo();\n",
         "locked.js": "/* eslint-disable no-console */\n",
+        # #1230: these comments hide a real finding, so the 0 it leaves is a lower bound.
+        "hides.js": "// eslint-disable-next-line no-console\nconsole.log(1);\nconsole.log(2); // eslint-disable-line\n",
+        "after.js": "foo();\n/* eslint-disable */\nconsole.log(1);\n",
+        "whole.js": "/* eslint-disable no-console */\nconsole.log(1);\n",
     }
     for name, text in texts.items():
         (root / name).write_text(text, encoding="utf-8")
     files = [str(root / n) for n in texts]
-    scopes, reports = typescript.eslint_scopes(config, files, 60)
+    tool = typescript.EslintTool(root, config, ESLINT / "bin" / "eslint.js", root)
+    findings, checked = tool.check()
+    assert set(files) <= set(checked) and {f.path for f in findings} == set()
+    scopes, reports = tool.scopes, tool.reports
     run = ToolRun(id="eslint", tool="eslint", label="eslint", source="project", root=str(root), extensions=[".js"], files=files, scopes=scopes, rules=reports)
     got = {n: tuple(run.coverage(run.scope_index(str(root / n)), r)[0] for r in ("no-console", "no-debugger", "parse")) for n in texts}
     assert got == {
         "off.js": ("off", "measured", "measured"), "all.js": ("off", "off", "measured"), "part.js": ("partial", "off", "measured"),
         "set.js": ("off", "measured", "measured"), "late.js": ("measured",) * 3, "line.js": ("measured",) * 3, "locked.js": ("measured",) * 3,
+        "hides.js": ("partial", "measured", "measured"), "after.js": ("partial", "measured", "measured"), "whole.js": ("off", "measured", "measured"),
     }
+    assert "hides 2 no-console findings" in run.coverage(run.scope_index(str(root / "hides.js")), "no-console")[1]
 
 
 def test_eslint_coverage_with_no_file_or_no_node(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):

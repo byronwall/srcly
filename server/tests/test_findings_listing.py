@@ -249,8 +249,8 @@ def test_an_eslint_parse_error_leaves_that_file_unchecked(tmp_path):
         {"filePath": a, "messages": [{"ruleId": "no-debugger", "line": 2, "message": "Unexpected 'debugger'.", "severity": 2}]},
         {"filePath": b, "messages": [{"ruleId": None, "fatal": True, "line": 7, "message": "Parsing error", "severity": 2}]},
     ])
-    findings, files, unread = parse_eslint(out, "eslint")
-    assert files == [a, b] and unread == {b: "parse error at line 7"}
+    _findings, files, unread, hidden = parse_eslint(out, "eslint")
+    assert files == [a, b] and unread == {b: "parse error at line 7"} and hidden == {}
 
 
 def test_an_ast_grep_rule_with_no_file_in_its_language_is_not_a_clean_zero(tmp_path):

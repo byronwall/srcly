@@ -12,8 +12,10 @@ import json
 import os
 import re
 import subprocess
+from collections import Counter
 from pathlib import Path
-from typing import Any, Callable, Optional
+from types import MappingProxyType
+from typing import Any, Callable, Mapping, Optional
 
 from app.services.findings.model import Finding, rel_label
 from app.services.findings.tools import SkippedTool, Tool, ToolFailed, find_up, find_within, first_line, run_process, timeout_for
@@ -585,8 +587,8 @@ def nested_flat(config: Path, configs: list[Path]) -> list[Path]:
     return sorted(c.parent for c in configs if is_flat(c) and config.parent in c.parent.parents)
 
 
-def parse_eslint(stdout: str, tool_id: str) -> tuple[list[Finding], list[str], dict[str, str]]:
-    """ESLint's JSON → (findings, files it linted, files it could not parse → why)."""
+def parse_eslint(stdout: str, tool_id: str) -> tuple[list[Finding], list[str], dict[str, str], dict[str, Counter[str]]]:
+    """ESLint's JSON → (findings, files it linted, files it could not parse → why, files → the rules it hid findings of → how many)."""
     try:
         data = json.loads(stdout)
     except json.JSONDecodeError as exc:
@@ -596,9 +598,12 @@ def parse_eslint(stdout: str, tool_id: str) -> tuple[list[Finding], list[str], d
     findings: list[Finding] = []
     files: list[str] = []
     unread: dict[str, str] = {}
+    hidden: dict[str, Counter[str]] = {}
     for entry in data:
         path = os.path.realpath(entry.get("filePath", ""))
         files.append(path)
+        if rules := Counter(m["ruleId"] for m in entry.get("suppressedMessages") or [] if m.get("ruleId")):
+            hidden[path] = rules
         for msg in entry.get("messages") or []:
             if msg.get("fatal"):
                 # No rule ran on a file ESLint could not parse: its rules' counts there are not 0.
@@ -616,7 +621,7 @@ def parse_eslint(stdout: str, tool_id: str) -> tuple[list[Finding], list[str], d
                     tool=tool_id,
                 )
             )
-    return findings, files, unread
+    return findings, files, unread, hidden
 
 
 # A relative path written in a config: `import x from "./rules/a.js"`, `require("../base.cjs")`, `extends: "./base.json"`.
@@ -734,8 +739,11 @@ def inline_off(path: str) -> dict[str, str]:
     return out
 
 
-def eslint_scopes(config: Path, files: list[str], timeout: float) -> tuple[Optional[list[dict]], Optional[list[str]]]:
-    """(``ToolRun.scopes``, the rules on somewhere) for an ESLint run, from its own config per file; Nones when it cannot say."""
+def eslint_scopes(
+    config: Path, files: list[str], timeout: float, hidden: Mapping[str, Mapping[str, int]] = MappingProxyType({}),
+) -> tuple[Optional[list[dict]], Optional[list[str]]]:
+    """(``ToolRun.scopes``, the rules on somewhere) for an ESLint run, from its own config per file and the findings it hid
+    (``parse_eslint``); Nones when it cannot say."""
     from app.services.dataflow.availability import locate_node
 
     if not files:
@@ -753,16 +761,21 @@ def eslint_scopes(config: Path, files: list[str], timeout: float) -> tuple[Optio
     grouped: dict[tuple, list[str]] = {}
     for f, i in zip(files, picks):
         own = tuple(sorted(inline_off(f).items())) if i >= 0 and sets[i]["inline"] else ()
-        grouped.setdefault((i, own), []).append(f)
+        grouped.setdefault((i, own, tuple(sorted(hidden.get(f, {}).items()))), []).append(f)
     scopes: list[dict] = []
-    for (i, own), fs in grouped.items():
+    for (i, own, hid), fs in grouped.items():
         on = sets[i]["on"] if i >= 0 else []
         # A rule with its own entry (`eslint-enable x` after `eslint-disable`) wins over the one for every rule.
         state = {r: own_state for r in on if (own_state := dict(own).get(r) or dict(own).get("*"))}
         scopes.append({
             "files": fs, "on": [*on, *_ESLINT_PSEUDO] if i >= 0 else [],
             "off": {r: f"A comment in this file turns {r} off" for r, s in state.items() if s == "off"},
-            "partial": {r: f"A comment in this file turns {r} off for a part of it" for r, s in state.items() if s == "partial"},
+            "partial": {
+                # A comment on one line, or an entry of the project's ESLint suppressions file (#1230).
+                **{r: f"ESLint hides {n} {r} {'finding' if n == 1 else 'findings'} in this file: a comment or the suppressions file turns {'it' if n == 1 else 'them'} off"
+                   for r, n in hid if r in on},
+                **{r: f"A comment in this file turns {r} off for a part of it" for r, s in state.items() if s == "partial"},
+            },
         })
     return scopes, sorted({r for s in sets for r in s["on"]})
 
@@ -799,11 +812,11 @@ class EslintTool(Tool):
             if any(_ESLINT_ALL_IGNORED.search(stream) for stream in (out.stderr, out.stdout)):
                 raise ToolFailed("all selected files are ignored; check ignore and file patterns in the ESLint config")
             raise ToolFailed(f"exit code {out.returncode}; run ESLint directly for details")
-        findings, files, unread = parse_eslint(out.stdout or "[]", self.id)
+        findings, files, unread, hidden = parse_eslint(out.stdout or "[]", self.id)
         mine = self.meant
         self.unread = {p: why for p, why in unread.items() if mine(p)}
         files = [f for f in files if mine(f)]
-        self.scopes, self.reports = eslint_scopes(self.config, files, self.timeout)
+        self.scopes, self.reports = eslint_scopes(self.config, files, self.timeout, hidden)
         return [f for f in findings if mine(f.path)], files
 
 
