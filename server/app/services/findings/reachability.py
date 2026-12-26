@@ -547,8 +547,16 @@ def _next_app_entries(graph: Graph) -> set[Path]:
 
 def _nuxt_projects(graph: Graph) -> dict[Path, list[Path]]:
     """Each Nuxt project or layer (a ``nuxt.config.*`` file, or ``nuxt`` in the dependencies) → its source folders, a ``srcDir`` first."""
-    out = {f.parent: [f.parent / s for s in _NUXT_SRC_DIR.findall(_text(f))] for f in graph.infos if _NUXT_CONFIG.match(f.name)}
-    for pkg in graph.resolver.packages:
+    configs = {f for f in graph.infos if _NUXT_CONFIG.match(f.name)}
+    packages = set(graph.resolver.packages)
+    if not (graph.root / ".git").exists():
+        # A scan of `app/` in an unpacked copy: the project that holds it is above the root, with no repository to find it by.
+        above = next((d for d in (graph.root, *graph.root.parents) if (d / "package.json").is_file()), None)
+        if above is not None:
+            configs |= {f for f in above.glob("nuxt.config.*") if _NUXT_CONFIG.match(f.name)}
+            packages.add(above)
+    out = {f.parent: [f.parent / s for s in _NUXT_SRC_DIR.findall(_text(f))] for f in configs}
+    for pkg in packages:
         data = graph.resolver._package_json(pkg)
         if any(isinstance(data.get(k), dict) and "nuxt" in data[k] for k in _NEXT_DEPS):
             out.setdefault(pkg, [])

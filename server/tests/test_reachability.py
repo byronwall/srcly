@@ -753,6 +753,10 @@ def test_a_nuxt_project_keeps_what_its_modules_load_by_folder(tmp_path: Path) ->
     assert sorted(found) == sorted([*dead, "other/stores/dead.ts"])
     # A module can load any folder (@nuxtjs/mcp-toolkit: `server/mcp/`), so `srcly fix` deletes no file of a Nuxt project.
     assert {name: (f.confidence, f.fix is None) for name, f in found.items()} == {**dict.fromkeys(dead, ("medium", True)), "other/stores/dead.ts": ("high", False)}
+    # A scan of a folder inside the project, with no repository around it, still knows the project.
+    _write(root / "app" / "routes" / "index.ts", "export default 1;\n")
+    below = [f for f in run(ReachabilityTool(root / "app"))[1] if f.rule == "unreachable-file"]
+    assert below and all(f.confidence != "high" and f.fix is None for f in below)
 
 
 def test_a_package_script_holding_a_double_slash_does_not_crash(tmp_path: Path) -> None:
