@@ -61,9 +61,12 @@ export function resolveTreeAt<T extends TreeLike>(
   // Only one bare name can be a graph symbol. A chain is a scan path, and so is a CSS `.pill::before@8`, which splits like one.
   if (scopes.length === 1 && !SCOPE_LINE.test(scopes[0]) && node.path === treePathFromAt(file, rootPath)) {
     const want = normalizeScopeName(scopes[0]);
-    const scope = (node.children ?? []).find(
+    const hits = ((node.children ?? []) as T[]).filter(
       (c) => c.name !== undefined && normalizeScopeName(c.name) === want
-    ) as T | undefined;
+    );
+    const scope = hits[0];
+    // Two scopes with one raw name (two `it(ƒ)`, a Python redefinition): the old link names neither.
+    if (scope && hits.filter((c) => c.name === scope.name).length > 1) return { node, at: resolvedAt(node), match: "missing" };
     return scope ? { node: scope, at: resolvedAt(scope), match: "scope" } : { node, at: resolvedAt(node), match: "file" };
   }
   return { node, at: resolvedAt(node), match: "missing" };

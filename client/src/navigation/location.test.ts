@@ -248,6 +248,10 @@ describe("resolveTreeAt", () => {
     expect(resolveTreeAt(t, root, "a.tsx#.pill::before@80")).toMatchObject({ match: "exact", node: { start_line: 80 } });
     expect(resolveTreeAt(t, root, "a.tsx#.pill::before@75")).toMatchObject({ match: "missing", at: "a.tsx" });
     expect(symbolIdOf("a.tsx#run@12")).toBe("a.tsx#run");
+    // A name that was unique gets a second scope: the server adds lines to both paths, and names neither (#1214).
+    const two = { path: "/r", name: "root", children: [{ path: "/r/a.tsx", name: "a.tsx", children: [scope("it(ƒ)@5", "it(ƒ)", 5), scope("it(ƒ)@30", "it(ƒ)", 30)] }] };
+    expect(resolveTreeAt(two, root, "a.tsx#it(ƒ)")).toMatchObject({ match: "missing", at: "a.tsx" });
+    expect(resolveTreeAt(two, root, "a.tsx#it")).toMatchObject({ match: "missing", at: "a.tsx" });
   });
 
   it("falls back to the nearest ancestor for a deleted path", () => {
