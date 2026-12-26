@@ -216,3 +216,63 @@ export function showFirst(list: Doc[], text: string) {
   if (!first) return "";
   return notes ? shown(first, notes) : "";
 }
+
+// #1218: a check that does not prove the value is there.
+declare const other: Doc[];
+declare const wide: { open: Doc | null | undefined; title: string };
+const clear = () => { view.open = null; rows.length = 0; return true; };
+function pickLoose(row: Doc) {
+  return row.tags?.length; // the caller checked an element of an `any[]`: its fields are unknown
+}
+function pickLate(row: Doc) {
+  return row?.title; // the caller's `await` can empty the list after its check
+}
+function pickOpen(open: { key: string }) {
+  return open?.key; // so can its `await` clear a property
+}
+function pickSame(row: Doc) {
+  return row?.title; // two lookups are equal when both are missing
+}
+function pickChecked(row: Doc) {
+  return row?.title; // flagged
+}
+export async function callers(loose: any[], list: Doc[], id: string) {
+  if (loose[0]) pickLoose(loose[0]);
+  if (list[0]) {
+    await save(id);
+    pickLate(list[0]);
+  }
+  if (view.open) {
+    await save(id);
+    pickOpen(view.open);
+  }
+  if (list[0] === other[0]) pickSame(list[0]);
+  if (list[1] !== undefined) pickChecked(list[1]);
+  if (list[2]?.id === id) pickChecked(list[2]);
+  if (list[3].id === other[3].id) pickChecked(list[3]);
+}
+export function clearedInTheCheck() {
+  if (view.open && clear()) return view.open?.key; // `clear` ran after the check
+  if (clear() && view.open) return view.open?.key; // flagged
+  return "";
+}
+export async function weakerCheckAfter(key: string) {
+  if (!wide.open) return;
+  await save(key);
+  if (wide.open !== undefined) return wide.open?.title; // null is not left out, and the first check is old
+}
+export async function fullCheckAfter(key: string) {
+  if (!wide.open) return;
+  await save(key);
+  if (wide.open != null) return wide.open?.title; // flagged
+}
+
+// A `let` written through a pattern holds what a lookup gave.
+export function swapped(list: Doc[], source: Record<string, Doc>) {
+  let first = loadDoc("a"), named = loadDoc("b"), kept = loadDoc("c");
+  [first] = list;
+  ({ named } = source);
+  kept = loadDoc("d");
+  const titles = [first?.title, named?.title];
+  return [...titles, kept?.title]; // flagged
+}
