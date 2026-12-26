@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, For, Show, type JSX } from "solid-js";
+import { createEffect, createMemo, createSignal, For, on, Show, type JSX } from "solid-js";
 import { DialogShell } from "../../../components/dialog/DialogShell";
 import { filterStarts, startKey, startLabel, type Start } from "./startPoints";
 
@@ -69,7 +69,7 @@ export function StartPicker(props: {
   const [active, setActive] = createSignal(0);
   let input: HTMLInputElement | undefined;
   let list: HTMLDivElement | undefined;
-  const shown = () => props.inline || props.open;
+  const shown = createMemo(() => Boolean(props.inline || props.open));
 
   const hits = createMemo(() => props.sections.map((s) => ({ ...s, hits: filterStarts(s.items, query()) })));
   const flat = createMemo(() => hits().flatMap((s) => s.hits));
@@ -81,13 +81,22 @@ export function StartPicker(props: {
       return at;
     });
   });
-  // Reset on open; the first screen starts at the current start when it is listed.
-  createEffect(() => {
-    if (!shown()) return;
-    setQuery("");
-    setActive(Math.max(0, flat().findIndex((s) => startKey(s) === props.current)));
-    queueMicrotask(() => input?.focus());
-  });
+  // Only an open resets the query: a keystroke and a section that arrives both change `flat`.
+  const selectCurrent = () => setActive(Math.max(0, flat().findIndex((s) => startKey(s) === props.current)));
+  createEffect(
+    on(shown, (open) => {
+      if (!open) return;
+      setQuery("");
+      selectCurrent();
+      queueMicrotask(() => input?.focus());
+    }),
+  );
+  // The current start can arrive after the open: select it unless the reader has typed or moved.
+  createEffect(
+    on(flat, () => {
+      if (shown() && !query() && active() === 0) selectCurrent();
+    }),
+  );
   createEffect(() => {
     list?.querySelector(`[data-row="${active()}"]`)?.scrollIntoView({ block: "nearest" });
   });

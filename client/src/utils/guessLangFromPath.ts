@@ -6,7 +6,7 @@ export function guessLangFromPath(path: string): string {
   if (lower.endsWith(".vue")) return "vue";
   if (lower.endsWith(".ts")) return "ts";
   if (lower.endsWith(".jsx")) return "jsx";
-  if (lower.endsWith(".js")) return "js";
+  if (lower.endsWith(".js") || lower.endsWith(".mjs") || lower.endsWith(".cjs")) return "js";
   if (lower.endsWith(".json")) return "json";
   if (lower.endsWith(".py") || lower.endsWith(".ipynb")) return "python";
   if (lower.endsWith(".md")) return "md";

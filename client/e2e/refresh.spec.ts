@@ -66,3 +66,30 @@ test("the code viewer keeps the picked function when the tree is read again", as
   await expect(effects).toContainText("ViewerCard");
   expect(asked).toBe(1);
 });
+
+test("the data-flow values still arrive while the lint checks run", async ({ page }) => {
+  let done = false;
+  let asked = 0;
+  let reads = 0;
+  await page.route(/\/api\/scans\/[^/]+\/result/, async (route) => {
+    const response = await route.fetch();
+    const tree = await response.json();
+    if (reads++ === 0) {
+      tree.dataflow_check = { kind: "facts", status: "running", message: "" };
+      tree.findings = { ...tree.findings, status: "running" };
+    } else mark(tree);
+    await route.fulfill({ response, json: tree });
+  });
+  await page.route(/\/api\/scans\/[^/]+\/findings$/, (route) => {
+    asked++;
+    return route.fulfill({ json: { status: "running" } });
+  });
+  await page.route(/\/api\/scans\/[^/]+\/checks/, (route) =>
+    route.fulfill({ json: { kind: "facts", status: done ? "done" : "running", message: "", findings: null } }),
+  );
+  await page.goto(url({ view: "treemap" }));
+  // Two ticks of the lint poll, each of which used to cancel the data-flow poll.
+  await expect.poll(() => asked).toBeGreaterThanOrEqual(2);
+  done = true;
+  await expect(page.getByText(/4,?444 LOC|4\.4k LOC/).first()).toBeAttached({ timeout: 10_000 });
+});

@@ -1,7 +1,11 @@
 export function stripShikiPreNewlines(html: string): string {
   // Shiki sometimes emits "\n<span class="line">" inside <pre>. Our CSS expects
   // line spans to be contiguous for correct counter + styling.
-  return html.replace(/\n<span class="line">/g, '<span class="line">');
+  // Plain text writes a blank line as a line holding an empty span, which `.line:empty` misses:
+  // the line then has no height, and two line numbers share a row.
+  return html
+    .replace(/\n<span class="line">/g, '<span class="line">')
+    .replace(/<span class="line"><span><\/span><\/span>/g, '<span class="line"></span>');
 }
 
 export function applyLineNumberCounterReset(

@@ -2,6 +2,8 @@
 import { createRoot, createSignal } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { useHighlightedCode } from "./useHighlightedCode";
+import { guessLangFromPath } from "../utils/guessLangFromPath";
+import { stripShikiPreNewlines } from "../utils/shikiHtml";
 
 // A big file shows its top lines before the rest is highlighted (#893).
 class FakeWorker {
@@ -70,4 +72,10 @@ describe("the highlighted code", () => {
     expect(h.highlightedHtml()).toBe("slice");
     dispose();
   });
+});
+
+it("gives a plain-text blank line the empty line the styles size, and highlights .mjs and .cjs", () => {
+  const blank = '<span class="line"><span></span></span>';
+  expect(stripShikiPreNewlines(`<code>${blank}\n${blank}</code>`)).toBe('<code><span class="line"></span><span class="line"></span></code>');
+  expect([guessLangFromPath("a.mjs"), guessLangFromPath("a.CJS")]).toEqual(["js", "js"]);
 });

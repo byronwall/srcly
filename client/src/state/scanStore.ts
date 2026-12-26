@@ -76,7 +76,7 @@ export function createScanStore() {
 
   let checkTimer: ReturnType<typeof setTimeout> | null = null;
 
-  const stopFindingsPoll = () => {
+  const stopPolls = () => {
     if (findingsTimer) clearTimeout(findingsTimer);
     findingsTimer = null;
     if (checkTimer) clearTimeout(checkTimer);
@@ -87,7 +87,9 @@ export function createScanStore() {
   // project). The first result says "running"; poll until they finish, then
   // refetch so the counts land without a rescan.
   const pollFindings = (request: number, id: string) => {
-    stopFindingsPoll();
+    // Only its own timer: this runs on each tick while the checks run, beside a pending `checkTimer`.
+    if (findingsTimer) clearTimeout(findingsTimer);
+    findingsTimer = null;
     if ((data()?.findings as FindingsInfo | undefined)?.status !== "running") return;
     findingsTimer = setTimeout(async () => {
       findingsTimer = null;
@@ -99,7 +101,10 @@ export function createScanStore() {
         if (request !== activeRequest || completedScanId !== id) return;
         if (info.status === "running") return pollFindings(request, id);
         const result = await fetchScanResult<any>(id, currentActivityWindow());
-        if (request === activeRequest && completedScanId === id) setData(nameScanRoot(result));
+        if (request === activeRequest && completedScanId === id) {
+          setData(nameScanRoot(result));
+          pollCheck(request, id);
+        }
       } catch (err) {
         // The tree is still good without counts; try again shortly.
         console.warn("Couldn't read the checks' status", err);
@@ -123,7 +128,10 @@ export function createScanStore() {
         if (request !== activeRequest || completedScanId !== id) return;
         if (check.status === "running") return pollCheck(request, id);
         const result = await fetchScanResult<any>(id, currentActivityWindow());
-        if (request === activeRequest && completedScanId === id) setData(nameScanRoot(result));
+        if (request === activeRequest && completedScanId === id) {
+          setData(nameScanRoot(result));
+          pollCheck(request, id);
+        }
       } catch (err) {
         console.warn("Couldn't read the data-flow check's status", err);
         if (request === activeRequest) pollCheck(request, id);
@@ -215,7 +223,7 @@ export function createScanStore() {
   /** Analyze `path` ("" = the server's directory), superseding any running scan. */
   const start = async (path: string, options: StartOptions = {}) => {
     const request = ++activeRequest;
-    stopFindingsPoll();
+    stopPolls();
     stopWatching?.();
     stopWatching = null;
     const previous = scan();
@@ -296,7 +304,7 @@ export function createScanStore() {
   /** Stop watching and forget everything (tests, HMR). */
   const dispose = () => {
     activeRequest++;
-    stopFindingsPoll();
+    stopPolls();
     stopWatching?.();
     stopWatching = null;
     setData(null);
