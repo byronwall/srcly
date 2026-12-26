@@ -27,7 +27,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from pathlib import Path
 from stat import S_ISDIR, S_ISLNK
-from typing import Any, Callable, Iterator, Optional
+from typing import Any, Callable, Iterable, Iterator, Optional
 
 reads: ContextVar[Optional[dict]] = ContextVar("reads", default=None)
 """The collector of the innermost ``recording()``: path → ``stamp(path)``."""
@@ -111,8 +111,18 @@ def note_read(path: Path, since_ns: int) -> None:
     ``since_ns`` may have changed during the build, so it gets a stamp that never matches."""
     if (collected := reads.get()) is None or path in collected:
         return
-    st = stamp(path)
-    collected[path] = CHANGED_DURING_BUILD if isinstance(st, list) and st and isinstance(st[0], int) and st[0] >= since_ns else st
+    collected[path] = stamp(path)
+    stamp_changed_since(since_ns, [path])
+
+
+def stamp_changed_since(since_ns: int, paths: Iterable[Path] | None = None) -> None:
+    """Give each recorded file (or each of ``paths``) written at or after ``since_ns`` a stamp that never matches:
+    another process that works at the same time may have read the file before the change."""
+    collected = reads.get() or {}
+    for path in list(collected) if paths is None else paths:
+        st = collected[path]
+        if isinstance(st, list) and st and isinstance(st[0], int) and st[0] >= since_ns:
+            collected[path] = CHANGED_DURING_BUILD
 
 
 def carry(stamps: dict) -> None:

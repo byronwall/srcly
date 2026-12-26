@@ -9,14 +9,15 @@ from __future__ import annotations
 import threading
 import time
 from collections import defaultdict, deque
+from concurrent.futures import Future
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple
 
 from app.models import SymbolGraph, SymbolGraphEdge, SymbolGraphNode, SymbolIndexInfo, SymbolPath, SymbolSearchHit, SymbolStats
 from app.services.cache import fingerprint, load_derived, save_derived
 from app.services.deps.common import SourceSignature, is_test_path, source_signature, walk_source_files
-from app.services.inputs import carry, note, recording, stamp, unchanged
+from app.services.inputs import carry, note, recording, stamp, stamp_changed_since, unchanged
 from app.services.deps.typescript_deps import TS_EXTENSIONS
 from app.services.dataflow.models import SymbolRefsResult as CheckerResult
 from app.services.symbols.checker import LASTING as LASTING_REASONS
@@ -810,6 +811,20 @@ def _still_current(root: Path, index: SymbolIndex, registry) -> bool:
     return still_missing(root, registry)
 
 
+def _on_thread(call: Callable[[], Any]) -> Future:
+    """``call`` on a daemon thread: when the caller stops first (Ctrl+C, an error), nothing waits for the engine's answer."""
+    out: Future = Future()
+
+    def run() -> None:
+        try:
+            out.set_result(call())
+        except BaseException as exc:
+            out.set_exception(exc)
+
+    threading.Thread(target=run, name="symbol-checker", daemon=True).start()
+    return out
+
+
 def build_symbol_index(root: Path, use_cache: bool = True, binder: str = "tree-sitter", registry=None) -> SymbolIndex:
     """
     The index of a root. ``binder="checker"`` binds TypeScript references with the data-flow
@@ -841,6 +856,19 @@ def build_symbol_index(root: Path, use_cache: bool = True, binder: str = "tree-s
             return stored[0]
     parts: List[FileSymbols] = []
     ts_files = [f for f in files if f.suffix in TS_EXTENSIONS]
+    checked: Optional[CheckerResult] = None
+    reason: Optional[str] = None
+    # An engine already running (the server's, after Data Flow) answers from the Program it built then,
+    # which misses a file added since: that answer is fine for this request but is not saved for later ones.
+    current_program = True
+    asked: Optional[Future] = None
+    started = time.time_ns()
+    if ts_files and binder == "checker":
+        from app.services.dataflow.engine import registry as shared
+
+        current_program = refresh or (registry if registry is not None else shared).get(root) is None
+        # The engine is a process of its own: it builds its Program while this one reads the files.
+        asked = _on_thread(lambda: query_checker(root, registry, refresh=refresh))
     with recording() as reads:
         if ts_files:
             from app.services.symbols.typescript import extract_ts
@@ -857,16 +885,10 @@ def build_symbol_index(root: Path, use_cache: bool = True, binder: str = "tree-s
 
             py_parts, _py_program = extract_py(root, py_files)
             parts.extend(py_parts)
-    checked: Optional[CheckerResult] = None
-    reason: Optional[str] = None
-    # An engine already running (the server's, after Data Flow) answers from the Program it built then,
-    # which misses a file added since: that answer is fine for this request but is not saved for later ones.
-    current_program = True
-    if ts_files and binder == "checker":
-        from app.services.dataflow.engine import registry as shared
-
-        current_program = refresh or (registry if registry is not None else shared).get(root) is None
-        checked, reason = query_checker(root, registry, refresh=refresh)
+        if asked is not None:
+            stamp_changed_since(started)
+    if asked is not None:
+        checked, reason = asked.result()
     index = assemble(root, parts, checked)
     if index.binder != "checker":
         index.binder_reason = reason if binder == "checker" else "asked"

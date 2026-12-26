@@ -1,9 +1,13 @@
 """The checker's references joined to tree-sitter's ids (docs/dataflow-engine.md, Symbol binding)."""
 
+import os
+import threading
 from pathlib import Path
 
+import pytest
+
 from app.services.dataflow.models import SymbolRefsResult
-from app.services.symbols.index import assemble
+from app.services.symbols.index import assemble, build_symbol_index
 from app.services.symbols.typescript import extract_ts
 
 M = "\n".join(
@@ -169,3 +173,68 @@ def test_module_code_on_a_declaration_line_and_python_lookups_keep_their_binder(
     assert ("src/r.ts", "src/r.ts#run") in {(r.source, r.target) for r in idx.references}
     # A Python file keeps tree-sitter's lookup in a checker index.
     assert idx.at("src/p.py", 6, 12, "go") == ("src/p.py#go", [])
+
+
+def test_the_checker_works_while_the_files_are_read(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """The engine's Program and the tree-sitter read share the wait. A read that fails does not wait for the engine."""
+    (tmp_path / "a.ts").write_text("export const a = 1;\n")
+    asked, done = threading.Event(), threading.Event()
+
+    def query(root, registry=None, refresh=False):
+        asked.set()
+        done.wait(30)
+        return None, "engine-crashed"
+
+    def read(root, files):
+        assert asked.wait(30)
+        done.set()
+        return extract_ts(root, files)
+
+    def fail(root, files):
+        assert asked.wait(30)
+        raise OSError("unreadable")
+
+    monkeypatch.setattr("app.services.symbols.index.query_checker", query)
+    monkeypatch.setattr("app.services.symbols.typescript.extract_ts", read)
+    index = build_symbol_index(tmp_path, use_cache=False, binder="checker")
+    assert "a.ts#a" in index.symbols and index.binder_reason == "engine-crashed"
+
+    asked.clear(), done.clear()
+    monkeypatch.setattr("app.services.symbols.typescript.extract_ts", fail)
+    with pytest.raises(OSError, match="unreadable"):
+        build_symbol_index(tmp_path, use_cache=False, binder="checker")
+    assert not done.is_set()
+    # A thread that is not a daemon would hold the process open until the engine answers.
+    assert [t.daemon for t in threading.enumerate() if t.name == "symbol-checker"] == [True]
+    done.set()
+
+
+def test_a_config_changed_while_the_engine_reads_is_not_kept(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """The engine may read an extended config before the edit and the tree-sitter read after it: the next request reads both again."""
+    root = tmp_path / "app"
+    root.mkdir()
+    base = tmp_path / "base.json"
+    base.write_text('{"compilerOptions": {"paths": {"@/*": ["./app/old/*"]}}}')
+    os.utime(base, ns=(0, 10**9))
+    (root / "tsconfig.json").write_text('{"extends": "../base.json"}')
+    (root / "a.ts").write_text('import { b } from "@/b";\nexport const a = b;\n')
+    (root / "b.ts").write_text("export const b = 1;\n")
+    asked, reads = threading.Event(), []
+
+    def query(root, registry=None, refresh=False):
+        asked.set()
+        return None, "no-tsconfig"
+
+    def read(root, files):
+        assert asked.wait(30)
+        reads.append(1)
+        if len(reads) == 1:
+            base.write_text('{"compilerOptions": {"paths": {"@/*": ["./app/*"]}}}')
+        return extract_ts(root, files)
+
+    monkeypatch.setattr("app.services.symbols.index.query_checker", query)
+    monkeypatch.setattr("app.services.symbols.index.still_missing", lambda *a: True)
+    monkeypatch.setattr("app.services.symbols.typescript.extract_ts", read)
+    for _ in range(3):
+        build_symbol_index(root, binder="checker")
+    assert len(reads) == 2
