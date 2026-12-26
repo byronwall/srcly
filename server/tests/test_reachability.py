@@ -58,6 +58,7 @@ def test_reachability_follows_imports_and_config_strings(tmp_path: Path) -> None
 
 def test_no_entries_means_not_analyzed(tmp_path: Path) -> None:
     _write(tmp_path / "lib" / "a.ts", "export const a = 1;\n")
+    _write(tmp_path / "lib" / "A.vue", '<script>\nimport { b } from "~lib/b";\n</script>\n')
     assert analyze(tmp_path) is None
 
 
@@ -761,11 +762,12 @@ def test_a_file_only_a_component_file_imports_is_used(tmp_path: Path) -> None:
     # Vue: the script can follow the template, an attribute can hold code, and a `lang="tsx"` script is read as text.
     _write(root / "src" / "App.vue", '<template>\n  <b @click="open = true">{{ fmt(1) }}</b>\n</template>\n<script setup lang="ts">import { fmt } from "./fmt"</script>\n<script>import "./setup"</script>\n')
     _write(root / "src" / "Work.vue", '<script setup>\nnew Worker(new URL("./worker.ts", import.meta.url));\n// import "./old";\n</script>\n')
-    _write(root / "src" / "Cell.vue", '<script lang="tsx">\nimport { cell } from "./cell";\nexport default () => <b>{cell}</b>;\n</script>\n')
+    _write(root / "src" / "Cell.vue", '<script lang="tsx">\nimport { cell } from "@/cell";\nexport default () => <b>{cell}</b>;\n</script>\n')
     _write(root / "src" / "Ext.vue", '<template><i /></template>\n<script src="./ext.ts"></script>\n')
     _write(root / "src" / "Page.astro", '---\nimport { title } from "./title";\n---\n<h1>{title}</h1>\n<script>import { boot } from "./boot"; boot();</script>\n')
-    # Svelte: `$lib` is SvelteKit's own alias; the tsconfig that sets it is generated.
-    _write(root / "svelte.config.js", "export default {};\n")
+    # A tool loads `.eslintrc.cjs` by name. Component files alone would be no app.
+    _write(root / ".eslintrc.cjs", "module.exports = {};\n")
+    # Svelte: `$lib` is SvelteKit's own alias; the tsconfig that sets it is generated. Vue's `@` can be in a jsconfig.
     _write(root / "src" / "Panel.svelte", '<script lang="ts">\n  import { rows } from "$lib/rows";\n</script>\n{#await import("./lazy") then m}{m.lazy(rows)}{/await}\n')
     _write(root / "src" / "lib" / "rows.ts", 'export { rows } from "$lib/data";\n')
     _write(root / "src" / "lib" / "data.ts", "export const rows = 1;\n")
