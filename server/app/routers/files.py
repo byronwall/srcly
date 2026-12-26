@@ -104,6 +104,7 @@ def get_file_markers(
     ref: str | None = Query(None, description="Git commit to read the file from instead of the disk"),
     pinned_root: str | None = Query(None, alias="repoRoot", description="Worktree root for an exact historical object"),
     scan_root: str | None = Query(None, alias="root", description="The scan root the viewer was opened from"),
+    scan: str | None = Query(None, description="The id of the scan on screen: the findings marks come from its own checks"),
     state_snapshot: str | None = Query(None, alias="stateSnapshot", description="The saved implicit-state run behind the scan's tree (its `state_snapshot`)"),
     facts_snapshot: str | None = Query(None, alias="factsSnapshot", description="The saved data-flow facts run behind the scan's tree (its `facts_snapshot`)"),
 ):
@@ -121,7 +122,7 @@ def get_file_markers(
             raise HTTPException(status_code=404, detail="File not found")
         else:
             markers = collect_markers(str(file_path))
-            markers.update(_findings_markers(file_path, scan_root))
+            markers.update(_findings_markers(file_path, scan_root, scan))
             markers.update(_facts_markers(file_path, scan_root, facts_snapshot))
             markers.update(_state_markers(file_path, scan_root, state_snapshot))
     except HTTPException:
@@ -131,18 +132,33 @@ def get_file_markers(
     return {"markers": markers}
 
 
-def _findings_job_result(file_path: Path, scan_root: str | None):
-    from app.services import findings
+def _findings_job_result(file_path: Path, scan_root: str | None, scan: str | None) -> tuple:
+    """
+    The checks of the ``scan`` on screen, as its tree counts them: a newer scan of the same folder has its own
+    (#1233). Without a scan that holds the file, the checks last run on its folder. With them, whether the file
+    changed after that scan started: its findings then name lines that may have moved.
+    """
+    from app.services import findings, scan_jobs
 
+    if scan:
+        real = file_path.resolve()
+        owner = scan_jobs.manager.get(scan)
+        root = owner.root_path if owner else Path(scan_root).resolve() if scan_root else real.parent
+        if root in (real, *real.parents):
+            if owner is None:
+                return findings.FindingsResult(root=str(root), status="na", reason="This scan is no longer kept: scan again"), False
+            # ctime, not mtime: an older copy moved over the file keeps its old mtime.
+            return owner.findings_result(), real.is_file() and real.stat().st_ctime > owner.created_at
     job = findings.manager.for_file(file_path, scan_root)
-    return job.result if job is not None else None
+    return (job.result if job is not None else None), False
 
 
-def _findings_markers(file_path: Path, scan_root: str | None) -> dict:
-    """Lines behind ``finding_count`` / ``error_count``, from the last checks run on this file."""
+def _findings_markers(file_path: Path, scan_root: str | None, scan: str | None) -> dict:
+    """Lines behind ``finding_count`` / ``error_count``, from the same checks as the file's findings list."""
     from app.services import findings
 
-    return findings.markers_for(str(file_path), _findings_job_result(file_path, scan_root))
+    result, moved = _findings_job_result(file_path, scan_root, scan)
+    return {} if moved else findings.markers_for(str(file_path), result)
 
 
 def _facts_markers(file_path: Path, scan_root: str | None, snapshot: str | None) -> dict:
@@ -170,16 +186,21 @@ def _state_markers(file_path: Path, scan_root: str | None, snapshot: str | None)
 def get_file_findings(
     path: str = Query(..., description="Absolute path to the file"),
     scan_root: str | None = Query(None, alias="root", description="The scan root the viewer was opened from"),
+    scan: str | None = Query(None, description="The id of the scan on screen"),
 ):
     """
-    Lint and type-check findings for one file from the checks of the scan at ``root``, else the latest scan's:
+    Lint and type-check findings for one file from the checks of ``scan``, else of the latest scan at ``root`` or of the file:
     ``{"status": "ok"|"partial"|"running"|"na", "reason", "tools": [...], "findings":
     [{line, column, rule, message, severity, tool}]}``. ``tools`` are the
     checkers that covered the file, so the viewer can say which one ran.
     """
     from app.services import findings
 
-    return findings.file_findings(str(Path(path)), _findings_job_result(Path(path), scan_root))
+    result, moved = _findings_job_result(Path(path), scan_root, scan)
+    data = findings.file_findings(str(Path(path)), result)
+    if moved and data["status"] in ("ok", "partial"):
+        return {**data, "status": "na", "reason": "The file changed after this scan, so its lines may have moved: scan again"}
+    return data
 
 
 @router.get("/commits")

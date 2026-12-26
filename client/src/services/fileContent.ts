@@ -29,6 +29,8 @@ export async function fetchFileMarkers(args: {
   ref?: string | null;
   /** The scan root for live source; the worktree root at a `ref`. */
   repoRoot?: string;
+  /** The scan on screen: the findings marks come from its own checks. */
+  scan?: string | null;
   /** The saved implicit-state run behind the scan's tree (`state_snapshot`): marks come from that run only. */
   stateSnapshot?: string;
   /** The saved data-flow facts run behind the tree (`facts_snapshot`): the dropped-promise and defense marks come from it. */
@@ -39,10 +41,13 @@ export async function fetchFileMarkers(args: {
   if (args.ref) {
     query.set("ref", args.ref);
     if (args.repoRoot) query.set("repoRoot", args.repoRoot);
-  } else if (args.repoRoot) {
-    query.set("root", args.repoRoot);
-    if (args.stateSnapshot) query.set("stateSnapshot", args.stateSnapshot);
-    if (args.factsSnapshot) query.set("factsSnapshot", args.factsSnapshot);
+  } else {
+    if (args.scan) query.set("scan", args.scan);
+    if (args.repoRoot) {
+      query.set("root", args.repoRoot);
+      if (args.stateSnapshot) query.set("stateSnapshot", args.stateSnapshot);
+      if (args.factsSnapshot) query.set("factsSnapshot", args.factsSnapshot);
+    }
   }
   const res = await fetch(`/api/files/markers?${query}`, { signal: args.signal });
   if (!res.ok) throw new Error(`Failed to locate metrics: ${res.status} ${res.statusText}`);
