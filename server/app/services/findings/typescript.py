@@ -12,8 +12,10 @@ import json
 import os
 import re
 import subprocess
+from collections import Counter
 from pathlib import Path
-from typing import Any, Optional
+from types import MappingProxyType
+from typing import Any, Callable, Mapping, Optional
 
 from app.services.findings.model import Finding, rel_label
 from app.services.findings.tools import SkippedTool, Tool, ToolFailed, find_up, find_within, first_line, run_process, timeout_for
@@ -95,24 +97,62 @@ def script_configs(folder: Path) -> list[Path]:
     return out
 
 
-def _adds_no_file(config: Path, listed: list[Path]) -> bool:
-    """Whether ``config`` extends a listed config of its folder and picks no files itself (``tsconfig.build.json``):
-    every file it checks is already checked."""
+def _setting(config: Path, pick: Callable[[dict[str, Any]], Any], depth: int = 0) -> Any:
+    """What ``pick`` finds in ``config``, else through its relative ``extends``; None when neither has it or a file cannot be read."""
+    try:
+        data = read_jsonc(config)
+    except (OSError, ValueError):
+        return None
+    if (found := pick(data)) is not None:
+        return found
+    bases = data.get("extends")
+    # A later base wins over an earlier one.
+    for base in reversed(bases if isinstance(bases, list) else [bases]):
+        if isinstance(base, str) and base.startswith(".") and depth < 8:
+            target = (config.parent / base).resolve()
+            found = _setting(target if target.is_file() else Path(f"{target}.json"), pick, depth + 1)
+            if found is not None:
+                return found
+    return None
+
+
+def _options(data: dict[str, Any]) -> dict[str, Any]:
+    options = data.get("compilerOptions")
+    return options if isinstance(options, dict) else {}
+
+
+# Options that change what tsc writes and not what it reports. ``declaration``, ``composite`` and ``rootDir`` are not here:
+# each makes tsc report more (TS4023, TS6307, TS6059).
+_OUTPUT_OPTIONS = frozenset({
+    "noEmit", "noEmitOnError", "outDir", "declarationDir", "declarationMap", "emitDeclarationOnly", "sourceMap", "inlineSourceMap",
+    "inlineSources", "removeComments", "incremental", "tsBuildInfoFile"})
+
+
+def _checks_nothing_new(config: Path, listed: list[Path]) -> bool:
+    """Whether ``config`` only extends a listed config of its folder (``tsconfig.build.json``), adds no file and checks none
+    of them differently (#1231)."""
     try:
         data = read_jsonc(config)
     except (OSError, ValueError):
         return False
     bases = data.get("extends")
     bases = bases if isinstance(bases, list) else [bases]
-    return "files" not in data and "include" not in data and any(
-        isinstance(b, str) and b.startswith(".") and base.parent == config.parent and (config.parent / b).resolve() in (base, base.with_suffix(""))
-        for b in bases for base in listed)
+    if "files" in data or "include" in data or len(bases) != 1 or not isinstance(bases[0], str) or not bases[0].startswith("."):
+        return False
+    target = (config.parent / bases[0]).resolve()
+    base = next((b for b in listed if b.parent == config.parent and target in (b, b.with_suffix(""))), None)
+    if base is None:
+        return False
+    # Its own ``exclude`` replaces the base's: an entry it leaves out adds files.
+    if "exclude" in data and not set(_setting(base, lambda d: d.get("exclude")) or ()) <= set(data["exclude"] or ()):
+        return False
+    return all(o in _OUTPUT_OPTIONS or v == _setting(base, lambda d: _options(d).get(o)) for o, v in _options(data).items())
 
 
 def tsconfigs(root: Path, stop: Optional[Path]) -> list[Path]:
     """
     tsconfig.json files under ``root`` or, failing that, the nearest above it; solutions expanded. Then the other
-    configs their packages' scripts give to tsc (``tsc -p tsconfig.site.json``), when they can add files (#1042).
+    configs their packages' scripts give to tsc (``tsc -p tsconfig.site.json``), when they can add files (#1042) or check them differently (#1231).
     """
     found = find_within(root, frozenset({"tsconfig.json"}))
     if not found:
@@ -127,29 +167,14 @@ def tsconfigs(root: Path, stop: Optional[Path]) -> list[Path]:
     folders = dict.fromkeys([*(c.parent for c in found), *(p.parent for p in find_within(root, frozenset({"package.json"})))])
     named = [p for folder in folders for config in script_configs(folder) for p in expand_solution(config)]
     for project in named:
-        if project not in out and (stop is None or stop.resolve() in project.parents) and not _adds_no_file(project, out):
+        if project not in out and (stop is None or stop.resolve() in project.parents) and not _checks_nothing_new(project, out):
             out.append(project)
     return out
 
 
-def checks_js(config: Path, depth: int = 0) -> bool:
+def checks_js(config: Path) -> bool:
     """Whether ``config`` turns ``checkJs`` on, itself or through a relative ``extends``; False when it cannot be read."""
-    try:
-        data = read_jsonc(config)
-    except (OSError, ValueError):
-        return False
-    options = data.get("compilerOptions")
-    if isinstance(options, dict) and "checkJs" in options:
-        return options["checkJs"] is True
-    bases = data.get("extends")
-    # A later base wins over an earlier one.
-    for base in reversed(bases if isinstance(bases, list) else [bases]):
-        if isinstance(base, str) and base.startswith(".") and depth < 8:
-            target = (config.parent / base).resolve()
-            target = target if target.is_file() else Path(f"{target}.json")
-            if checks_js(target, depth + 1):
-                return True
-    return False
+    return _setting(config, lambda d: _options(d).get("checkJs")) is True
 
 
 def tsc_extensions(config: Path) -> tuple[str, ...]:
@@ -317,6 +342,17 @@ GATED: tuple[tuple[str, bool, tuple[str, ...]], ...] = (
 )
 # Reported for unused locals and for unused parameters alike: on when either option is, partial when one is.
 EITHER_UNUSED = ("TS6133", "TS6198")
+# What tsc reports on a file it only parses. ``SYNTAX_CODES`` come from its scanner and parser alone; ``SYNTAX_PARTLY``
+# come from its checker too, which does not run there. Every other code, TS1xxx or not, is the checker's (#1201).
+# Held to srcly's TypeScript by ``tests/test_ts_gates.py``.
+SYNTAX_CODES = tuple(f"TS{n}" for n in (
+    1002, 1007, 1010, 1011, 1012, 1034, 1068, 1109, 1121, 1124, 1127, 1128, 1129, 1130, 1131, 1132, 1134, 1135, 1137, 1138,
+    1139, 1140, 1144, 1145, 1146, 1160, 1161, 1177, 1178, 1179, 1180, 1181, 1209, 1260, 1351, 1352, 1353, 1357, 1381, 1382,
+    1385, 1386, 1387, 1388, 1389, 1390, 1434, 1435, 1436, 1437, 1438, 1439, 1440, 1441, 1442, 1443, 1472, 1477, 1478, 1489,
+    1490, 2657, 2754, 2809, 2819, 6188, 6189, 17002, 17006, 17007, 17008, 17014, 17015, 17021, 18009, 18026, 18029, 18030))
+# The checker reads a regular expression with the same scanner, so the escape codes (TS1125, TS1487, ...) are here.
+SYNTAX_PARTLY = tuple(f"TS{n}" for n in (
+    1003, 1005, 1110, 1125, 1126, 1136, 1142, 1198, 1199, 1228, 1359, 1433, 1487, 1488, 2427, 2457, 18016))
 _STRICT = ("noImplicitAny", "strictNullChecks", "strictPropertyInitialization", "noImplicitThis")
 # Resolves a tsconfig with the project's own TypeScript and prints the options that gate codes, effective values.
 _COVERAGE_JS = """
@@ -406,7 +442,6 @@ def tsc_scopes(config: Path, binary: Path, name: str, listed: list[str]) -> Opti
         elif locals_ != params:
             have, lack = ("noUnusedLocals", "parameters") if locals_ else ("noUnusedParameters", "locals")
             partial[code] = f"Only {have} is on in {name}: unused {lack} are not reported"
-    syntax = sorted(c for c in diagnostic_codes() or () if re.fullmatch(r"TS1\d{3}", c))
     scopes: list[dict] = []
     nocheck, js, dts = [], [], []
     for f in listed:
@@ -417,12 +452,14 @@ def tsc_scopes(config: Path, binary: Path, name: str, listed: list[str]) -> Opti
             js.append(f)
         elif f.endswith((".d.ts", ".d.mts", ".d.cts")) and opts.get("skipLibCheck"):
             dts.append(f)
-    if nocheck:
-        scopes.append({"files": nocheck, "on": syntax, "why": "The file starts with // @ts-nocheck: tsc checks only its syntax"})
-    if js:
-        scopes.append({"files": js, "on": syntax, "why": f"checkJs is off in {name}: tsc checks only the syntax of JavaScript"})
-    if dts:
-        scopes.append({"files": dts, "on": syntax, "why": f"skipLibCheck is on in {name}: tsc checks only the syntax of declaration files"})
+    for files, why in (
+        (nocheck, "The file starts with // @ts-nocheck: tsc checks only its syntax"),
+        (js, f"checkJs is off in {name}: tsc checks only the syntax of JavaScript"),
+        (dts, f"skipLibCheck is on in {name}: tsc checks only the syntax of declaration files"),
+    ):
+        if files:
+            scopes.append({"files": files, "on": [*SYNTAX_CODES, *SYNTAX_PARTLY], "why": why,
+                           "partial": {c: f"{why}, and its type checker reports {c} too" for c in SYNTAX_PARTLY}})
     scopes.append({"files": None, "on": None, "off": off, "partial": partial})
     return scopes
 
@@ -543,8 +580,8 @@ def nested_flat(config: Path, configs: list[Path]) -> list[Path]:
     return sorted(c.parent for c in configs if is_flat(c) and config.parent in c.parent.parents)
 
 
-def parse_eslint(stdout: str, tool_id: str) -> tuple[list[Finding], list[str], dict[str, str]]:
-    """ESLint's JSON → (findings, files it linted, files it could not parse → why)."""
+def parse_eslint(stdout: str, tool_id: str) -> tuple[list[Finding], list[str], dict[str, str], dict[str, Counter[str]]]:
+    """ESLint's JSON → (findings, files it linted, files it could not parse → why, files → the rules it hid findings of → how many)."""
     try:
         data = json.loads(stdout)
     except json.JSONDecodeError as exc:
@@ -554,9 +591,12 @@ def parse_eslint(stdout: str, tool_id: str) -> tuple[list[Finding], list[str], d
     findings: list[Finding] = []
     files: list[str] = []
     unread: dict[str, str] = {}
+    hidden: dict[str, Counter[str]] = {}
     for entry in data:
         path = os.path.realpath(entry.get("filePath", ""))
         files.append(path)
+        if rules := Counter(m["ruleId"] for m in entry.get("suppressedMessages") or [] if m.get("ruleId")):
+            hidden[path] = rules
         for msg in entry.get("messages") or []:
             if msg.get("fatal"):
                 # No rule ran on a file ESLint could not parse: its rules' counts there are not 0.
@@ -574,7 +614,7 @@ def parse_eslint(stdout: str, tool_id: str) -> tuple[list[Finding], list[str], d
                     tool=tool_id,
                 )
             )
-    return findings, files, unread
+    return findings, files, unread, hidden
 
 
 # A relative path written in a config: `import x from "./rules/a.js"`, `require("../base.cjs")`, `extends: "./base.json"`.
@@ -692,8 +732,11 @@ def inline_off(path: str) -> dict[str, str]:
     return out
 
 
-def eslint_scopes(config: Path, files: list[str], timeout: float) -> tuple[Optional[list[dict]], Optional[list[str]]]:
-    """(``ToolRun.scopes``, the rules on somewhere) for an ESLint run, from its own config per file; Nones when it cannot say."""
+def eslint_scopes(
+    config: Path, files: list[str], timeout: float, hidden: Mapping[str, Mapping[str, int]] = MappingProxyType({}),
+) -> tuple[Optional[list[dict]], Optional[list[str]]]:
+    """(``ToolRun.scopes``, the rules on somewhere) for an ESLint run, from its own config per file and the findings it hid
+    (``parse_eslint``); Nones when it cannot say."""
     from app.services.dataflow.availability import locate_node
 
     if not files:
@@ -711,16 +754,20 @@ def eslint_scopes(config: Path, files: list[str], timeout: float) -> tuple[Optio
     grouped: dict[tuple, list[str]] = {}
     for f, i in zip(files, picks):
         own = tuple(sorted(inline_off(f).items())) if i >= 0 and sets[i]["inline"] else ()
-        grouped.setdefault((i, own), []).append(f)
+        grouped.setdefault((i, own, tuple(sorted(hidden.get(f, {}).items()))), []).append(f)
     scopes: list[dict] = []
-    for (i, own), fs in grouped.items():
+    for (i, own, hid), fs in grouped.items():
         on = sets[i]["on"] if i >= 0 else []
         # A rule with its own entry (`eslint-enable x` after `eslint-disable`) wins over the one for every rule.
         state = {r: own_state for r in on if (own_state := dict(own).get(r) or dict(own).get("*"))}
         scopes.append({
             "files": fs, "on": [*on, *_ESLINT_PSEUDO] if i >= 0 else [],
             "off": {r: f"A comment in this file turns {r} off" for r, s in state.items() if s == "off"},
-            "partial": {r: f"A comment in this file turns {r} off for a part of it" for r, s in state.items() if s == "partial"},
+            "partial": {
+                # A comment on one line, or an entry of the project's ESLint suppressions file (#1230).
+                **{r: f"A comment in this file, or the ESLint suppressions file, hides {n} of its {r} findings" for r, n in hid if r in on},
+                **{r: f"A comment in this file turns {r} off for a part of it" for r, s in state.items() if s == "partial"},
+            },
         })
     return scopes, sorted({r for s in sets for r in s["on"]})
 
@@ -757,11 +804,11 @@ class EslintTool(Tool):
             if any(_ESLINT_ALL_IGNORED.search(stream) for stream in (out.stderr, out.stdout)):
                 raise ToolFailed("all selected files are ignored; check ignore and file patterns in the ESLint config")
             raise ToolFailed(f"exit code {out.returncode}; run ESLint directly for details")
-        findings, files, unread = parse_eslint(out.stdout or "[]", self.id)
+        findings, files, unread, hidden = parse_eslint(out.stdout or "[]", self.id)
         mine = self.meant
         self.unread = {p: why for p, why in unread.items() if mine(p)}
         files = [f for f in files if mine(f)]
-        self.scopes, self.reports = eslint_scopes(self.config, files, self.timeout)
+        self.scopes, self.reports = eslint_scopes(self.config, files, self.timeout, hidden)
         return [f for f in findings if mine(f.path)], files
 
 
