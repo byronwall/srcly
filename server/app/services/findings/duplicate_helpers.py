@@ -782,7 +782,6 @@ def groups(found: list[Helper], package_of, resolve: Optional[Resolve] = None) -
 
 def check_files(root: Path, files: list[str], tool_id: str, deadline: float) -> tuple[list[Finding], list[str]]:
     sources: list[tuple[str, bytes, set[str]]] = []
-    declared: Counter[tuple[str, str]] = Counter()  # (package, function name) → files
     checked: list[str] = []
     unread: list[str] = []
     packages: dict[str, str] = {}
@@ -812,10 +811,10 @@ def check_files(root: Path, files: list[str], tool_id: str, deadline: float) -> 
             unread.append(f"{rel} ({exc.strerror or type(exc).__name__})")
             continue
         checked.append(str(full))
-        names = _names_of(rel, source)
-        sources.append((rel, source, names))
-        declared.update((package_of(rel), name) for name in names)
+        sources.append((rel, source, _names_of(rel, source)))
 
+    # (package, function name) → files. Counted after the reads, so that all folders get their package at one moment.
+    declared = Counter((package_of(rel), name) for rel, _source, names in sources for name in names)
     # Most names are in one file, and no group holds them: only a file with a shared name is read in full.
     found: list[Helper] = []
     for rel, source, names in sources:
