@@ -200,7 +200,8 @@ def _measure(path: Path, window: str, rev: Optional[str], timeout: float) -> Act
 
 def _dirty_note(root: Path, timeout: float) -> str:
     try:
-        changed = [line for line in _git(root, "status", "--porcelain", "--untracked-files=no", timeout=timeout).splitlines() if line.strip()]
+        # A plain `git status` can rewrite .git/index, a file the dead-code check stamps: the next scan would run every check again.
+        changed = [line for line in _git(root, "--no-optional-locks", "status", "--porcelain", "--untracked-files=no", timeout=timeout).splitlines() if line.strip()]
     except GitError:
         return ""
     if not changed:
