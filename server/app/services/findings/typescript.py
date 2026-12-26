@@ -509,6 +509,8 @@ class TscTool(Tool):
 
     def check(self):
         cwd = self.config.parent
+        # A package link can lead to another version while the declarations read before stay as they were.
+        note_installs(cwd)
         cmd = [str(self.binary), "--noEmit", "--pretty", "false", "--listFiles", "-p", str(self.config)]
         out = run_process(cmd, cwd, self.timeout)
         findings, listed, global_errors = parse_tsc(out.stdout, cwd, self.id)

@@ -961,7 +961,7 @@ def test_an_edit_to_a_file_the_eslint_config_imports_reruns_eslint(tmp_path: Pat
     assert runs() == 3 and runs() == 3
 
 
-@pytest.mark.parametrize("tool", ["eslint"])
+@pytest.mark.parametrize("tool", ["eslint", "tsc", "casts"])
 def test_an_install_at_the_workspace_root_reruns_a_package_check(tmp_path: Path, tool: str) -> None:
     """A workspace package has its own ``node_modules``, and the package manager's marker is only in the root's."""
     from app.services import cache
