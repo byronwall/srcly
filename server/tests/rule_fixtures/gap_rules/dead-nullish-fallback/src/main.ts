@@ -291,12 +291,21 @@ function pickMaybe(text: string | object) {
 function pickNull(row: Doc) {
   return row?.title; // `!== null` leaves undefined, which a missed lookup gives
 }
+function pickEither(row: Doc) {
+  return row?.title; // the other side of `||` can let the caller through
+}
+function pickOther(row: Doc) {
+  return row?.title; // an equality that failed proves nothing
+}
 export function kinds(pages: Page[], texts: string[], mixed: (string | object)[], list: Doc[]) {
   if (pages[0] instanceof Page) pickPage(pages[0]);
   if (typeof texts[0] === "string") pickText(texts[0]);
   if (typeof mixed[0] === "object") pickMaybe(mixed[0]);
   if (list[4] !== null) pickNull(list[4]);
   if (isDoc(list[5])) pickChecked(list[5]);
+  if (list[6] || texts.length) pickEither(list[6]);
+  if (list[7]?.id === "a") return;
+  else pickOther(list[7]);
 }
 export function nested(list: Doc[], source: { named: Doc[]; one: Doc }) {
   let first = loadDoc("a"), named = loadDoc("b"), late = loadDoc("c");
