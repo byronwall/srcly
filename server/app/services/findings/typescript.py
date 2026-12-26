@@ -349,10 +349,10 @@ SYNTAX_CODES = tuple(f"TS{n}" for n in (
     1002, 1007, 1010, 1011, 1012, 1034, 1068, 1109, 1121, 1124, 1127, 1128, 1129, 1130, 1131, 1132, 1134, 1135, 1137, 1138,
     1139, 1140, 1144, 1145, 1146, 1160, 1161, 1177, 1178, 1179, 1180, 1181, 1209, 1260, 1351, 1352, 1353, 1357, 1381, 1382,
     1385, 1386, 1387, 1388, 1389, 1390, 1434, 1435, 1436, 1437, 1438, 1439, 1440, 1441, 1442, 1443, 1472, 1477, 1478, 1489,
-    1490, 2754, 2809, 2819, 6188, 6189, 17002, 17006, 17007, 17008, 17014, 17015, 17021, 18009, 18026, 18029, 18030))
+    1490, 2657, 2754, 2809, 2819, 6188, 6189, 17002, 17006, 17007, 17008, 17014, 17015, 17021, 18009, 18026, 18029, 18030))
 # The checker reads a regular expression with the same scanner, so the escape codes (TS1125, TS1487, ...) are here.
 SYNTAX_PARTLY = tuple(f"TS{n}" for n in (
-    1003, 1005, 1110, 1125, 1126, 1136, 1142, 1198, 1199, 1228, 1359, 1433, 1487, 1488, 2427, 2457, 2657, 18016))
+    1003, 1005, 1110, 1125, 1126, 1136, 1142, 1198, 1199, 1228, 1359, 1433, 1487, 1488, 2427, 2457, 18016))
 # The checker's few codes that tsc reports on JavaScript too while ``checkJs`` is not set (TypeScript's ``plainJSErrors``).
 PLAIN_JS_CODES = tuple(f"TS{n}" for n in (
     1005, 1009, 1013, 1014, 1029, 1030, 1031, 1042, 1044, 1048, 1049, 1053, 1054, 1089, 1090, 1091, 1097, 1100, 1101, 1102,
@@ -772,8 +772,7 @@ def eslint_scopes(
             "off": {r: f"A comment in this file turns {r} off" for r, s in state.items() if s == "off"},
             "partial": {
                 # A comment on one line, or an entry of the project's ESLint suppressions file (#1230).
-                **{r: f"ESLint hides {n} {r} {'finding' if n == 1 else 'findings'} in this file: a comment or the suppressions file turns {'it' if n == 1 else 'them'} off"
-                   for r, n in hid if r in on},
+                **{r: f"A comment in this file, or the ESLint suppressions file, hides {n} of its {r} findings" for r, n in hid if r in on},
                 **{r: f"A comment in this file turns {r} off for a part of it" for r, s in state.items() if s == "partial"},
             },
         })

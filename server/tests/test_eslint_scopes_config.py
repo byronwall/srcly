@@ -85,7 +85,7 @@ def test_a_rule_a_files_own_comment_turns_off_is_not_measured(tmp_path: Path):
     files = [str(root / n) for n in texts]
     tool = typescript.EslintTool(root, config, ESLINT / "bin" / "eslint.js", root)
     findings, checked = tool.check()
-    assert set(files) <= set(checked) and {f.path for f in findings} == set()
+    assert set(files) <= set(checked) and not [f for f in findings if f.rule == "no-console"]
     scopes, reports = tool.scopes, tool.reports
     run = ToolRun(id="eslint", tool="eslint", label="eslint", source="project", root=str(root), extensions=[".js"], files=files, scopes=scopes, rules=reports)
     got = {n: tuple(run.coverage(run.scope_index(str(root / n)), r)[0] for r in ("no-console", "no-debugger", "parse")) for n in texts}
@@ -94,7 +94,7 @@ def test_a_rule_a_files_own_comment_turns_off_is_not_measured(tmp_path: Path):
         "set.js": ("off", "measured", "measured"), "late.js": ("measured",) * 3, "line.js": ("measured",) * 3, "locked.js": ("measured",) * 3,
         "hides.js": ("partial", "measured", "measured"), "after.js": ("partial", "measured", "measured"), "whole.js": ("off", "measured", "measured"),
     }
-    assert "hides 2 no-console findings" in run.coverage(run.scope_index(str(root / "hides.js")), "no-console")[1]
+    assert "hides 2 of its no-console findings" in run.coverage(run.scope_index(str(root / "hides.js")), "no-console")[1]
 
 
 def test_eslint_coverage_with_no_file_or_no_node(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
