@@ -512,10 +512,11 @@ class _CountedTool(Tool):
 
 
 class _StuckTool(Tool):
-    """Past its own timeout with a process running, as a checker that waits on something else."""
+    """Past its own timeout with a process running and a helper beside it, as ESLint's coverage query is."""
 
     def check(self):
         (self.root / f"{self.id}.pid").write_text(str(os.getpid()))
+        subprocess.Popen(["sh", "-c", f"echo $$ > '{self.root / self.id}.helper'; sleep 60"])
         run_process(["sh", "-c", f"echo $$ > '{self.root / self.id}.child'; sleep 60"], self.root, 60)
         return [], None
 
@@ -549,7 +550,7 @@ def test_tools_queue_behind_a_limit_and_a_stuck_one_is_killed_with_its_process(p
     assert [t.id for t in result.tools] == ["stuck0", "stuck1", "dies", *(f"t{i}" for i in range(8))]
     assert [t.outcome for t in result.tools] == ["timed-out"] * 2 + ["failed"] + ["ran"] * 8
     assert result.tools[2].reason.startswith("dies crashed: worker exited")
-    assert all(_gone(plain_repo / f"stuck{i}.{which}") for i in range(2) for which in ("pid", "child"))
+    assert all(_gone(plain_repo / f"stuck{i}.{which}") for i in range(2) for which in ("pid", "child", "helper"))
     now = peak = 0
     for line in sorted((plain_repo / "spans.txt").read_text().splitlines()):
         peak = max(peak, now := now + int(line.split()[1]))
