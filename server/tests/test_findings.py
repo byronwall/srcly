@@ -503,6 +503,8 @@ def test_a_timed_out_tool_is_na_not_zero(plain_repo: Path) -> None:
 
 class _CountedTool(Tool):
     def check(self):
+        if "SRCLY_SET_AFTER_START" not in os.environ:
+            raise ToolFailed("the worker has the environment of the fork server, not of its caller")
         with open(self.root / "spans.txt", "a") as fh:
             fh.write(f"{time.time()} 1\n")
             fh.flush()
@@ -542,6 +544,7 @@ def test_tools_queue_behind_a_limit_and_a_stuck_one_is_killed_with_its_process(p
     """The server waited for as long as a stuck checker did (#1257)."""
     monkeypatch.setattr(runner, "MAX_RUNNING_TOOLS", 2)
     monkeypatch.setattr(runner, "GRACE_SECONDS", 5.0)
+    monkeypatch.setenv("SRCLY_SET_AFTER_START", "1")
     planned = [*(_plain(_StuckTool, plain_repo, f"stuck{i}", 0.1) for i in range(2)), _plain(_DyingTool, plain_repo, "dies"),
                *(_plain(_CountedTool, plain_repo, f"t{i}") for i in range(8))]
     started = time.monotonic()
@@ -575,6 +578,19 @@ def test_a_result_keeps_the_reads_of_every_worker(plain_repo: Path, monkeypatch)
     with inputs.recording() as reads:
         run_tools(plain_repo, [_plain(_NotingTool, plain_repo, "one"), _plain(_NotingTool, plain_repo, "two")])
     assert list(reads) == [outside] and not inputs.unchanged(reads)
+
+
+def test_two_workers_that_read_two_states_of_a_file_leave_no_stamp_that_holds(tmp_path: Path) -> None:
+    """The later read can come back first, and its stamp matches the file as it is: the other worker's answer is still old."""
+    path = tmp_path / "eslint.config.js"
+    path.write_text("old")
+    old = inputs.stamp(path)
+    path.write_text("newer")
+    with inputs.recording() as reads:
+        inputs.carry({path: inputs.stamp(path)})
+        assert inputs.unchanged(reads)
+        inputs.carry({path: old})
+    assert not inputs.unchanged(reads)
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="needs SIGINT")
