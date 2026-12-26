@@ -143,6 +143,46 @@ def test_cross_module_references_through_packages_and_init(tmp_path: Path):
     assert {(k, t) for s, k, t, _r in r if s == "pkg/app.py#Made"} == {("call", "pkg/app.py#local_import"), ("read", "pkg/app.py#Key")}
 
 
+def test_a_package_star_re_export_leads_to_the_one_module_that_defines_the_name(tmp_path: Path):
+    write(
+        tmp_path,
+        "pkg/__init__.py",
+        "from .base import *\nfrom .crud import *\nfrom .twin import *\nfrom .listed import *\nfrom .computed import *\nfrom .again import *\n",
+    )
+    write(tmp_path, "pkg/root.py", "class Root:\n    def go(self): pass\n")
+    # Root comes through two modules, one of which imports it back from the package: still one definition.
+    write(tmp_path, "pkg/base.py", "from .root import Root\nclass Twice: pass\nclass _Hidden: pass\n")
+    write(tmp_path, "pkg/crud.py", "from . import Root\nclass Crud(Root): pass\n")
+    write(tmp_path, "pkg/twin.py", "class Twice: pass\n")
+    write(tmp_path, "pkg/listed.py", "__all__ = ['_Shown']\nclass _Shown: pass\nclass Unlisted: pass\n")
+    write(tmp_path, "pkg/computed.py", "__all__ = [n for n in dir()]\nclass Computed: pass\n")
+    write(tmp_path, "pkg/again/__init__.py", "from .deep import *\n")
+    write(tmp_path, "pkg/again/deep.py", "class Deep: pass\n")
+    write(tmp_path, "lib/__init__.py", "from outside import *\nfrom .own import *\n")
+    write(tmp_path, "lib/own.py", "class Own: pass\n")
+    names = ["Root", "Crud", "Deep", "_Shown", "Twice", "_Hidden", "Unlisted", "Computed"]
+    write(
+        tmp_path,
+        "use.py",
+        "\n".join(
+            [
+                f"from pkg import {', '.join(names)}",
+                "from lib import Own",
+                *[f"class Sub{n}({n}):\n    def run(self): self.go()" for n in [*names, "Own"]],
+            ]
+        ),
+    )
+    r = refs(build_symbol_index(tmp_path, use_cache=False))
+    # Twice has two definitions, and the outside star or the computed list can change what Own and Computed are.
+    assert {(s, t) for s, k, t, _r in r if k == "extends" and s.startswith("use.py")} == {
+        ("use.py#SubRoot", "pkg/root.py#Root"),
+        ("use.py#SubCrud", "pkg/crud.py#Crud"),
+        ("use.py#SubDeep", "pkg/again/deep.py#Deep"),
+        ("use.py#Sub_Shown", "pkg/listed.py#_Shown"),
+    }
+    assert {s for s, k, t, how in r if t == "pkg/root.py#Root.go" and how == "exact"} == {"use.py#SubRoot.run", "use.py#SubCrud.run"}
+
+
 def test_scoping_globals_decorators_and_name_only_members(tmp_path: Path):
     write(tmp_path, "m.py", "class A:\n    def only(self): pass\n    def shared(self): pass\nclass B:\n    def shared(self): pass\n")
     write(

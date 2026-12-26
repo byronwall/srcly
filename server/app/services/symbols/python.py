@@ -65,6 +65,7 @@ class PyProgram:
 
                 print(f"[symbols] failed to parse {f}: {e}", file=sys.stderr)
         self.defined: Dict[Path, Set[str]] = {f: {d.name for d in i.declarations} for f, i in self.infos.items()}
+        self.listed: Dict[Path, Optional[Set[str]]] = {}
         self.rel_of: Dict[Path, str] = {}
         for f in self.infos:
             try:
@@ -73,13 +74,14 @@ class PyProgram:
                 continue
 
     def find_definer(self, file: Path, name: str, depth: int = 0) -> Tuple[Path, str]:
-        """Pass a name through package `__init__` re-exports to the module that defines it ("" = a submodule)."""
+        """Pass a name through package `__init__` re-exports, named or starred, to the module that defines it ("" = a submodule)."""
         info = self.infos.get(file)
         if info is None or depth > 10 or not info.is_package or name in self.defined.get(file, set()):
             return file, name
         src = info.imported_names.get(name)
         if src is None:
-            return file, name
+            found = self._sources(file, name, {})
+            return next(iter(found)) if len(found) == 1 else (file, name)
         mod, orig = src
         sub = self.index.resolve(f"{mod}.{orig}")
         if sub is not None and sub != file:
@@ -88,6 +90,60 @@ class PyProgram:
         if target is None or target == file:
             return file, name
         return self.find_definer(target, orig, depth + 1)
+
+    def _sources(self, file: Path, name: str, seen: Dict[Tuple[Path, str], Set[Tuple[Path, str]]]) -> Set[Tuple[Path, str]]:
+        """
+        Every place a module can have a name from, through its imports and star imports ("" = a submodule).
+        One place is an answer. With more, which one wins depends on what runs, so there is none.
+        """
+        if name in self.defined.get(file, set()):
+            return {(file, name)}
+        if (file, name) in seen:  # a second path to a module, or a cycle
+            return seen[file, name]
+        found = seen[file, name] = set()
+        info = self.infos.get(file)
+        if info is None:
+            return found
+        if name in info.imported_names:
+            mod, orig = info.imported_names[name]
+            sub, target = self.index.resolve(f"{mod}.{orig}"), self.index.resolve(mod)
+            if sub is not None:
+                found.add((sub, ""))
+            elif target is None:
+                found.add((Path(mod), orig))  # a library's
+            elif (target, orig) in seen:
+                found |= seen[target, orig]
+            else:
+                found |= self._sources(target, orig, seen) or {(target, orig)}
+            return found
+        for imp in info.imports:
+            if not imp.star:
+                continue
+            target = self.index.resolve(imp.module)
+            if target is None:
+                found.add((Path(imp.module), name))  # a library's star can hold any name
+                continue
+            listed = self._listed(target)
+            hidden = name.startswith("_") if listed is None else bool(listed) and name not in listed
+            through = set() if hidden else self._sources(target, name, seen)
+            found |= through
+            if through and listed == set():
+                found.add((target, "__all__"))  # a computed `__all__` can leave the name out
+        return found
+
+    def _listed(self, file: Path) -> Optional[Set[str]]:
+        """The names in a module's `__all__`: None without one, empty when it is not one plain list."""
+        if file not in self.listed:
+            root = self.infos[file].tree_root if file in self.infos else None
+            lists = [n for n in root.named_children if b"__all__" in (n.text or b"")] if root is not None else []
+            names: Optional[Set[str]] = set() if lists else None
+            if len(lists) == 1 and (a := next(iter(lists[0].named_children), None)) is not None and a.type == "assignment":
+                value = a.child_by_field_name("right")
+                if _text(a.child_by_field_name("left")) == "__all__" and value is not None and value.type in ("list", "tuple"):
+                    items = [_string_text(c) for c in value.named_children if c.type != "comment"]
+                    names = {i for i in items if i} if all(items) else set()
+            self.listed[file] = names
+        return self.listed[file]
 
     def bind_from(self, module: str, name: str) -> Optional[_Binding]:
         """`from module import name`."""
