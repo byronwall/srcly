@@ -291,7 +291,7 @@ describe.skipIf(!python.python)(`Python anchors by name (${python.reason})`, () 
     const forward = (name: string, fn: string) => anchorGraphOp(session, { ...at("app/external.py", name, `def ${fn}(`), direction: "forward" });
     expect(boxes(forward("first", "later"), "frontier").map((node) => [node.reason, node.label])).toEqual([["external-code", "asyncio.create_task"]]);
     expect(boxes(forward("first", "later"), "terminal")).toEqual([]);
-    for (const [name, fn] of [["second", "rebound"], ["fourth", "given"]]) expect(boxes(forward(name, fn), "frontier").filter((node) => node.reason === "external-code"), fn).toEqual([]);
+    for (const [name, fn] of [["second", "rebound"], ["fourth", "given"], ["fifth", "found"]]) expect(boxes(forward(name, fn), "frontier").filter((node) => node.reason === "external-code"), fn).toEqual([]);
     expect(boxes(forward("third", "later_used"), "frontier")).toEqual([]);
     expect(boxes(forward("third", "later_used"), "terminal").map((node) => node.label)).toEqual(["return slept"]);
     const used = anchorGraphOp(session, { ...at("app/external.py", "job", "wait_for"), direction: "forward" });

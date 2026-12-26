@@ -55,6 +55,12 @@ async def given(fourth) -> None:
     await fourth
 
 
+async def found(tasks: dict[str, asyncio.Task[None]], fifth: str) -> None:
+    task = tasks.get(fifth)
+    if task:
+        await task
+
+
 async def later_used(third: float) -> object:
     task = asyncio.create_task(asyncio.sleep(third))
     slept = await task

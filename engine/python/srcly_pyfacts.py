@@ -156,6 +156,8 @@ WRAPPER_DECORATORS = {
     "contextlib.contextmanager", "contextlib.asynccontextmanager", "dataclasses.dataclass",
 }
 MODEL_BASES = {"BaseModel", "pydantic.BaseModel", "pydantic.main.BaseModel", "SQLModel", "TypedDict", "NamedTuple"}
+# Methods of a built-in type or a standard container protocol, by mypy's names: the language's own.
+LANGUAGE_OWN = ("builtins.", "typing.", "collections.abc.", "_collections_abc.")
 # A settings model reads each of its fields from the environment (pydantic-settings).
 LITERAL_TYPES = {"typing.Literal", "typing_extensions.Literal"}
 SETTINGS_BASES = {"pydantic_settings.BaseSettings", "pydantic_settings.main.BaseSettings", "pydantic.BaseSettings", "pydantic.env_settings.BaseSettings"}
@@ -1846,7 +1848,11 @@ class BodyWalker:
 
     def note_outside_call(self, target: ast.expr, call: ast.expr, value: str | None) -> None:
         """`task = asyncio.create_task(…)`, with `task` bound once: awaiting the name awaits that call."""
-        callee = self.program.elements.get(value or "", {}).get("attributes", {}).get("externalCallee")
+        attributes = self.program.elements.get(value or "", {}).get("attributes", {})
+        callee = attributes.get("externalCallee")
+        # `task = self.tasks.get(key)` finds a task that other code made: awaiting it does not await the lookup.
+        if (attributes.get("callee") or "").startswith(LANGUAGE_OWN):
+            return
         # A parameter of that name is a binding too.
         if callee and isinstance(call, ast.Call) and isinstance(target, ast.Name) and self.single_store(target.id) and len(self.scope.defs.get(target.id, [])) == 1:
             self.outside_calls[target.id] = callee
@@ -2506,7 +2512,7 @@ class BodyWalker:
         # (`typing.Mapping.get` on a `Mapping`-annotated value), is the language's own: its result derives from
         # its receiver and arguments by definition (modelled). Any other library code is assumed to carry the
         # value, so a trace that lands only through it is partial, not ok.
-        builtin = bool(target_name and target_name.startswith(("builtins.", "typing.", "collections.abc.", "_collections_abc.")))
+        builtin = bool(target_name and target_name.startswith(LANGUAGE_OWN))
         # A `passes-through` row, by mypy's name, the import's, a library base's, or the receiver's class: the same, modelled by the row.
         own_class = self.program.checked.receivers.get(source.rel, {}).get(span_key(self.span(node.func.value))) if isinstance(node.func, ast.Attribute) else None
         row = next((hit for name in (target_name, dotted, self.program.inherited_name(dotted), f"{own_class}.{node.func.attr}" if own_class else None)  # type: ignore[union-attr]
