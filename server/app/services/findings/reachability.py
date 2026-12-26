@@ -399,14 +399,7 @@ def _extension_entries(folder: Path, graph: Graph) -> set[Path]:
 
 def _html_files(folder: Path) -> dict[str, Path]:
     """The ``.html`` pages under ``folder`` by path from it, outside ``node_modules`` and hidden folders."""
-    out: dict[str, Path] = {}
-    for top, dirs, files in os.walk(folder):
-        dirs[:] = [d for d in dirs if d != "node_modules" and not d.startswith(".")]
-        for name in files:
-            if name.endswith((".html", ".htm")):
-                path = Path(top) / name
-                out[path.relative_to(folder).as_posix()] = path
-    return out
+    return {path.relative_to(folder).as_posix(): path for path in inputs.html_pages(folder)}
 
 
 _VITE_CONFIG = re.compile(r"^vite(?:st)?(?:\.[\w-]+)?\.config\.[cm]?[jt]s$")
@@ -479,6 +472,7 @@ def _static_pages(graph: Graph) -> set[Path]:
                 elif pkg in path.parents and ".." not in path.parts:
                     out.update(graph.resolver.output_source(pkg, path.relative_to(pkg).as_posix()))
     return out
+    inputs.note(graph.root / inputs.PAGES)  # a page added later can be one Git ignores, too
 
 
 def _next_app_entries(graph: Graph) -> set[Path]:

@@ -8,8 +8,8 @@ A cache entry keeps two things:
   listed file's path, mtime, size and mode);
 - the stamps of every other path the build read or looked for (``note``): a config outside the
   listing, a declaration under ``node_modules``, a path that did not exist yet (stamped ``None``, so
-  creating it later is a change). Each stamp is taken just before the read, so an edit during the
-  build misses next time.
+  creating it later is a change), or ``<folder>/*.html`` for the set of pages under a folder. Each
+  stamp is taken just before the read, so an edit during the build misses next time.
 
 ``recording()`` collects the stamps of a block, threads included when they start through ``bound``;
 ``unchanged()`` checks them on a hit. A stamp costs one ``stat`` (about 3 µs: 3,136 ``.d.ts`` files
@@ -20,6 +20,9 @@ from __future__ import annotations
 
 import contextvars
 import functools
+import hashlib
+import os
+from collections import deque
 from contextlib import contextmanager
 from contextvars import ContextVar
 from pathlib import Path
@@ -28,11 +31,36 @@ from typing import Any, Callable, Iterator, Optional
 reads: ContextVar[Optional[dict]] = ContextVar("reads", default=None)
 """The collector of the innermost ``recording()``: path → ``stamp(path)``."""
 CONFIG_GLOB = "tsconfig*.json"
+PAGES = "*.html"
+"""The name of the path that stands for the set of HTML pages under its folder (``html_pages``)."""
+MAX_PAGE_FOLDERS = 10_000
+"""Folders a ``PAGES`` stamp walks, nearest first: it is taken on every cached hit. A page added past them is not seen."""
+
+
+def html_pages(folder: Path, limit: Optional[int] = None) -> Iterator[Path]:
+    """The HTML pages under ``folder``, nearest first, outside ``node_modules`` and hidden folders."""
+    todo = deque([str(folder)])
+    walked = 0
+    while todo and (limit is None or walked < limit):
+        walked += 1
+        try:
+            entries = sorted(os.scandir(todo.popleft()), key=lambda e: e.name)
+        except OSError:
+            continue
+        for e in entries:
+            if e.is_dir(follow_symlinks=False):
+                if e.name != "node_modules" and not e.name.startswith("."):
+                    todo.append(e.path)
+            elif e.name.endswith((".html", ".htm")):
+                yield Path(e.path)
 
 
 def stamp(path: Path) -> object:
     """A file's ``[mtime, size, mode]`` (a lost read permission is a change); for a folder, the tsconfig
-    names in it (the resolver searches folders for configs); None when missing."""
+    names in it (the resolver searches folders for configs); for ``<folder>/*.html``, a hash of the paths of
+    the pages under the folder; None when missing."""
+    if path.name == PAGES:
+        return hashlib.sha256("\n".join(map(str, html_pages(path.parent, MAX_PAGE_FOLDERS))).encode("utf-8", "surrogateescape")).hexdigest()
     try:
         if path.is_dir():
             return sorted(f.name for f in path.glob(CONFIG_GLOB))

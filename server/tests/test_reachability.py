@@ -746,3 +746,9 @@ def test_a_worker_started_in_another_folder_and_a_rebuilt_ignored_page_are_follo
         got = {Path(f.path).relative_to(root).as_posix() for f in analyze(root) if f.rule == "unreachable-file"}
     assert got == {"jobs/idle.mjs"}
     assert root / "dist" / "preview.html" in stamps
+    # #1232: the set of pages is an input too. A page Git ignores is in no scan fingerprint, so only its stamp shows it.
+    _write(root / "dist" / "notes.txt", "x\n")
+    assert inputs.unchanged(stamps)
+    _write(root / "dist" / "site" / "new.html", '<script src="/jobs/idle.mjs"></script>\n')
+    assert not inputs.unchanged(stamps)
+    assert analyze(root) == []
