@@ -87,7 +87,6 @@ export function describeRequest(path: string): string {
   const rules: [RegExp, string][] = [
     [/^\/api\/journeys\/files/, "Journeys index for the code viewer"],
     [/^\/api\/journeys\/map/, "journey map"],
-    [/^\/api\/journeys\/version/, "journey map version check"],
     [/^\/api\/journeys$/, "list of journey maps"],
     [/^\/api\/capabilities$/, "capability map"],
     [/^\/api\/capabilities\//, "capability details"],

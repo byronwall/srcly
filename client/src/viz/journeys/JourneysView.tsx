@@ -1,6 +1,6 @@
 import { For, Show, createEffect, createMemo, createResource, createSignal, on, onCleanup, onMount } from "solid-js";
 import { RightPanel } from "../rightPanel";
-import { isOutageError, phase, recoveries } from "../../services/connection";
+import { isOutageError, phase, recoveries, suspect } from "../../services/connection";
 import { ViewTools } from "../viewToolbar";
 import { go, location, replace } from "../../navigation/store";
 import { segmentedKeyDown } from "../../components/ui/segmentedKeys";
@@ -18,7 +18,7 @@ import { Lightbox } from "./shots";
 import JourneyPicker, { type PickerItem } from "./JourneyPicker";
 import { ChevronLeft, ChevronRight, Columns3 } from "lucide-solid";
 import JourneyScenarioNav from "./JourneyScenarioNav";
-import { fetchJourneyList, fetchJourneyMap, fetchJourneyVersion, litPath, stampJourneyMap, type JourneyMap, type Problem } from "./model";
+import { fetchJourneyList, fetchJourneyMap, journeyEventsUrl, litPath, stampJourneyMap, type JourneyMap, type Problem } from "./model";
 import "../../components/ui/toolbar.css";
 import "./journeys.css";
 
@@ -26,8 +26,8 @@ const MODES = ["steps", "graph", "build", "states", "controls"] as const;
 type Mode = (typeof MODES)[number] | "proposals";
 const MODE_LABEL = { steps: "Scenarios", graph: "Graph", build: "Build", states: "States", controls: "Controls" } as const;
 const MODE_TITLE = { graph: "The surface graph, with the open path lit", build: "What the proposal needs built, ranked by value for its cost", states: "Every state of the whole window, and what its panes disagree on", controls: "What each gesture does to each object, pane by pane" } as const;
-// How often an open map asks whether its file, its lock, a proposal file or a linked file changed. Cheap: mtimes only.
-const POLL_MS = 2000;
+// How long before a failed re-read, or a stream the browser gave up on, is tried again.
+const RETRY_MS = 2000;
 // The picker's entry that opens the Proposals page instead of picking one.
 const PROPOSALS_PAGE = "__proposals";
 const RAIL_KEY = "srcly.journeys.railWidth";
@@ -108,32 +108,75 @@ export default function JourneysView(props: { rootPath: string; onOpenAt: (at: s
     }
   };
 
-  // Live reload: poll a cheap version token while the tab is visible; refetch the map only when it moves.
-  // While the server is unreachable the connection monitor checks for it (with backoff); polling waits.
-  let seen: string | null = null;
-  const poll = async () => {
-    const m = map();
-    if (!m || document.hidden || phase() !== "online") return;
+  // Live reload: while a map is open in a visible tab, the server streams its version, and a map whose own
+  // `version` differs is read again. The stream sends the version on each connect, so a change made while it was
+  // closed or cut off shows on reconnect. While the server is lost the connection monitor looks for it instead.
+  let latest: { file: string; version: string } | null = null;
+  let asked = "";
+  let busy = false;
+  let retryRead: number | undefined;
+  const reload = async () => {
+    window.clearTimeout(retryRead);
+    const m = map(), want = latest, p = prop();
+    if (busy || !m || !want || m.file !== want.file || m.version === want.version) return;
+    // Once for each version: a map that still differs after its read waits for the next one.
+    const key = `${want.file}\n${p ?? ""}\n${want.version}`;
+    if (key === asked) return;
+    busy = true;
     try {
-      const { version } = await fetchJourneyVersion(props.rootPath, m.file);
-      if (seen && version !== seen && map()?.file === m.file) mutate(await fetchJourneyMap(props.rootPath, m.file, prop()));
-      seen = map()?.file === m.file ? version : null;
+      const next = await fetchJourneyMap(props.rootPath, want.file, p);
+      asked = key;
+      if (map()?.file === next.file && prop() === p) mutate(next);
     } catch {
-      /* a map being rewritten may not parse for a moment; the next poll tries again */
+      // A map being rewritten may not parse for a moment.
+      retryRead = window.setTimeout(() => void reload(), RETRY_MS);
+    } finally {
+      busy = false;
     }
+    if (latest !== want || prop() !== p) void reload();
   };
-  onMount(() => {
-    const id = window.setInterval(poll, POLL_MS);
-    onCleanup(() => window.clearInterval(id));
+  // A map read for another reason (a proposal switch) can be older than the last version too.
+  createEffect(on(map, () => void reload()));
+  onCleanup(() => window.clearTimeout(retryRead));
+
+  const [visible, setVisible] = createSignal(!document.hidden);
+  const onVisibility = () => setVisible(!document.hidden);
+  onMount(() => document.addEventListener("visibilitychange", onVisibility));
+  onCleanup(() => document.removeEventListener("visibilitychange", onVisibility));
+  const openFile = createMemo(() => (map()?.file === file() ? file() : null));
+  const away = createMemo(() => phase() === "lost");
+  // A refreshed scan result notifies `rootPath` with the same folder: that must not reopen the stream.
+  const root = createMemo(() => props.rootPath);
+  const [reopen, setReopen] = createSignal(0);
+  createEffect(() => {
+    const open = openFile();
+    reopen();
+    if (!open || !visible() || away()) return;
+    const source = new EventSource(journeyEventsUrl(root(), open));
+    let again: number | undefined;
+    source.onmessage = (e: MessageEvent<string>) => {
+      latest = { file: open, version: e.data };
+      void reload();
+    };
+    // `EventSource` bypasses the fetch wrapper, so an idle view hears of a lost server only here.
+    source.onerror = () => {
+      // Still connecting: the connection dropped, and the browser retries. Closed: an error status, and it gave up.
+      if (source.readyState !== EventSource.CLOSED) return suspect("network");
+      suspect("status");
+      again = window.setTimeout(() => setReopen((n) => n + 1), RETRY_MS);
+    };
+    onCleanup(() => {
+      source.close();
+      window.clearTimeout(again);
+    });
   });
-  // Back after an outage: read again whatever failed, and check the open map for edits made meanwhile.
+  // Back after an outage: read again whatever failed.
   createEffect(
     on(
       recoveries,
       () => {
         if (list.error) refetchList();
         if (loaded.error) refetchMap();
-        else void poll();
       },
       { defer: true },
     ),

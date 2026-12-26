@@ -221,6 +221,40 @@ def test_version_moves_when_a_linked_file_changes(tmp_path: Path) -> None:
     assert journeys.version(root, "docs/journeys/demo.yaml") != before
 
 
+def test_the_stream_sends_the_version_at_once_and_again_when_a_linked_file_changes(tmp_path: Path) -> None:
+    import asyncio
+    import os
+
+    from app.routers import journeys as routes
+
+    root = _repo(tmp_path)
+    rel = "docs/journeys/demo.yaml"
+
+    class Open:
+        async def is_disconnected(self) -> bool:
+            return False
+
+    async def read() -> None:
+        first = journeys.version(root, rel)
+        events = routes.version_events(root, rel, first, Open(), tick=0.01)
+        assert await anext(events) == f"retry: 2000\n\ndata: {first}\n\n"
+        assert await anext(events) == ": keep-alive\n\n"
+        target = root / "src/list.ts"
+        st = target.stat()
+        os.utime(target, ns=(st.st_atime_ns, st.st_mtime_ns + 1_000_000_000))
+        moved = journeys.version(root, rel)
+        assert await anext(events) == f"data: {moved}\n\n" and moved != first
+        assert journeys.load(root, rel)["version"] == moved  # the view compares the two
+        routes.stopping.set()  # Ctrl+C
+        try:
+            with pytest.raises(StopAsyncIteration):
+                await anext(events)
+        finally:
+            routes.stopping.clear()
+
+    asyncio.run(read())
+
+
 def test_a_load_is_reused_until_its_version_moves_and_then_matches_a_fresh_load(tmp_path: Path) -> None:
     import os
     import threading
@@ -264,7 +298,7 @@ def test_a_load_is_reused_until_its_version_moves_and_then_matches_a_fresh_load(
         touch("src/list.ts", "export const list = 3;\n")
         assert journeys.load(root, rel)["freshness"]["status"] == "needs-review"
         n = len(loads)
-        assert journeys.load(root, rel) == real(root, rel)
+        assert journeys.load(root, rel) == {**real(root, rel), "version": journeys.version(root, rel)}
         assert len(loads) == n
     finally:
         journeys._load = real
@@ -867,6 +901,18 @@ def test_inline_proposed_items_load_as_one_proposal_with_a_hint_to_move_them(tmp
     today = journeys.load(tmp_path, "docs/journeys/flow.yaml", proposal="today")
     assert "p_find" not in {s["id"] for s in today["surfaces"]} and all(p["kind"] != "proposed" for p in today["scenarios"][0]["paths"])
     assert journeys.load(tmp_path, "docs/journeys/flow.yaml", proposal="in-map")["analysis"]["scenarios"][0]["best_proposed"] == "s1-3"
+
+
+def test_the_map_list_does_not_measure_the_code_that_proposals_name(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.services import journeys_proposals
+
+    root = _proposals(tmp_path)
+    measured = []
+    real = journeys_proposals.measure
+    monkeypatch.setattr(journeys_proposals, "measure", lambda *a: measured.append(1) or real(*a))
+    assert journeys.list_maps(root) and not measured
+    journeys.load(root, "docs/journeys/base.yaml")
+    assert measured, "the open map is measured, not served from the list's load"
 
 
 def test_a_proposal_file_change_moves_the_version(tmp_path: Path) -> None:
