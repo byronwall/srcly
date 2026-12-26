@@ -168,7 +168,7 @@ def explain(
             payload = _file(node, root, scores, limit, classes, tests)
             payload["rule_findings"] = _rule_findings(tree, root, payload["scope"], None, limit)
         else:
-            note = note or _line_peers(tree, root, node)
+            note = note or _name_peers(tree, root, at, node) or _line_peers(tree, root, node)
             payload = _symbol(node, root, limit, tests, _all_symbols(find(tree, root, rel(node.path, root).split("::", 1)[0]) or tree))
             payload["rule_findings"] = _rule_findings(tree, root, payload["file"], payload["lines"], limit)
     payload["analysis"] = provenance(tree, root)
@@ -271,6 +271,23 @@ def provenance_line(p: dict[str, Any]) -> str:
     return f"Analysis: {scan}; {history}; {checks}{failed}."
 
 
+def _name_peers(tree: Node, root: Path, at: str, node: Node) -> str | None:
+    """The other functions that ``at`` can mean. ``find`` opens the one that has a row, or whose whole path it is;
+    a short callback has no row, so without this the answer reads as the only one."""
+    target = at.strip().strip("/")
+    file = find(tree, root, target.partition("::")[0])
+    peers = [n for n in _functions_named(file, root, target) if n is not node] if file is not None else []
+    if not peers:
+        return None
+    others = ", ".join(f"`{rel(n.path, root)}` ({_lines(n)})" for n in peers[:8]) + (f" and {len(peers) - 8} more" if len(peers) > 8 else "")
+    return f"{len(peers) + 1} functions match `{target}`; this is the one on {_lines(node)}. The others: {others}."
+
+
+def _functions_named(file: Node, root: Path, at: str) -> list[Node]:
+    """``_named`` over every function of the file, the short callbacks with no row included."""
+    return _named([n for n in _walk(file) if n.kind == "function"], root, at)
+
+
 def _line_peers(tree: Node, root: Path, node: Node) -> str | None:
     """The other scopes that share ``node``'s name and first line, each with its selector: ``map(ƒ)@109`` is only the first of them."""
     path = rel(node.path, root)
@@ -303,7 +320,7 @@ def _not_found(tree: Node, root: Path, at: str) -> str:
         )
         if len(same) > 1:
             options = list(dict.fromkeys(f"`{_at(s, root, file, symbols)}`" for s in same))
-            short = [n for n in _walk(parent) if n.kind == "function" and n not in same and bare(rel(n.path, root)) == at]
+            short = [n for n in _functions_named(parent, root, at) if n not in same]
             rest = (f" {len(short)} short callback{'s' if len(short) != 1 else ''} of that name {'have' if len(short) != 1 else 'has'} no row in the tables: "
                     f"{', '.join(f'`{rel(n.path, root)}`' for n in short)}.") if short else ""
             return f"{at} matches {len(same)} symbols; pick one (most complex first): {', '.join(options)}.{rest}"

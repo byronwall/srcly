@@ -705,6 +705,21 @@ def test_same_named_siblings_have_their_own_paths(tmp_path: Path, capsys: pytest
     with pytest.raises(SystemExit, match=r"matches 3 symbols.*1 short callback of that name has no row in the tables: `App.tsx::show::map\(ƒ\)@11`"):
         explain("App.tsx::show::map(ƒ)")
 
+    # #1229: one `map` callback has a row, so the name opens it and says which others share the name.
+    (root / "App.tsx").write_text(
+        "function show(xs) {\n  const a = xs.map((x) => x.id);\n  const b = a.map((x) => {\n    return x || 1;\n  });\n"
+        "  return b;\n}\nfunction ids(xs) {\n  return xs.map((x) => x.id);\n}\n",
+        encoding="utf-8",
+    )
+    one = explain("App.tsx::map(ƒ)")
+    assert one["lines"] == [3, 5]
+    assert one["note"] == ("3 functions match `App.tsx::map(ƒ)`; this is the one on lines 3–5. "
+                           "The others: `App.tsx::show::map(ƒ)@2` (line 2), `App.tsx::ids::map(ƒ)` (line 9).")
+    assert explain("App.tsx::show::map(ƒ)")["note"].startswith("2 functions match")
+    # A path that names one function has nothing to add.
+    assert explain("App.tsx::show::map(ƒ)@3")["note"] is None
+    assert explain("App.tsx::show")["note"] is None
+
     # Tied siblings rank in source order, also across a digit boundary (`@10` sorts before `@9` as text).
     ties = root / "ties"
     ties.mkdir()
