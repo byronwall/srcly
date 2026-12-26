@@ -135,6 +135,7 @@ def test_cross_module_references_through_packages_and_init(tmp_path: Path):
                 "    util.note(1)",
                 "    util.logs.log(1)",
                 "    util.Writer.put_line(None)",
+                "    util.Writer()",
                 "    util.gone()",
                 "class Starred(util.Base):",
                 "    def go(self): self.walk_base()",
@@ -162,6 +163,7 @@ def test_cross_module_references_through_packages_and_init(tmp_path: Path):
     assert {(k, t, how) for s, k, t, how in r if s == "pkg/app.py#through"} == {
         ("call", "pkg/util/log.py#log", "exact"),
         ("read", "pkg/util/log.py#Writer", "exact"),
+        ("instantiate", "pkg/util/log.py#Writer", "exact"),
         ("call", "pkg/util/log.py#Writer.put_line", "typed"),
     }
     assert ("pkg/app.py#Starred", "extends", "pkg/util/base.py#Base", "exact") in r
@@ -317,6 +319,8 @@ def test_scoping_globals_decorators_and_name_only_members(tmp_path: Path):
             [
                 "import functools",
                 "import outside.deep as far, outside",
+                "from outside import inner, session",
+                "from outside.inner import thing",
                 "try: import maybe",
                 "except ImportError: maybe = None",
                 "COUNT = 0",
@@ -331,12 +335,14 @@ def test_scoping_globals_decorators_and_name_only_members(tmp_path: Path):
                 "    return COUNT",
                 "def members(x):",
                 "    x.only()",
+                "    session.only()",
                 "    x.shared()",
                 "    return x.items",
                 "def external():",
                 "    import other",
                 "    outside.only()",
                 "    far.only()",
+                "    inner.only()",
                 "    other.only()",
                 "    return maybe",
                 "@functools.lru_cache",
@@ -350,6 +356,8 @@ def test_scoping_globals_decorators_and_name_only_members(tmp_path: Path):
     assert ("f.py#bump", "write", "f.py#COUNT", "exact") in r
     assert ("f.py#bump", "read", "f.py#COUNT", "exact") in r
     assert not any(s == "f.py#shadow" for s, _k, _t, _r in r)
+    # `session`, a name from outside the index, can be an A.
+    assert sum(x.target == "m.py#A.only" for x in idx.references) == 2
     assert ("f.py#members", "call", "m.py#A.only", "name") in r
     # A name of a module from outside the index is no member of a class in it.
     assert {(k, t) for s, k, t, _r in r if s == "f.py#external"} == {("read", "f.py#maybe")}

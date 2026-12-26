@@ -510,6 +510,8 @@ def assemble(root: Path, parts: List[FileSymbols], checker: Optional[CheckerResu
                 if settled.source in symbols:
                     references.append(replace(settled, kind="type"))
                 settled.target = runtime[settled.target]
+            if settled is not None and settled.kind == "call" and symbols[settled.target].kind == "class" and symbols[settled.target].language == "py":
+                settled.kind = "instantiate"  # `models.Node()`, as `Node()` above
             if settled is None:
                 # Only a member some symbol of the index has is "unresolved"; `console.log` is a library.
                 if p.member in members_by_name:

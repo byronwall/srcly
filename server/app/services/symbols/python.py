@@ -68,6 +68,8 @@ class PyProgram:
                 print(f"[symbols] failed to parse {f}: {e}", file=sys.stderr)
         self.defined: Dict[Path, Set[str]] = {f: {d.name for d in i.declarations} for f, i in self.infos.items()}
         self.listed: Dict[Path, Optional[Set[str]]] = {}
+        # Every dotted name that an import says is a module, for the modules outside the index.
+        self.modules = {m.rsplit(".", i)[0] for m in {imp.module for info in self.infos.values() for imp in info.imports} for i in range(m.count(".") + 1)}
         self.rel_of: Dict[Path, str] = {}
         for f in self.infos:
             try:
@@ -154,7 +156,9 @@ class PyProgram:
             return _Binding(self.rel_of[sub], None, f"{module}.{name}")
         base = self.index.resolve(module)
         if base is None:
-            return None
+            # `from sqlalchemy import orm` is a module when a file has `from sqlalchemy.orm import Session`;
+            # `from flask import session` can be an object of a class in the index.
+            return _Binding(None, None, f"{module}.{name}") if f"{module}.{name}" in self.modules else None
         f, sym = self.find_definer(base, name)
         if f not in self.rel_of:
             return None
@@ -464,7 +468,7 @@ class PyFileExtractor:
             else:
                 name = local = _text(c)
             b = self.program.bind_from(module, name)
-            if b is not None:
+            if b is not None and (b.file is not None or local not in scope.bindings):
                 scope.bindings[local] = b
 
     def _absolute(self, rel_node: Node) -> str:
