@@ -197,6 +197,54 @@ def test_a_call_through_an_annotated_field_uses_the_fields_class(tmp_path: Path)
     assert ("f.py#guessed", "call", "events.py#Event.only", "name") in r
 
 
+def test_a_nested_function_uses_the_self_of_the_method_around_it(tmp_path: Path):
+    write(
+        tmp_path,
+        "f.py",
+        "\n".join(
+            [
+                "class Other:",
+                "    def go(self): pass",
+                "    def __enter__(self): pass",
+                "class Dirs:",
+                "    def go(self): pass",
+                "class Job:",
+                "    dirs: Dirs",
+                "    def go(self): pass",
+                "    def run(self):",
+                "        def inner():",
+                "            self.dirs.go()",
+                "            return lambda: self.go()",
+                "        def shadowed(self):",
+                "            self.go()",
+                "        def assigned():",
+                "            self = make()",
+                "            self.go()",
+                "        def looped(xs):",
+                "            return [self.go() for self in xs]",
+                "        class Local:",
+                "            def go(self): pass",
+                "            def own(self): self.go()",
+                "            def outer(this): self.go()",
+                "    @classmethod",
+                "    def build(cls):",
+                "        def make(): cls.go()",
+                "    @staticmethod",
+                "    def plain(self):",
+                "        def deep(): self.go()",
+            ]
+        ),
+    )
+    found = {(s.partition("#")[2], t.partition("#")[2], how) for s, k, t, how in refs(build_symbol_index(tmp_path, use_cache=False)) if k == "call"}
+    assert ("Job.run.inner", "Dirs.go", "typed") in found
+    assert {f for f in found if f[2] == "exact"} == {
+        ("Job.run.inner", "Job.go", "exact"),
+        ("Job.run.Local.own", "Job.run.Local.go", "exact"),
+        ("Job.run.Local.outer", "Job.go", "exact"),
+        ("Job.build.make", "Job.go", "exact"),
+    }
+
+
 def test_mixed_repo_indexes_both_languages(tmp_path: Path):
     write(tmp_path, "client/a.ts", "export function a() {}\n")
     write(tmp_path, "server/b.py", "def b(): pass\n")

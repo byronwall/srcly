@@ -167,6 +167,17 @@ class PyFileExtractor:
             return self._binding_id(b), None, b
         return None, None, None
 
+    def _receiver_class(self, name: str) -> Optional[str]:
+        """The class whose instance (or itself) ``name`` is: the first parameter of the method here, or of one around this function."""
+        for s in reversed(self.scopes):
+            if s.receiver_param == name:
+                return s.class_id
+            if s.is_class and s is not self.scope:
+                continue  # a method does not see its class body's names
+            if name in s.locals or name in s.named or name in s.bindings or name in s.globals:
+                return None
+        return None
+
     def resolve_name(self, name: str) -> Optional[str]:
         return self._lookup(name)[0]
 
@@ -256,9 +267,9 @@ class PyFileExtractor:
             self._emit_chain(receiver, note, members, kind, n)
             return
         name = _text(head)
-        s = self.scope
-        if s.receiver_param and name == s.receiver_param:
-            self._emit_chain(s.class_id, "this", members, kind, n)
+        cls = self._receiver_class(name)
+        if cls is not None:
+            self._emit_chain(cls, "this", members, kind, n)
             return
         sid, type_name, binding = self._lookup(name)
         if binding is not None and binding.symbol is None:
