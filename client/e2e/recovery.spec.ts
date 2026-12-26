@@ -1,15 +1,18 @@
 // Browser smoke for losing and finding the server (services/connection.ts, components/feedback/Connection.tsx).
-// A failed request is a suspicion, not an outage: one failed poll shows nothing. A server that stays away gets a
+// A failed request is a suspicion, not an outage: one dropped stream shows nothing. A server that stays away gets a
 // header chip and a card with the restart command the server reported about itself, the page keeps what it showed,
-// and polling waits. When it answers again, what failed loads by itself and the URL keeps the place. A request that
-// is only slow is named with its elapsed time and a live status check, never called an outage.
+// and the map's stream waits. When it answers again, what failed loads by itself, a change made meanwhile shows,
+// and the URL keeps the place. A request that is only slow is named with its elapsed time and a live status check,
+// never called an outage.
 // The outage is simulated with request routing: the page sees exactly what a stopped server on its origin gives it.
+// Routing cannot cut a stream that is already open: `stream-relay.ts` does that part.
 import { expect, test, type Page, type Route } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { relayStream } from "./stream-relay";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const SHOTS = path.resolve(here, "../../tmp/e2e");
@@ -53,8 +56,16 @@ function makeRepo(): string {
 
 const repo = makeRepo();
 
-async function openJourneys(page: Page) {
-  await page.goto(`/?${new URLSearchParams({ repo, view: "journeys" })}`);
+const cuts = new WeakMap<Page, () => void>();
+
+/** An edit to the map on disk, as an editor makes it; the scenario's title in the view follows. */
+function retitle(root: string, title: string) {
+  fs.writeFileSync(path.join(root, "docs/journeys/demo.yaml"), MAP.replace("title: Find a row", `title: ${title}`));
+}
+
+async function openJourneys(page: Page, root = repo) {
+  cuts.set(page, await relayStream(page, test.info().project.use.baseURL!));
+  await page.goto(`/?${new URLSearchParams({ repo: root, view: "journeys" })}`);
   await expect(page.locator('[data-view="journeys"][data-journey-map]')).toBeVisible({ timeout: 60_000 });
 }
 
@@ -63,6 +74,7 @@ async function stopServer(page: Page, chunks: RegExp = /\/assets\/(?!index-).*\.
   const refuse = (route: Route) => route.abort("connectionrefused");
   await page.route(/\/api(-status|\/)/, refuse);
   await page.route(chunks, refuse);
+  cuts.get(page)?.(); // the open stream ends too
   // Chunks first: a real server serves them again no later than it answers its status check.
   return async () => {
     await page.unroute(chunks);
@@ -75,16 +87,23 @@ async function stopServer(page: Page, chunks: RegExp = /\/assets\/(?!index-).*\.
 const chip = (page: Page) => page.locator("[data-connection-chip]");
 const card = (page: Page) => page.locator("[data-connection-card]");
 
-test("one failed poll stays quiet and the map keeps refreshing", async ({ page }) => {
-  await openJourneys(page);
-  let failed = 0;
-  await page.route(/\/api\/journeys\/version/, (route) => (failed++ === 0 ? route.abort("connectionrefused") : route.fallback()));
-  await expect.poll(() => failed, { timeout: 10_000 }).toBeGreaterThan(2);
+test("one dropped stream stays quiet and the map keeps refreshing, with no polling", async ({ page }) => {
+  const own = makeRepo();
+  const calls: string[] = [];
+  page.on("request", (r) => calls.push(new URL(r.url()).pathname));
+  await openJourneys(page, own);
+  await expect.poll(() => calls.filter((p) => p === "/api/journeys/events").length).toBe(1);
+  cuts.get(page)!();
+  // The browser opens it again by itself, and an edit made now reaches the view.
+  await expect.poll(() => calls.filter((p) => p === "/api/journeys/events").length).toBe(2);
+  retitle(own, "Edited once");
+  await expect(page.locator('[data-view="journeys"]')).toContainText("Edited once");
   await expect(page.locator("[data-connection]")).toHaveAttribute("data-connection", "ok");
   await expect(chip(page)).toHaveCount(0);
+  expect(calls.filter((p) => p === "/api/journeys/version")).toHaveLength(0);
 });
 
-test("a server that stays away: the header says so, the map stays, polling waits, restart is the server's own", async ({ page }) => {
+test("a server that stays away: the header says so, the map stays, the stream waits, restart is the server's own", async ({ page }) => {
   await openJourneys(page);
   const restart = (await (await page.request.get("/api/server-info")).json()).restart.command as string;
   const header = await page.locator("header").boundingBox();
@@ -102,15 +121,16 @@ test("a server that stays away: the header says so, the map stays, polling waits
   expect(await page.locator("header").boundingBox()).toEqual(header);
   await page.screenshot({ path: path.join(SHOTS, "recovery-lost.png") });
 
-  // Polling waits for the server; the monitor checks with backoff (186 polls in six minutes before).
+  // The stream is closed while the server is lost; the monitor alone checks, with backoff.
   calls.length = 0;
   await page.waitForTimeout(10_000);
-  expect(calls.filter((p) => p === "/api/journeys/version")).toHaveLength(0);
+  expect(calls.filter((p) => p.startsWith("/api/journeys"))).toHaveLength(0);
   expect(calls.filter((p) => p === "/api-status").length).toBeLessThanOrEqual(5);
 });
 
 test("back after an outage: what failed loads by itself and the place is kept", async ({ page }) => {
-  await openJourneys(page);
+  const own = makeRepo();
+  await openJourneys(page, own);
   // The code viewer's own chunk: some browsers keep a failed shared dependency until a reload (the next test).
   const start = await stopServer(page, /\/assets\/CodeModal-[^/]*\.js$/);
   await expect(chip(page)).toContainText("Server unreachable");
@@ -127,11 +147,13 @@ test("back after an outage: what failed loads by itself and the place is kept", 
   await expect(card(page).locator("[data-waiting]")).toContainText("code viewer for home.ts");
   const url = page.url();
 
+  retitle(own, "Edited while away");
   await start();
   await expect(chip(page)).toContainText("Reconnected", { timeout: 20_000 });
   await expect(notice).toHaveCount(0);
   await expect(page.locator('[data-code-file$="src/home.ts"]')).toBeVisible();
   expect(page.url()).toBe(url);
+  await expect(page.locator('[data-view="journeys"]')).toContainText("Edited while away");
   await page.screenshot({ path: path.join(SHOTS, "recovery-reconnected.png") });
   await expect(chip(page)).toHaveCount(0, { timeout: 15_000 });
 });

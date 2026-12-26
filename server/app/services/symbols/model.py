@@ -83,6 +83,8 @@ class Symbol:
     # A variable's static type, as far as its declaration says: the symbol id of
     # the class it is an instance of (``new Store()``) or is annotated with.
     typed_as: Optional[str] = None
+    # Python fields: the class the field's annotation names (`data: Item`, `data: Optional[Item]`), as a symbol id.
+    declared_as: Optional[str] = None
     members: Dict[str, str] = field(default_factory=dict)  # member name → symbol id
     # Classes: the ids of the classes it extends (after resolution).
     bases: List[str] = field(default_factory=list)
@@ -140,6 +142,8 @@ class PendingMember:
     receiver: Optional[str]
     # Why the receiver is unknown: a parameter, a local, an expression ("props.s").
     receiver_note: str = ""
+    # Python: the members between the receiver and this one, `("data",)` for `dump` in `form.data.dump()`.
+    through: Tuple[str, ...] = ()
 
 
 @dataclass

@@ -7,7 +7,8 @@ import { Gesture, onWhat } from "./ViewportMarks";
 
 // A move as a person makes it: the window before, with where the click lands, then the window after, with what
 // changed boxed. Both are srcly's drawing: the boxes come from comparing the two screenshots pixel by pixel, the ring
-// from the state's `click`. A map that does not say where the click lands gets words, never a guessed ring.
+// from the state's `click`. A map that does not say where the click lands gets words, never a guessed ring, and so
+// does a screenshot that is not the window's shape: `click` is a place in the window, and a cropped picture moves it.
 
 const W = 880;
 
@@ -59,6 +60,13 @@ export default function JourneyMove(props: { map: JourneyMap; rootPath: string; 
   const ways = () => r().v.actions.filter((a) => a.to === props.state.id && a.states.includes(source()));
   const verb = (d: string) => d.replace(/^((?:(?:cmd|ctrl|alt|shift)-)*(?:double-|right-)?click|drag|key \S+) .*$/, "$1");
   const boxes = (): Box[] => got()?.boxes ?? [];
+  /** The picture the ring goes on is the whole window: a resize keeps the window's shape, a crop does not. */
+  const wholeWindow = () => {
+    const l = got();
+    const [w, h] = (props.map.viewport?.window ?? "").split("x").map(Number);
+    return !l || Math.abs(((l.beforeAspect ?? l.aspect) * w) / h - 1) < 0.01;
+  };
+  const ring = () => (wholeWindow() ? props.state.click : null);
   return (
     <Show when={url(props.state) && !made.error} fallback={props.fallback}>
       <figure class="vp-move" data-journey-move={props.state.id}>
@@ -67,7 +75,7 @@ export default function JourneyMove(props: { map: JourneyMap; rootPath: string; 
             <>
               <Show when={!props.only && from() && l().before}>
                 <Step r={r()} s={from()!} kind="Before" />
-                <Picture canvas={l().before!} marks={{ boxes: boxes(), soon: true, click: props.state.click, aspect: l().beforeAspect ?? l().aspect }} full={fullUrl(from())} label={from()!.title} />
+                <Picture canvas={l().before!} marks={{ boxes: boxes(), soon: true, click: ring(), aspect: l().beforeAspect ?? l().aspect }} full={fullUrl(from())} label={from()!.title} />
               </Show>
               <Show when={!props.only && from()}>
                 <p class="vp-move-do" data-journey-move-do="">
@@ -90,6 +98,11 @@ export default function JourneyMove(props: { map: JourneyMap; rootPath: string; 
                 <Show when={ways().some((a) => !a.do.startsWith("key ")) && !props.state.click}>
                   <p class="vp-move-unsaid" data-journey-click-unsaid="">The map does not say where the click lands, so no ring is drawn.</p>
                 </Show>
+                <Show when={props.state.click && l().before && !wholeWindow()}>
+                  <p class="vp-move-unsaid" data-journey-click-cropped="">
+                    The screenshot of {r().no.get(from()!.id)} is not the shape of the {props.map.viewport?.window} window, so no ring is drawn.
+                  </p>
+                </Show>
                 <Show when={!l().before}>
                   <p class="vp-move-unsaid">No screenshot of {r().no.get(from()!.id)} {from()!.title}.</p>
                 </Show>
@@ -99,8 +112,8 @@ export default function JourneyMove(props: { map: JourneyMap; rootPath: string; 
               <figcaption class="vp-move-key">
                 <Show when={from()} fallback={props.only ? "" : "Where the app opens."}>
                   <span><i class="vp-key-box" /> changed since {r().no.get(from()!.id)} {from()!.title}</span>
-                  <Show when={!props.only && props.state.click}><span><i class="vp-key-click" /> where the click lands</span></Show>
-                  <span class="vp-quiet">Drawn by srcly: the boxes from comparing the two screenshots{props.state.click && !props.only ? ", the ring from the map's click" : ""}.</span>
+                  <Show when={!props.only && ring()}><span><i class="vp-key-click" /> where the click lands</span></Show>
+                  <span class="vp-quiet">Drawn by srcly: the boxes from comparing the two screenshots{ring() && !props.only ? ", the ring from the map's click" : ""}.</span>
                 </Show>
               </figcaption>
             </>

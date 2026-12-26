@@ -281,6 +281,8 @@ export interface Analysis {
 
 export interface JourneyMap {
   file: string;
+  /** What the map was loaded from, as the server's event stream names it. A stamp's reply has none. */
+  version?: string;
   map: string;
   title: string;
   subtitle?: string | null;
@@ -614,8 +616,8 @@ export const fetchJourneyMap = (path: string, file: string, proposal?: string | 
 /** A person marking the map reviewed in the view is the review: the reason says so, and the lock keeps it. */
 export const stampJourneyMap = (path: string, file: string, reason = "Marked reviewed in the srcly view") =>
   fetch(`/api/journeys/stamp?${q({ path, file, reason })}`, { method: "POST" }).then((r) => json<JourneyMap>(r));
-export const fetchJourneyVersion = (path: string, file: string) =>
-  fetch(`/api/journeys/version?${q({ path, file })}`).then((r) => json<{ version: string }>(r));
+/** A stream of the map's version: one at once, then each time the map, its lock or a linked file changes. */
+export const journeyEventsUrl = (path: string, file: string) => `/api/journeys/events?${q({ path, file })}`;
 
 /** A file a map links, seen from the code: which map and surface name it, and how many scenario steps stand there. */
 export interface FileJourney {

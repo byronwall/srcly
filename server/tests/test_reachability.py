@@ -1,5 +1,7 @@
 from pathlib import Path
 
+import pytest
+
 from app.services.findings.reachability import analyze
 
 
@@ -656,6 +658,65 @@ def test_next_app_router_files_are_entries(tmp_path: Path) -> None:
     got = sorted(Path(f.path).relative_to(tmp_path).as_posix() for f in analyze(tmp_path) if f.rule == "unreachable-file")
 
     assert got == ["other/app/page.tsx", "site/app/dead.ts", "site/components/app/page.tsx"]
+
+
+@pytest.mark.parametrize("source", ["", "app/", "web/"])
+def test_files_nuxt_loads_by_folder_are_entries(tmp_path: Path, source: str) -> None:
+    """Nuxt's documented folders (nuxt.com/docs/4.x/directory-structure), at the root (Nuxt 3), in app/ or in `srcDir`."""
+    site = tmp_path.resolve() / "site"
+    live = [
+        "middleware/auth.global.ts", "middleware/admin/index.ts", "plugins/api.client.ts", "plugins/store/index.ts",
+        "composables/useCounter.ts", "utils/format.ts", "components/base/Chip.ts", "layouts/wide/plain.tsx", "router.options.ts",
+        "plugins/named/one.ts",
+    ]
+    top = [
+        "server/api/users/[id].get.ts", "server/routes/feed.ts", "server/middleware/log.ts", "server/plugins/db.ts", "server/utils/db.ts",
+        "server/tasks/db/seed.ts", "shared/utils/lower.ts", "shared/types/user.ts",
+        "modules/one.ts", "modules/two/runtime/plugin.ts", "modules/two/extra/plugin.ts",
+    ]
+    dead = ["middleware/admin/dead.ts", "plugins/store/dead.ts", "composables/nested/dead.ts", "utils/nested/dead.ts", "lib/dead.ts"]
+    top_dead = ["server/lib/dead.ts", "shared/dead.ts", "shared/utils/nested/dead.ts", "modules/two/extra/dead.ts"]
+    for folder in ("", "layers/base/"):
+        for name in [*live, *dead]:
+            _write(site / folder / source / name, "export default 1;\n")
+        for name in [*top, *top_dead]:
+            _write(site / folder / name, "export default 1;\n")
+        _write(site / folder / "modules" / "two" / "index.ts", 'export default defineNuxtModule({ setup() { addPlugin(resolve("./extra/plugin")); } });\n')
+        src_dir = f'srcDir: "{source}", ' if source == "web/" else ""
+        _write(site / folder / "nuxt.config.ts", f'export default defineNuxtConfig({{ {src_dir}plugins: ["~/plugins/named/one"] }});\n')
+    _write(site / source / "app.vue", '<script setup>\nimport upper from "#shared/case/upper";\n</script>\n')
+    _write(site / "shared" / "case" / "upper.ts", "export default 1;\n")
+    _write(site / "package.json", '{"name": "site", "dependencies": {"nuxt": "4.0.0"}}')
+    # A package that does not use Nuxt keeps the same folders checked.
+    _write(tmp_path / "other" / "package.json", '{"name": "other"}')
+    _write(tmp_path / "other" / "plugins" / "dead.ts", "export default 1;\n")
+
+    def unreachable() -> list[str]:
+        return sorted(Path(f.path).relative_to(tmp_path.resolve()).as_posix() for f in analyze(tmp_path) if f.rule == "unreachable-file")
+
+    rest = [f"site/{folder}{name}" for folder in ("", "layers/base/") for name in [*(source + d for d in dead), *top_dead]]
+    assert unreachable() == sorted(["other/plugins/dead.ts", *rest])
+
+    # The documented setting that scans more folders, by a glob or by name.
+    _write(site / "nuxt.config.ts", f'export default defineNuxtConfig({{ "srcDir": "{source or "."}", imports: {{ dirs: ["~/composables/**", "utils/nested"] }}, plugins: ["~/plugins/named/one"] }});\n')
+    assert unreachable() == sorted({"other/plugins/dead.ts", *rest} - {f"site/{source}composables/nested/dead.ts", f"site/{source}utils/nested/dead.ts"})
+
+
+def test_a_nuxt_project_with_no_component_resolves_its_aliases(tmp_path: Path) -> None:
+    """The server handler and the plugin are entries, so the files they import through Nuxt's aliases are used."""
+    root = tmp_path.resolve()
+    _write(root / "package.json", '{"name": "api", "dependencies": {"nuxt": "4.0.0"}}')
+    _write(root / "nuxt.config.ts", 'export default defineNuxtConfig({ srcDir: "web/" });\n')
+    _write(root / "server" / "api" / "pay.ts", 'import { check } from "#shared/check";\nexport default () => check();\n')
+    _write(root / "shared" / "check.ts", "export const check = () => 1;\n")
+    _write(root / "web" / "plugins" / "http.ts", 'import { http } from "~/lib/http";\nexport default http;\n')
+    _write(root / "web" / "lib" / "http.ts", "export const http = 1;\n")
+    _write(root / "web" / "lib" / "dead.ts", "export const dead = 1;\n")
+    # A package is a Nuxt project by its dependencies alone, too.
+    _write(root / "bare" / "package.json", '{"name": "bare", "devDependencies": {"nuxt": "4.0.0"}}')
+    _write(root / "bare" / "app" / "plugins" / "live.ts", "export default 1;\n")
+
+    assert [Path(f.path).relative_to(root).as_posix() for f in analyze(root)] == ["web/lib/dead.ts"]
 
 
 def test_a_package_script_holding_a_double_slash_does_not_crash(tmp_path: Path) -> None:

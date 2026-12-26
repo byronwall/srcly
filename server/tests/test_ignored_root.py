@@ -1,11 +1,13 @@
 """#1052: a scanned folder that Git ignores is not an empty folder."""
 
+import gzip
+import json
 import subprocess
 from pathlib import Path
 
 import pytest
 
-from app.services import reporting
+from app.services import reporting, scan_jobs
 
 
 def _write(path: Path, text: str) -> None:
@@ -26,6 +28,13 @@ def test_a_scan_of_an_ignored_folder_names_the_rule(tmp_path: Path, monkeypatch:
     for folder in (repo, repo / "tmp/own"):
         subprocess.run(["git", "init", "-q", str(folder)], check=True)
 
+    def page_ignored(folder: str):
+        job = scan_jobs.manager.start(repo / folder)
+        job.wait()
+        ignored = json.loads(gzip.decompress(job.result_gzip_overlaid())).get("ignored")
+        capsys.readouterr()
+        return ignored
+
     def scan(folder: str):
         tree = reporting.scan_tree(repo / folder, facts=False)
         return tree.metrics.file_count, tree.ignored, capsys.readouterr().err
@@ -38,3 +47,7 @@ def test_a_scan_of_an_ignored_folder_names_the_rule(tmp_path: Path, monkeypatch:
         assert (count, ignored) == (files, None) and "Git ignores" not in err
     count, ignored, _ = scan("tmp")
     assert count == 0 and ignored.pattern == "tmp/"
+    # #1236: the browser's page says what the CLI says.
+    for folder in ("tmp/demo", "empty", "src"):
+        _, ignored, _ = scan(folder)
+        assert page_ignored(folder) == (ignored and ignored.model_dump())

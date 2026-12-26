@@ -124,12 +124,15 @@ def find_maps(root: Path) -> List[str]:
 
 
 def list_maps(root: Path) -> List[Dict[str, Any]]:
-    """Every map srcly can find (``find_maps``): file, folder, title, counts, problems and freshness."""
+    """
+    Every map srcly can find (``find_maps``): file, folder, title, counts, problems and freshness. No map is
+    measured for the list, so its problem count has the footprint warnings only once the map was opened.
+    """
     out: List[Dict[str, Any]] = []
     for rel in find_maps(root):
         entry: Dict[str, Any] = {"file": rel, "folder": rel.rsplit("/", 1)[0]}
         try:
-            m = load(root, rel)
+            m = load(root, rel, measure=False)
         except MapError as exc:
             out.append({**entry, "title": rel.rsplit("/", 1)[-1], "error": str(exc)})
             continue
@@ -151,7 +154,7 @@ def list_maps(root: Path) -> List[Dict[str, Any]]:
 def version(root: Path, rel: str) -> str:
     """
     A cheap token that changes when the map, its lock or any linked file changes (modification times only), so
-    an open view can poll it and reload the map only when something moved.
+    an open view's stream can send it and the view reloads the map only when something moved.
     """
     path = _rel_ok(root, rel)
     if path is None:
@@ -301,8 +304,12 @@ _LOAD_LOCKS: Dict[tuple, threading.Lock] = {}
 _LOAD_GUARD = threading.Lock()
 
 
-def load(root: Path, rel: str, with_hunks: bool = False, proposal: Optional[str] = None) -> Dict[str, Any]:
-    """``_load``, reused while the map's ``version`` is unchanged. Two requests for one map wait for one load."""
+def load(root: Path, rel: str, with_hunks: bool = False, proposal: Optional[str] = None, measure: bool = True) -> Dict[str, Any]:
+    """
+    ``_load``, reused while the map's ``version`` is unchanged; the map carries that ``version``. Two requests for
+    one map wait for one load. ``measure=False`` takes a measured load when one is current, else loads without the
+    footprint of the code its proposals name (seconds of scan and symbol index), and keeps that apart.
+    """
     rel = _rel(root, rel)
     key = (str(root), rel, proposal, with_hunks)
     with _LOAD_GUARD:
@@ -312,12 +319,18 @@ def load(root: Path, rel: str, with_hunks: bool = False, proposal: Optional[str]
         hit = _LOADS.get(key)
         if hit and hit[0] == tok:
             return hit[1]
-        m = _load(root, rel, with_hunks=with_hunks, proposal=proposal)
+        if not measure:
+            key = (*key, "unmeasured")
+            hit = _LOADS.get(key)
+            if hit and hit[0] == tok:
+                return hit[1]
+        m = _load(root, rel, with_hunks=with_hunks, proposal=proposal, measure=measure)
+        m["version"] = tok
         _LOADS[key] = (tok, m)
         return m
 
 
-def _load(root: Path, rel: str, with_hunks: bool = False, proposal: Optional[str] = None, links: Optional[gestures_mod.Compared] = None) -> Dict[str, Any]:
+def _load(root: Path, rel: str, with_hunks: bool = False, proposal: Optional[str] = None, links: Optional[gestures_mod.Compared] = None, measure: bool = True) -> Dict[str, Any]:
     """
     One map, normalized for the view, as one *selection*: ``today`` (the base map alone), a proposal's id, or ``all``
     (the default when the map has proposals). Surfaces and transitions come as lists, references are checked, and
@@ -329,7 +342,10 @@ def _load(root: Path, rel: str, with_hunks: bool = False, proposal: Optional[str
     raw, props, prop_problems = proposals_mod.gather(root, rel, data)
     prop_problems = lint.repeated_keys(text) + prop_problems
     sel = proposals_mod.resolve(proposal, props)
-    measured_all, measure_problems = proposals_mod.measure(root, props)
+    measured_all, measure_problems = proposals_mod.measure(root, props) if measure else (None, [])
+    if not measure:
+        for p in props:
+            p["measured"] = None
     prop_problems += measure_problems
 
     # Freshness and drift belong to the files, not to a selection: read them once, over every surface.
