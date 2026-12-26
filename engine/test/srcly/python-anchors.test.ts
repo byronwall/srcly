@@ -287,6 +287,13 @@ describe.skipIf(!python.python)(`Python anchors by name (${python.reason})`, () 
     const awaited = anchorGraphOp(session, { ...at("app/external.py", "delay", "asyncio.sleep"), direction: "forward" });
     expect(boxes(awaited, "frontier").map((node) => [node.reason, node.label])).toEqual([["external-code", "asyncio.sleep"]]);
     expect(boxes(awaited, "terminal")).toEqual([]);
+    // So does an `await` of a name bound once to that call; a name bound twice names no callee.
+    const forward = (name: string, fn: string) => anchorGraphOp(session, { ...at("app/external.py", name, `def ${fn}(`), direction: "forward" });
+    expect(boxes(forward("first", "later"), "frontier").map((node) => [node.reason, node.label])).toEqual([["external-code", "asyncio.create_task"]]);
+    expect(boxes(forward("first", "later"), "terminal")).toEqual([]);
+    for (const [name, fn] of [["second", "rebound"], ["fourth", "given"]]) expect(boxes(forward(name, fn), "frontier").filter((node) => node.reason === "external-code"), fn).toEqual([]);
+    expect(boxes(forward("third", "later_used"), "frontier")).toEqual([]);
+    expect(boxes(forward("third", "later_used"), "terminal").map((node) => node.label)).toEqual(["return slept"]);
     const used = anchorGraphOp(session, { ...at("app/external.py", "job", "wait_for"), direction: "forward" });
     expect(boxes(used, "frontier")).toEqual([]);
     expect(boxes(used, "terminal").map((node) => node.label)).toEqual(["return done"]);

@@ -1381,6 +1381,8 @@ class BodyWalker:
         # `to_ops = functools.partial(send, "ops")`: the name, the function and the arguments it binds first.
         self.partials: dict[str, tuple[FunctionInfo, list[tuple[ast.expr, str | None]], list[tuple[ast.keyword, str | None]]]] = {}
         self.made_partials: dict[int, tuple[FunctionInfo, list[tuple[ast.expr, str | None]], list[tuple[ast.keyword, str | None]]]] = {}
+        # `task = asyncio.create_task(…)`: a name bound once to a call outside the program, and that call's name.
+        self.outside_calls: dict[str, str] = {}
         # `article.title = …`: each write to a field or key of a local name, by the name, with where it is.
         self.field_writes: dict[str, list[tuple[tuple[int, int], str]]] = {}
 
@@ -1698,6 +1700,8 @@ class BodyWalker:
             made = self.made_partials.get(id(node.value))
             if made is not None and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name) and self.single_store(node.targets[0].id):
                 self.partials[node.targets[0].id] = made
+            for target in node.targets:
+                self.note_outside_call(target, node.value, value)
             return
         if isinstance(node, ast.AnnAssign):
             value = self.expr(node.value) if node.value is not None else None
@@ -1709,6 +1713,8 @@ class BodyWalker:
                 alias = self.bind(node.target, value, node.value or node.target, "carrier", annotation=node.annotation, alias_kind="parameter" if field else "alias")
                 if field:
                     self.settings_origin(node.target, alias)
+                if node.value is not None:
+                    self.note_outside_call(node.target, node.value, value)
             return
         if isinstance(node, ast.AugAssign):
             value = self.expr(node.value)
@@ -1827,6 +1833,13 @@ class BodyWalker:
             for position, write in self.field_writes[child.id]:
                 if position < here:
                     self.relate(write, element, "call-input", f"written into {child.id}, which {callee_text} sends", child, status=status)
+
+    def note_outside_call(self, target: ast.expr, call: ast.expr, value: str | None) -> None:
+        """`task = asyncio.create_task(…)`, with `task` bound once: awaiting the name awaits that call."""
+        callee = self.program.elements.get(value or "", {}).get("attributes", {}).get("externalCallee")
+        # A parameter of that name is a binding too.
+        if callee and isinstance(call, ast.Call) and isinstance(target, ast.Name) and self.single_store(target.id) and len(self.scope.defs.get(target.id, [])) == 1:
+            self.outside_calls[target.id] = callee
 
     def single_store(self, name: str) -> bool:
         """Whether this body binds `name` exactly once, so a read of it here sees that binding."""
@@ -2181,7 +2194,10 @@ class BodyWalker:
         if inner is None:
             return None
         # An awaited call is named by the call: when that is code outside the program, the value left through it.
-        callee = self.program.elements[inner]["attributes"].get("externalCallee") if inner in self.program.elements else None
+        if isinstance(node.value, ast.Name):
+            callee = self.outside_calls.get(node.value.id) if self.scope.owner_of(node.value.id) is self.scope else None
+        else:
+            callee = self.program.elements[inner]["attributes"].get("externalCallee") if inner in self.program.elements else None
         element = self.element("value", node, self.source.segment(node), attributes={"externalCallee": callee} if callee else None)
         self.note(node, "Await")
         self.relate(inner, element, "carrier", "awaited", node)

@@ -36,3 +36,26 @@ async def pause(delay: float) -> None:
 async def waited(job, limit: float) -> object:
     done = await asyncio.wait_for(job, limit)
     return done
+
+
+async def later(first: float) -> None:
+    task = asyncio.create_task(asyncio.sleep(first))
+    await task
+
+
+async def rebound(second: float) -> None:
+    task = asyncio.create_task(asyncio.sleep(second))
+    task = task or None
+    await task
+
+
+async def given(fourth) -> None:
+    if fourth is None:
+        fourth = asyncio.create_task(asyncio.sleep(1))
+    await fourth
+
+
+async def later_used(third: float) -> object:
+    task = asyncio.create_task(asyncio.sleep(third))
+    slept = await task
+    return slept
