@@ -2733,6 +2733,17 @@ def test_at_a_line_finds_an_exported_typescript_function(vrepo, capsys):
     assert json.loads(capsys.readouterr().out)["symbol"] == "clamp@1"
 
 
+@pytest.mark.parametrize("line", [
+    "const f: (x: number) => number = (x) => x + 1;",   # brackets in the const's type
+    'const t = {\n    "a,b": (x: number) => x + 1,\n  };',  # a comma in a quoted key
+])
+def test_at_a_line_reads_brackets_only_before_the_declaration(vrepo, capsys, line):
+    (vrepo / "typed.ts").write_text(f"export function outer() {{\n  {line}\n  return 0;\n}}\n")
+    at = 2 + line.count("\n", 0, line.find("=>"))
+    assert command.run(f"typed.ts@{at}", [], list_only=True, fmt="json") == 0
+    assert json.loads(capsys.readouterr().out)["symbol"].split("@")[0] in ("outer.f", "outer.t.a,b")
+
+
 def test_test_runs_get_one_scan_worker_unless_set(tmp_path):
     # Each parallel test run that scans spawned cpu-1 workers; 5 jobs on a 11-core Mac swapped it (about 50 processes).
     assert runners._env(tmp_path, {})["SRCLY_MAX_ANALYSIS_WORKERS"] == "1"

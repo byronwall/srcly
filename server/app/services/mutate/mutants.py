@@ -1306,9 +1306,17 @@ def starting_in(path: Path, src: bytes, first: int, last: int, name: str = "") -
     return f"{'.'.join(_qual(n))}@{n.start_point.row + 1}", n.start_byte
 
 
-def opens_line(src: bytes, line_start: int, f: tuple[str, int]) -> bool:
-    """Whether the line starts with the name of ``f`` (as ``starting_in`` gives it): a key, a `const`, a declaration."""
-    return not re.search(rb"[({,;]", src[line_start : f[1]])
+def opens_line(path: Path, src: bytes, line_start: int, f: tuple[str, int]) -> bool:
+    """
+    Whether no bracket or separator comes before the declaration of ``f`` (as ``starting_in`` gives it) on the line: a
+    key, a `const`, a declaration. The ``(`` of ``const f: (x: A) => B =`` and the comma of a quoted key are part of
+    the declaration.
+    """
+    node, start = _at_byte(_parse(path, src, language(path)), f[1]), f[1]
+    # An arrow takes its name from its parent, where the declaration starts; on an earlier line, the arrow stands.
+    if node.child_by_field_name("name") is None and node.parent.start_byte >= line_start:
+        start = node.parent.start_byte
+    return not re.search(rb"[({,;]", src[line_start:start])
 
 
 def _guard_body(node) -> tuple[int, int] | None:
