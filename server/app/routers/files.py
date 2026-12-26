@@ -147,7 +147,8 @@ def _findings_job_result(file_path: Path, scan_root: str | None, scan: str | Non
         if root in (real, *real.parents):
             if owner is None:
                 return findings.FindingsResult(root=str(root), status="na", reason="This scan is no longer kept: scan again"), False
-            return owner.findings_result(), real.is_file() and real.stat().st_mtime > owner.created_at
+            # ctime, not mtime: an older copy moved over the file keeps its old mtime.
+            return owner.findings_result(), real.is_file() and real.stat().st_ctime > owner.created_at
     job = findings.manager.for_file(file_path, scan_root)
     return (job.result if job is not None else None), False
 
