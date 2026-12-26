@@ -276,3 +276,31 @@ export function swapped(list: Doc[], source: Record<string, Doc>) {
   const titles = [first?.title, named?.title];
   return [...titles, kept?.title]; // flagged
 }
+// Each kind of check that proves the value, then the ones that look like it and do not.
+class Page { title = ""; }
+const isDoc = (row: unknown): row is Doc => typeof row === "object" && row !== null;
+function pickPage(page: Page) {
+  return page?.title; // flagged
+}
+function pickText(text: string) {
+  return text?.length; // flagged
+}
+function pickMaybe(text: string | object) {
+  return text?.toString(); // `typeof` gives "object" for null too
+}
+function pickNull(row: Doc) {
+  return row?.title; // `!== null` leaves undefined, which a missed lookup gives
+}
+export function kinds(pages: Page[], texts: string[], mixed: (string | object)[], list: Doc[]) {
+  if (pages[0] instanceof Page) pickPage(pages[0]);
+  if (typeof texts[0] === "string") pickText(texts[0]);
+  if (typeof mixed[0] === "object") pickMaybe(mixed[0]);
+  if (list[4] !== null) pickNull(list[4]);
+  if (isDoc(list[5])) pickChecked(list[5]);
+}
+export function nested(list: Doc[], source: { named: Doc[]; one: Doc }) {
+  let first = loadDoc("a"), named = loadDoc("b"), late = loadDoc("c");
+  [first = named] = list;
+  ({ named: [named], one: late } = source);
+  return [first?.title, named?.title, late?.title];
+}
