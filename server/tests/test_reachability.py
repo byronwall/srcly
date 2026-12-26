@@ -719,6 +719,42 @@ def test_a_nuxt_project_with_no_component_resolves_its_aliases(tmp_path: Path) -
     assert [Path(f.path).relative_to(root).as_posix() for f in analyze(root)] == ["web/lib/dead.ts"]
 
 
+def test_a_nuxt_project_keeps_what_its_modules_load_by_folder(tmp_path: Path) -> None:
+    """@nuxtjs/i18n reads `langDir` from `i18n/` (v9 on) or the source folder (v8), and @pinia/nuxt auto-imports `stores/`."""
+    from app.services.findings.reachability import ReachabilityTool
+    from app.services.findings.tools import run
+
+    root = tmp_path.resolve()
+    live = [
+        "i18n/locales/en.ts", "app/words/fr.ts", "app/lang/de.ts", "app/stores/cart.ts", "state/a/deep.ts", "layers/base/app/stores/user.ts",
+        "tools/icons/set.ts", "extra/scan/a.ts", "local/scan/b.ts", "app/providers/mine.ts",
+    ]
+    dead = ["app/lib/dead.ts", "server/mcp/tools/ping.ts", "layers/base/app/lib/dead.ts"]
+    for name in [*live, *dead]:
+        _write(root / name, "export default 1;\n")
+    _write(root / "package.json", '{"name": "site", "dependencies": {"nuxt": "4.0.0"}}')
+    _write(root / "app" / "app.vue", "<template><p /></template>\n")
+    _write(root / "layers" / "base" / "nuxt.config.ts", "export default defineNuxtConfig({});\n")
+    _write(
+        root / "nuxt.config.ts",
+        'import { i18n } from "./config/i18n";\n'
+        'export default defineNuxtConfig({ extends: ["./layers/base"], srcDir: "app/", modules: ["@nuxtjs/i18n", "./local/module"], i18n,\n'
+        '  image: { provider: "~/providers/mine" }, pinia: { storesDirs: ["./state/**"] }, icons: `${root}/tools/icons` });\n',
+    )
+    # The first path climbs out of `i18n/`, as mealie's does; the second is v8's, from the source folder.
+    _write(root / "config" / "i18n.ts", 'export const i18n = { langDir: "./../app/words", old: { langDir: "lang/" }, locales: [{ file: "fr.ts" }] };\n')
+    _write(root / "local" / "module.ts", 'export default defineNuxtModule({ setup() { addImportsDir(resolve("./scan")); } });\n')
+    _write(root / "modules" / "scan.ts", 'export default defineNuxtModule({ setup() { addImportsDir(resolve("../extra/scan")); } });\n')
+    # Another package keeps the same folders checked, and its dead files can be deleted.
+    _write(root / "other" / "package.json", '{"name": "other"}')
+    _write(root / "other" / "stores" / "dead.ts", "export default 1;\n")
+
+    found = {Path(f.path).relative_to(root).as_posix(): f for f in run(ReachabilityTool(root))[1] if f.rule == "unreachable-file"}
+    assert sorted(found) == sorted([*dead, "other/stores/dead.ts"])
+    # A module can load any folder (@nuxtjs/mcp-toolkit: `server/mcp/`), so `srcly fix` deletes no file of a Nuxt project.
+    assert {name: (f.confidence, f.fix is None) for name, f in found.items()} == {**dict.fromkeys(dead, ("medium", True)), "other/stores/dead.ts": ("high", False)}
+
+
 def test_a_package_script_holding_a_double_slash_does_not_crash(tmp_path: Path) -> None:
     root = tmp_path.resolve()
     _write(root / "package.json", '{"name": "app", "scripts": {"ping": "curl https://example.com//x && echo // done"}}')
