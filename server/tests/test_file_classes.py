@@ -30,6 +30,7 @@ from app.services.file_classes import classify
         ("packages/ui/COPYING", "docs"),
         ("LICENSE-MIT", "docs"),
         ("docs/flows/pipeline.dot", "docs"),
+        ("docs/intent/diagram-a.draft", "docs"),
         ("Makefile", "config"),
         ("CODEOWNERS", "config"),
         (".githooks/pre-push", "code"),
