@@ -35,11 +35,22 @@ def _wraps_function(value: Node) -> bool:
     return args is not None and any(a.type in _FUNCTION_EXPRESSIONS for a in args.named_children)
 
 
+def _default_props(value: Node) -> Optional[Node]:
+    """The `defaultProps` a call's options object holds: `withContext(Menu.Arrow, "arrow", { defaultProps: … })`."""
+    args = value.child_by_field_name("arguments")
+    for a in args.named_children if args is not None else []:
+        for pair in a.named_children if a.type == "object" else []:
+            if pair.type == "pair" and _text(pair.child_by_field_name("key")) == "defaultProps":
+                return pair.child_by_field_name("value")
+    return None
+
+
 def _is_function(name: str, value: Optional[Node], at_top: bool) -> bool:
     """Whether `const name = value` declares a function: a function expression, or a component in a wrapper,
     `const Named = memo(forwardRef((p, ref) => <a />))`. A call that takes a function can also compute a value
     (`rows = xs.map((x) => <Row />)`), so a wrapped one counts only at the top level, under a component's name,
-    when its function holds JSX and the call is not a built-in method."""
+    when its function holds JSX and the call is not a built-in method. An options object with JSX is no component
+    by itself (`createRoute({ component: () => <Home /> })`), but only a component has `defaultProps`."""
     if value is None:
         return False
     if value.type in _FUNCTION_LIKE:
@@ -52,6 +63,9 @@ def _is_function(name: str, value: Optional[Node], at_top: bool) -> bool:
             return False
         if callee.type == "member_expression" and _text(callee.child_by_field_name("property")) in BUILTIN_MEMBERS:
             return False
+        props = _default_props(value)
+        if props is not None and _holds_jsx(props):
+            return True
         if _wraps_function(value):
             return any(a.type in _FUNCTION_EXPRESSIONS and _holds_jsx(a) for a in args.named_children)
         inner = next((a for a in args.named_children if a.type == "call_expression"), None)
