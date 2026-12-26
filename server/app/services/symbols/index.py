@@ -627,7 +627,37 @@ def _member_of(cls: Symbol, name: str, symbols: Dict[str, Symbol], skip_self: bo
     return None
 
 
+def _held_class(p: PendingMember, symbols: Dict[str, Symbol]) -> Optional[Symbol]:
+    """The class that holds `p.member` in a chain (`form.data.dump`), when each step is a field annotated with a class."""
+    at = symbols.get(p.receiver) if p.receiver else None
+    if at is not None and at.kind == "class" and p.receiver_note == "super":
+        return None
+    for name in p.through:
+        if at is not None and at.kind == "module":
+            at = symbols.get(f"{at.id}#{name}")
+            continue
+        cls = at if at is not None and at.kind == "class" else symbols.get(at.typed_as or "") if at is not None and at.kind == "variable" else None
+        hit = _member_of(cls, name, symbols) if cls is not None and cls.kind == "class" else None
+        at = symbols.get(symbols[hit].declared_as or "") if hit is not None else None
+    return at if at is not None and at.kind == "class" else None
+
+
+def _extends(cls: Symbol, base: str, symbols: Dict[str, Symbol], depth: int = 0) -> bool:
+    return depth <= 12 and any(b == base or (b in symbols and _extends(symbols[b], base, symbols, depth + 1)) for b in cls.bases)
+
+
 def _settle(p: PendingMember, symbols: Dict[str, Symbol], members_by_name: Dict[str, List[str]]) -> Optional[Reference]:
+    if p.through:
+        held = _held_class(p, symbols)
+        hit = _member_of(held, p.member, symbols) if held is not None else None
+        if hit:
+            return Reference(p.source, hit, p.kind, p.line, "typed")
+        guess = _settle(replace(p, receiver=None, receiver_note="expression", through=()), symbols, members_by_name)
+        if guess is None or held is None:
+            return guess
+        # The type is known and has no such member: only a subclass (`isinstance` narrows to it) can.
+        owner = symbols.get(symbols[guess.target].container or "")
+        return guess if owner is not None and _extends(owner, held.id, symbols) else None
     receiver = symbols.get(p.receiver) if p.receiver else None
     split = receiver is not None and receiver.kind == "type" and receiver.id.endswith("@type")
     if split and receiver.typed_as in symbols and p.kind != "type":

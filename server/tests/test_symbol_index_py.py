@@ -152,6 +152,51 @@ def test_scoping_globals_decorators_and_name_only_members(tmp_path: Path):
     assert idx.symbols["f.py#COUNT"].exported and not idx.symbols["f.py#COUNT"].kind == "module"
 
 
+def test_a_call_through_an_annotated_field_uses_the_fields_class(tmp_path: Path):
+    write(tmp_path, "events.py", "class Event:\n    def dump(self): pass\n    def only(self): pass\n")
+    write(tmp_path, "kinds.py", "class Far:\n    def go(self): pass\nclass Box:\n    far: Far\nbox: Box = Box()\n")
+    write(
+        tmp_path,
+        "f.py",
+        "\n".join(
+            [
+                "from typing import Optional",
+                "from ext import Base",
+                "import kinds",
+                "class Item(Base):",
+                "    def save(self): pass",
+                "class Special(Item):",
+                "    def narrow(self): pass",
+                "class Form:",
+                "    data: Item",
+                "    maybe: Optional[Item] = None",
+                "    also: Item | None = None",
+                "    far: kinds.Far | None = None",
+                "    loose = None",
+                "def dumped(form: Form):",
+                "    form.data.dump()",
+                "    form.maybe.dump()",
+                "    form.also.dump()",
+                "    form.far.dump()",
+                "def saved(form: Form): form.maybe.save()",
+                "def narrowed(form: Form):",
+                "    if isinstance(form.data, Special): form.data.narrow()",
+                "def far(form: Form): form.far.go()",
+                "def shared(): kinds.box.far.go()",
+                "def guessed(form: Form): form.loose.only()",
+            ]
+        ),
+    )
+    r = refs(build_symbol_index(tmp_path, use_cache=False))
+    # `dump` is the library base's: the one `dump` of the index is Event's, which no form holds.
+    assert not any(t == "events.py#Event.dump" for _s, _k, t, _r in r)
+    assert ("f.py#saved", "call", "f.py#Item.save", "typed") in r
+    assert ("f.py#far", "call", "kinds.py#Far.go", "typed") in r
+    assert ("f.py#shared", "call", "kinds.py#Far.go", "typed") in r
+    assert ("f.py#narrowed", "call", "f.py#Special.narrow", "name") in r
+    assert ("f.py#guessed", "call", "events.py#Event.only", "name") in r
+
+
 def test_mixed_repo_indexes_both_languages(tmp_path: Path):
     write(tmp_path, "client/a.ts", "export function a() {}\n")
     write(tmp_path, "server/b.py", "def b(): pass\n")

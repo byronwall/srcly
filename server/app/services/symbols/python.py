@@ -219,11 +219,11 @@ class PyFileExtractor:
             return
         self.out.references.append(Reference(source=self.scope.symbol or self.rel, target=target, kind=kind, line=node.start_point[0] + 1))
 
-    def _member(self, receiver: Optional[str], member: str, kind: RefKind, node: Node, note: str = "") -> None:
+    def _member(self, receiver: Optional[str], member: str, kind: RefKind, node: Node, note: str = "", through: Tuple[str, ...] = ()) -> None:
         if not member:
             return
         self.out.pending.append(
-            PendingMember(source=self.scope.symbol or self.rel, file=self.rel, line=node.start_point[0] + 1, kind=kind, member=member, receiver=receiver, receiver_note=note)
+            PendingMember(source=self.scope.symbol or self.rel, file=self.rel, line=node.start_point[0] + 1, kind=kind, member=member, receiver=receiver, receiver_note=note, through=through)
         )
 
     def _chain(self, n: Node) -> Optional[List[Node]]:
@@ -283,19 +283,16 @@ class PyFileExtractor:
         self._emit_chain(None, "local", members, kind, n)
 
     def _emit_chain(self, receiver: Optional[str], note: str, members: List[Node], kind: RefKind, n: Node) -> None:
-        """The first member is resolved on the receiver; anything deeper is by name only."""
+        """The first member is resolved on the receiver; anything deeper on the fields' annotations, else by name only."""
         if not members:
             if receiver is not None and note == "":
                 self._ref(receiver, kind, n)
             return
         if receiver is None and note == "typed":
             note = "expression"
-        first = members[0]
-        self._member(receiver, _text(first), kind if len(members) == 1 else "read", first, note)
-        for m in members[1:-1]:
-            self._member(None, _text(m), "read", m, "expression")
-        if len(members) > 1:
-            self._member(None, _text(members[-1]), kind, members[-1], "expression")
+        names = tuple(_text(m) for m in members)
+        for i, m in enumerate(members):
+            self._member(receiver, names[i], kind if i == len(members) - 1 else "read", m, note, names[:i])
 
     # ---- the walk ----
 
@@ -342,6 +339,22 @@ class PyFileExtractor:
                 if fn is not None and fn.type == "identifier":
                     name = _text(fn)
         return self.resolve_name(name) if name else None
+
+    def _annotated_class(self, assignment: Node) -> Optional[str]:
+        """The class a field's annotation names, as a symbol id; `Optional[Item]`, `Item | None` and `models.Item` name Item."""
+        node = _without_none(assignment.child_by_field_name("type"))
+        name = _type_name(node)
+        if name is not None or node is None:
+            return self.resolve_name(name) if name else None
+        chain = self._chain(node.named_children[0] if node.type == "type" else node)
+        if chain is None or len(chain) < 2 or chain[0].type != "identifier":
+            return None
+        head, *between, last = (_text(c) for c in chain)
+        module = self._lookup(head)[2]
+        if module is None or module.symbol is not None:
+            return None
+        found = self.program.bind_from(".".join([module.dotted, *between]), last)
+        return self._binding_id(found) if found is not None else None
 
     def _bind_import(self, stmt: Node, scope: _Scope) -> None:
         if stmt.type == "import_statement":
@@ -739,6 +752,7 @@ class PyFileExtractor:
                             f = self._add(_text(target), "field", a, sym.id, sym.exported)
                             if f.typed_as is None:
                                 f.typed_as = self._declared_type(a)
+                            f.declared_as = f.declared_as or self._annotated_class(a)
                             scope.named[f.name] = f.id
             t = stmt.child_by_field_name("definition") if stmt.type == "decorated_definition" else stmt
             if t is not None and t.type in ("function_definition", "class_definition"):
@@ -753,6 +767,7 @@ class PyFileExtractor:
                 f = self._add(_text(attr), "field", assign, sym.id, sym.exported)
                 if f.typed_as is None:
                     f.typed_as = self._declared_type(assign)
+                f.declared_as = f.declared_as or self._annotated_class(assign)
         for c in body.named_children:
             self.visit(c)
         self._pop()
@@ -893,6 +908,20 @@ def _type_name(type_node: Optional[Node]) -> Optional[str]:
         text = _text(inner).strip("\"'")
         return text if text.isidentifier() else None
     return None
+
+
+def _without_none(type_node: Optional[Node]) -> Optional[Node]:
+    """`Optional[Item]` and `Item | None` → the node of `Item`; any other annotation as it is."""
+    inner = next(iter(type_node.named_children), None) if type_node is not None else None
+    if inner is None:
+        return type_node
+    if inner.type == "generic_type" and _text(inner.named_children[0]) == "Optional":
+        return next(iter(inner.named_children[1].named_children), None)
+    if inner.type == "binary_operator":
+        sides = [c for c in inner.named_children if c.type != "none"]
+        if len(sides) == 1:
+            return sides[0]
+    return type_node
 
 
 def _call_class_name(right: Optional[Node]) -> Optional[str]:
