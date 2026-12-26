@@ -317,6 +317,24 @@ GATED: tuple[tuple[str, bool, tuple[str, ...]], ...] = (
 )
 # Reported for unused locals and for unused parameters alike: on when either option is, partial when one is.
 EITHER_UNUSED = ("TS6133", "TS6198")
+# What tsc reports on a file it only parses. ``SYNTAX_CODES`` come from its scanner and parser alone; ``SYNTAX_PARTLY``
+# come from its checker too, which does not run there. Every other code, TS1xxx or not, is the checker's (#1201).
+# Held to srcly's TypeScript by ``tests/test_ts_gates.py``.
+SYNTAX_CODES = tuple(f"TS{n}" for n in (
+    1002, 1007, 1010, 1011, 1012, 1034, 1068, 1109, 1121, 1124, 1127, 1128, 1129, 1130, 1131, 1132, 1134, 1135, 1137, 1138,
+    1139, 1140, 1144, 1145, 1146, 1160, 1161, 1177, 1178, 1179, 1180, 1181, 1209, 1260, 1351, 1352, 1353, 1357, 1381, 1382,
+    1385, 1386, 1387, 1388, 1389, 1390, 1434, 1435, 1436, 1437, 1438, 1439, 1440, 1441, 1442, 1443, 1472, 1477, 1478, 1489,
+    1490, 2754, 2809, 2819, 6188, 6189, 17002, 17006, 17007, 17008, 17014, 17015, 17021, 18009, 18026, 18029, 18030))
+# The checker reads a regular expression with the same scanner, so the escape codes (TS1125, TS1487, ...) are here.
+SYNTAX_PARTLY = tuple(f"TS{n}" for n in (
+    1003, 1005, 1110, 1125, 1126, 1136, 1142, 1198, 1199, 1228, 1359, 1433, 1487, 1488, 2427, 2457, 2657, 18016))
+# The checker's few codes that tsc reports on JavaScript too while ``checkJs`` is not set (TypeScript's ``plainJSErrors``).
+PLAIN_JS_CODES = tuple(f"TS{n}" for n in (
+    1005, 1009, 1013, 1014, 1029, 1030, 1031, 1042, 1044, 1048, 1049, 1053, 1054, 1089, 1090, 1091, 1097, 1100, 1101, 1102,
+    1104, 1105, 1106, 1107, 1111, 1113, 1114, 1115, 1116, 1123, 1155, 1156, 1162, 1171, 1172, 1174, 1182, 1184, 1186, 1188,
+    1189, 1190, 1191, 1193, 1197, 1200, 1210, 1211, 1214, 1215, 1248, 1255, 1258, 1262, 1308, 1312, 1325, 1341, 1344, 1358,
+    1359, 1368, 1450, 1451, 1473, 1474, 2451, 2462, 2480, 2492, 2501, 2528, 2566, 2633, 2752, 2753, 2803, 2839, 2852, 5076,
+    17000, 17001, 17012, 18006, 18007, 18012, 18013, 18016, 18036, 18038, 18041))
 _STRICT = ("noImplicitAny", "strictNullChecks", "strictPropertyInitialization", "noImplicitThis")
 # Resolves a tsconfig with the project's own TypeScript and prints the options that gate codes, effective values.
 _COVERAGE_JS = """
@@ -406,7 +424,6 @@ def tsc_scopes(config: Path, binary: Path, name: str, listed: list[str]) -> Opti
         elif locals_ != params:
             have, lack = ("noUnusedLocals", "parameters") if locals_ else ("noUnusedParameters", "locals")
             partial[code] = f"Only {have} is on in {name}: unused {lack} are not reported"
-    syntax = sorted(c for c in diagnostic_codes() or () if re.fullmatch(r"TS1\d{3}", c))
     scopes: list[dict] = []
     nocheck, js, dts = [], [], []
     for f in listed:
@@ -417,12 +434,14 @@ def tsc_scopes(config: Path, binary: Path, name: str, listed: list[str]) -> Opti
             js.append(f)
         elif f.endswith((".d.ts", ".d.mts", ".d.cts")) and opts.get("skipLibCheck"):
             dts.append(f)
-    if nocheck:
-        scopes.append({"files": nocheck, "on": syntax, "why": "The file starts with // @ts-nocheck: tsc checks only its syntax"})
-    if js:
-        scopes.append({"files": js, "on": syntax, "why": f"checkJs is off in {name}: tsc checks only the syntax of JavaScript"})
-    if dts:
-        scopes.append({"files": dts, "on": syntax, "why": f"skipLibCheck is on in {name}: tsc checks only the syntax of declaration files"})
+    for files, checked, why in (
+        (nocheck, (), "The file starts with // @ts-nocheck: tsc checks only its syntax"),
+        (js, PLAIN_JS_CODES if opts.get("checkJs") is None else (), f"checkJs is off in {name}: tsc checks only the syntax of JavaScript"),
+        (dts, (), f"skipLibCheck is on in {name}: tsc checks only the syntax of declaration files"),
+    ):
+        if files:
+            scopes.append({"files": files, "on": sorted({*SYNTAX_CODES, *SYNTAX_PARTLY, *checked}), "why": why,
+                           "partial": {c: f"{why}, and its type checker reports {c} too" for c in SYNTAX_PARTLY if c not in checked}})
     scopes.append({"files": None, "on": None, "off": off, "partial": partial})
     return scopes
 

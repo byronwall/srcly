@@ -7,6 +7,7 @@ a TypeScript upgrade fails here until someone sorts it.
 """
 
 import json
+import re
 import subprocess
 from pathlib import Path
 
@@ -80,3 +81,28 @@ def test_every_type_checking_option_and_unused_code_is_sorted(probe):
     assert set(probe["typeChecking"]) - sorted_options == set()
     assert set(probe["unnecessary"]) - set().union(*gated().values()) - ALWAYS == set()
     assert set(probe["baseline"]) >= ALWAYS
+
+
+def test_the_syntax_codes_are_the_ones_the_parser_reports():
+    """#1201: a new parser code in a TypeScript upgrade, or one the checker starts to report too, fails here."""
+    script = typescript._shipped_typescript()
+    if script is None:
+        pytest.skip("needs srcly's bundled TypeScript")
+    text = script.read_text(encoding="utf-8")
+    # The bundle writes 17000 as 17e3.
+    code = {name: int(float(n)) for name, n in re.findall(r"(\w+): diag\(\s*([\de]+),", text)}
+    # A name read as `Diagnostics.x.code` is compared with, not reported.
+    uses = lambda part: {f"TS{code[n]}" for n in re.findall(r"\bDiagnostics\.(\w+)\b(?!\.code)", part) if n in code}  # noqa: E731
+    at = [text.index(m) for m in (
+        "\nfunction createScanner(", "  function scanEscapeSequence(", "  function peekUnicodeEscape(", "let regExpFlags = 0",
+        "function reScanTemplateToken(", "\nfunction codePointAt(", "\nvar Parser;", "let JSDocParser;", "\nvar IncrementalParser;")]
+    assert at == sorted(at)
+    scanner, escapes, after, regexp, rescan, end, parser, jsdoc, incremental = at
+    # The scanner reads a regular expression's own syntax for the checker only, and an escape for both.
+    parses = uses(text[scanner:regexp] + text[rescan:end] + text[parser:jsdoc])
+    checks = uses(text[:scanner] + text[escapes:after] + text[regexp:rescan] + text[end:parser] + text[incremental:])
+    regexp_only = {"TS1535", "TS1536", "TS1537", "TS1538"}
+    assert set(typescript.SYNTAX_CODES) == parses - checks
+    assert set(typescript.SYNTAX_PARTLY) == (parses & checks) - regexp_only
+    plain_js = re.search(r"\nvar plainJSErrors = .*?\]\)", text, re.S)
+    assert set(typescript.PLAIN_JS_CODES) == {f"TS{code[n]}" for n in re.findall(r"Diagnostics\.(\w+)\.code", plain_js[0])}

@@ -4,7 +4,7 @@ Expected states come from what tsc does, not from srcly: with ``strict`` off, st
 reports TS2564; ``noImplicitReturns`` unset means no TS7030; ``allowUnreachableCode`` unset gives only an editor hint,
 no TS7027; ``noUnusedLocals`` alone reports unused locals but not unused parameters (TS6133 partial); a
 ``// @ts-nocheck`` file, a ``.js`` file without ``checkJs`` (and no ``// @ts-check``) and a ``.d.ts`` file under
-``skipLibCheck`` get only syntax errors (TS1xxx). ``verbatimModuleSyntax`` turns on isolatedModules' codes.
+``skipLibCheck`` get only what the parser reports. ``verbatimModuleSyntax`` turns on isolatedModules' codes.
 """
 
 import json
@@ -71,9 +71,16 @@ def test_tsc_coverage_follows_the_resolved_options_and_each_files_check_mode(tmp
     # checkJs, and a declaration file under skipLibCheck. Each says why.
     nocheck = [(n, "@ts-nocheck") for n in ("n.ts", "one.ts", "first.ts", "tight.ts", "bom.ts", "empty.ts", "doc.ts")]
     for name, word in (*nocheck, ("c.js", "checkJs"), ("lib.d.ts", "skipLibCheck")):
-        assert at(name, "TS1005") == ("measured", ""), name
-        state, why = at(name, "TS2322")
-        assert state == "off" and word in why, (name, why)
+        assert at(name, "TS1109") == ("measured", ""), name
+        # The checker reports TS1003 too, and it does not run here.
+        state, why = at(name, "TS1003")
+        assert state == "partial" and word in why, (name, why)
+        # TS1254 is the checker's, though a TS1xxx: tsc reports it on a declaration file only without skipLibCheck (#1201).
+        for code in ("TS2322", "TS1254"):
+            state, why = at(name, code)
+            assert state == "off" and word in why, (name, code, why)
+    # tsc reports a redeclared `const` on JavaScript with checkJs unset, and not on a declaration file under skipLibCheck.
+    assert at("c.js", "TS2451") == ("measured", "") and at("lib.d.ts", "TS2451")[0] == "off"
     # `// @ts-check` turns a .js file on; a pragma after code is not a pragma.
     assert at("e.js", "TS2322") == ("measured", "")
     assert at("late.ts", "TS2322") == ("measured", "")
