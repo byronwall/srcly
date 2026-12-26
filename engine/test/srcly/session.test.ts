@@ -221,9 +221,9 @@ describe("the Program hash follows what the build reads", () => {
     expect(engine.currentHash()).not.toBe(generation.programHash);
     point("1");
     expect(engine.currentHash()).toBe(generation.programHash);
-    // The link moved between two imports of the build: the folder it led to first counts.
+    // The link moved between two imports of the build: no target is right.
     const real = (version: string, file: string) => path.join(root, `store/dep@${version}/node_modules/dep/${file}`);
-    expect(linksOf(new Map([[path.join(link, "index.d.ts"), real("1", "index.d.ts")], [path.join(link, "size.d.ts"), real("2", "size.d.ts")]]))).toEqual([[link, path.dirname(real("1", "index.d.ts"))]]);
+    expect(linksOf(new Map([[path.join(link, "index.d.ts"), real("1", "index.d.ts")], [path.join(link, "size.d.ts"), real("2", "size.d.ts")]]))).toEqual([[link, "moved"]]);
   }, 60_000);
 
   it("keeps the hash for files the build does not read: an excluded test, a .d.ts nothing references", () => {
