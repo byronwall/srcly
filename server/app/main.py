@@ -38,6 +38,7 @@ def _install_scan_cancelling_signal_handlers() -> dict:
             # end now instead of at their own timeout.
             dataflow_engine.registry.cancel_all()
             cancel_all_scans()
+            journeys.stopping.set()
             if callable(_prior):
                 _prior(signum, frame)
             else:
@@ -52,6 +53,7 @@ def _install_scan_cancelling_signal_handlers() -> dict:
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
+    journeys.stopping.clear()
     previous = _install_scan_cancelling_signal_handlers()
     try:
         yield

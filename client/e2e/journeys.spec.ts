@@ -10,6 +10,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { relayStream } from "./stream-relay";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const SHOTS = path.resolve(here, "../../tmp/e2e");
@@ -276,9 +277,11 @@ test("the scenario count lists every scenario", async ({ page }) => {
 });
 
 test("a server that goes away keeps the lanes and the selection", async ({ page }) => {
+  const cut = await relayStream(page, test.info().project.use.baseURL!);
   await openScenario(page, { jstep: "2", jsurf: "list" });
   const refuse = (route: { abort: (e: string) => Promise<void> }) => route.abort("connectionrefused");
   await page.route(/\/api(-status|\/)/, refuse);
+  cut();
   await expect(page.locator("[data-connection-chip]")).toBeVisible({ timeout: 30_000 });
   await expect(page.locator('[data-journey-strip="find"]')).toBeVisible();
   await expect(card(page, "today:2")).toHaveAttribute("aria-current", "step");
