@@ -622,6 +622,7 @@ def _headless_parser() -> argparse.ArgumentParser:
     )
     mutate_parser.add_argument("--at", action="append", help="<file>:<symbol> (or file::symbol), or <file>@<line> for the innermost function around that line; Outer.name or name@line for one of several. The file is relative to the current folder, else the Git root. Needed unless --changed, --patch, --replace or --replay names the mutants. Repeat it to mutate several functions in one session.")
     mutate_parser.add_argument("--changed", action="store_true", help="Mutate every code function the diff changed under the current folder (srcly changes --mode net), in one session: one copy, one baseline, one control per function.")
+    mutate_parser.add_argument("--whole-function", action="store_true", help="With a base: run every mutant of each function, not only those of the statements the change touches.")
     mutate_parser.add_argument("--undo", nargs="?", const=True, metavar="COMMIT", help="Put each edit of a change back to its old text, one at a time, and list the edits whose tests still pass. The change is the uncommitted one, --base's, or COMMIT's (whose files must be as it left them).")
     mutate_parser.add_argument("--budget", type=float, metavar="SECONDS", help="With --undo: time for the wider related tests that check each survivor (default 300; 0 runs none).")
     mutate_parser.add_argument("--max-functions", type=_positive_int, metavar="N", help="With --changed: only the N functions with mutants that the diff added the most lines to.")
@@ -630,7 +631,7 @@ def _headless_parser() -> argparse.ArgumentParser:
     mutate_parser.add_argument("--replay", metavar="ID", help="Run one recorded mutant again by its ID, from the folder it ran in, with its command and tests unless given.")
     mutate_parser.add_argument("--receipt", metavar="FILE", help="Also write the JSON receipt (every field --format json prints) to FILE.")
     mutate_parser.add_argument("--tests", nargs="+", help="Test files to run. Default: the test files that import the file (srcly refs), else those of its callers one and then two hops up, until the control mutant dies. srcly picks the tests: the command must not.")
-    mutate_parser.add_argument("--base", metavar="REF", help="The change's base (a branch or commit; srcly diffs from its merge base): survivors on lines the change added or changed rank first, and a kill by a test the change touched is claimed. With --changed, the diff whose functions run (to HEAD and the working tree); default: this branch against its base.")
+    mutate_parser.add_argument("--base", metavar="REF", help="The change's base (a branch or commit; srcly diffs from its merge base): srcly's own mutants run only on statements the change touches (--whole-function runs them all), and a kill by a test the change touched is claimed. With --changed, the diff whose functions run (to HEAD and the working tree); default: this branch against its base.")
     mutate_parser.add_argument("--cold", action="store_true", help="Run the command once per mutant; no warm Vitest or pytest worker.")
     mutate_parser.add_argument("--jobs", type=_positive_int, help="Mutants run at once by the warm pytest session, and cold runs at once (each in its own copy). Default: half the cores, at most 8.")
     mutate_parser.add_argument("--timeout", type=float, help="Seconds per mutant. Default: max(5, 10 x the unmutated run).")
@@ -923,7 +924,7 @@ def _dispatch(args) -> None:
             args.at, args.command_words, tests=args.tests, cold=args.cold, timeout=args.timeout,
             limit=args.limit, fmt=args.format, list_only=args.list, patches=args.patch, replaces=args.replace,
             replay=args.replay, receipt=args.receipt, jobs=args.jobs, changed=args.changed, base=args.base,
-            max_functions=args.max_functions, undo=args.undo, budget=args.budget,
+            max_functions=args.max_functions, undo=args.undo, budget=args.budget, whole_function=args.whole_function,
         ))
     if args.command == "refs":
         from app.services.symbols import refs

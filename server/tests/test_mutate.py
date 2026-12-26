@@ -2045,7 +2045,7 @@ def test_a_kill_only_a_later_error_sees_is_weak(kill_repo, capsys, cold):
     assert res["weak_kills"] == 1
     assert "claimed" not in weak  # no --base: no change to claim it
     md = command._format(res)
-    assert "(weak kill: downstream)" in md and "1 weak kill" in md
+    assert "1 weak kill, no test that runs the line checked the result (downstream): kill_mod.py:" in md, md
 
 
 @pytest.mark.parametrize("cold", [True, False], ids=["cold", "warm"])
@@ -2192,7 +2192,7 @@ def test_base_ranks_the_changes_lines_first_and_claims_its_tests_kills(repo, cap
     subprocess.run([*git, "checkout", "-qb", "change"], cwd=repo, check=True)
     (repo / "mod.py").write_text(BASE_MOD)  # the change adds the `x > hi` guard
     (repo / "test_mod.py").write_text(BASE_TEST + "\n\ndef test_high():\n    assert clamp(50, 0, 10) == 10\n")
-    code, res = _run(capsys, "mod.py:clamp", tests=["test_mod.py"], base="HEAD")
+    code, res = _run(capsys, "mod.py:clamp", tests=["test_mod.py"], base="HEAD", whole_function=True)
     assert code == 0, res
     assert res["base"] == "HEAD" and res["changed_lines"] == [[4, 5]]
     assert res["touched_tests"] == ["test_mod.py::test_high"]
@@ -2202,8 +2202,169 @@ def test_base_ranks_the_changes_lines_first_and_claims_its_tests_kills(repo, cap
     surv = sorted((r for r in res["rows"] if r["outcome"] == "survived"), key=lambda r: r["rank"])
     # `x > hi` → `>=` (on the change's line) ranks above `x < lo` → `<=` (old code).
     assert [(r["line"], r["old"]) for r in surv] == [(4, ">"), (2, "<")]
-    assert surv[0]["rank_reasons"][0] == "on a line the change added or changed"
+    assert surv[0]["rank_reasons"][0] == "in a statement the change touches"
     assert all(r["lead"] for r in surv) and res["leads"] == 2
+    # Without --whole-function only the change's own statements run, with the verdicts the whole run gave them.
+    _, only = _run(capsys, "mod.py:clamp", tests=["test_mod.py"], base="HEAD")
+    kept = [r for r in res["rows"] if r.get("on_change")]
+    assert {r["line"] for r in kept} == {4, 5} and _cmp(only["rows"][1:]) == _cmp(kept)
+    assert only["scope"] == {"mutants": "changed lines", "changed_lines": [[4, 5]], "without_mutant": [],
+                             "left_out": len(res["rows"]) - 1 - len(kept)}
+
+
+SCOPE_MOD = '''\
+def both(a, b, c):
+    if (
+        a > 1
+        and b == 2
+    ):
+        return c
+    log = {}
+    return a
+
+
+def quiet(a):
+    x = f"{a}"
+    if a:
+        return x
+    return 0
+
+
+def gone(a):
+    a = abs(a)
+    return a > 3
+
+
+def fewer(a, b, c):
+    if (
+        a
+        and b
+        and c
+    ):
+        return c
+    return a
+
+
+def caught(f):
+    try:
+        return f()
+    except ValueError:
+        x = 1
+        return x
+
+
+def told(f, log):
+    try:
+        return f()
+    except TypeError:
+        log("bad")
+
+
+def other(a, b):
+    if a:
+        b = 1
+    else:
+        b = 2
+    return b
+'''
+
+
+CHAIN = "export function order(items: number[]) {\n  items\n    .sort()\n    .reverse()\n  const n = 1\n  return n\n}\n"
+
+
+def test_the_change_picks_the_mutants_by_statement_and_an_unmutable_change_is_na(repo, capsys):
+    (repo / "[s].py").write_text(SCOPE_MOD)  # a name that is also a Git pattern: it matches s.py
+    (repo / "s.py").write_text("x = 1\n")
+    (repo / "s.ts").write_text(CHAIN)
+    _commit(repo, "base")
+    (repo / "s.py").write_text("x = 1\n" * 40)
+    (repo / "[s].py").write_text(SCOPE_MOD.replace("b == 2", "b == 3").replace('f"{a}"', 'f"{a}!"').replace("    a = abs(a)\n", "")
+                                 .replace("        and b\n", "").replace("ValueError", "KeyError")
+                                 .replace("TypeError", "KeyError").replace("    else:\n        b = 2\n", ""))
+    (repo / "s.ts").write_text(CHAIN.replace("    .reverse()\n", ""))
+    subprocess.run(["git", "config", "diff.interHunkContext", "40"], cwd=repo, check=True)
+
+    def planned(**kw):
+        code = command.run(kw.pop("at", None), [], fmt="json", list_only=True, **kw)
+        return code, json.loads(capsys.readouterr().out)
+
+    _, res = planned(changed=True, base="HEAD")
+    fns = _by_function(res)
+    # Line 4 changed: every mutant of the condition is the change's, on whichever of its lines it sits, and none of the body's.
+    got = fns["both"]["planned"]
+    assert {(m["line"], m["statement"]) for m in got if m["kind"] != "control"} == {(2, 2), (3, 2), (4, 2)}, got
+    assert all(m["on_change"] for m in got if m["kind"] != "control") and fns["both"]["scope"]["left_out"] == 2
+    assert (fns["quiet"]["na_reason"], fns["gone"]["na_reason"]) == ("change-not-mutable", "no-changed-line")
+    # A line deleted from inside a statement changes it, and `empty-except` belongs to the header that names the exception.
+    assert {m["kind"] for m in fns["fewer"]["planned"]} == {"control", "drop-guard", "swap-logic", "negate"}
+    assert [m["kind"] for m in fns["caught"]["planned"]] == ["control", "empty-except"]
+    assert [m["kind"] for m in fns["told"]["planned"]] == ["control", "delete-call"]
+    assert {m["old"] for m in fns["other"]["planned"][1:]} == {"a"}
+    assert [m["kind"] for m in fns["order"]["planned"]] == ["control", "delete-call"]
+    assert fns["quiet"]["scope"]["without_mutant"] == [[12, 12]] and "lines of quiet@11 that the change touches (12)" in fns["quiet"]["na"]
+    # A run of nothing but such functions is N/A, not a pass; mutants the caller wrote run wherever they are.
+    assert command.run("[s].py:quiet", PYTEST, base="HEAD", tests=["test_mod.py"], fmt="json") == command.NA_EXIT
+    capsys.readouterr()
+    _, whole = planned(changed=True, base="HEAD", whole_function=True)
+    assert whole["scope"] == {"mutants": "function", "left_out": 0} and "na" not in _by_function(whole)["gone"]
+    _, free = planned(at="[s].py:gone")
+    assert free["scope"] == {"mutants": "function", "why": "no base"}
+    (repo / ".gitattributes").write_text("*.py -diff\n")  # a file marked as binary still has changed lines
+    _, mine = planned(at="[s].py:quiet", base="HEAD", replaces=["[s].py:return 0::return 1"])
+    assert [(m["kind"], m["line"]) for m in mine["planned"]] == [("control", 12), ("replace", 15)]
+    monkey = command._git
+    try:
+        command._git = lambda top, *a: (_ for _ in ()).throw(OSError("no git")) if "ls-files" in a else monkey(top, *a)
+        with pytest.raises(SystemExit, match="could not say which lines"):
+            command.run("[s].py:gone", [], base="HEAD", list_only=True)
+    finally:
+        command._git = monkey
+
+
+def test_a_change_is_read_in_the_lines_the_file_has_now(repo):
+    old = "def f(a, b, c):\n    a = 1\n    x = (\n        a\n        + b\n        + c\n    )\n    y = [\n        a,\n        b,\n    ]\n    return x, y\n"
+    (repo / "old.py").write_text(old)
+    (repo / "keep.py").write_text("k = 1\n")
+    _commit(repo, "base")
+    subprocess.run(["git", "mv", "old.py", "new.py"], cwd=repo, check=True)
+    # A line added above, then a deletion inside each of two statements, in a renamed file: neither is where it was.
+    (repo / "new.py").write_text("import os\n" + old.replace("        + b\n", "").replace("        a,\n", ""))
+    got = command._change(repo, "HEAD", "new.py")
+    assert (got.lines, got.outlived) == ({1}, {4, 5, 6, 7, 8, 9, 10})
+    # `gaps`: between lines 5 and 6, and between 8 and 9. One of them is enough.
+    assert got.gaps == {6, 9} and command.Change(gaps=got.gaps).touches([8, 9]) and not command.Change(gaps=got.gaps).touches([9, 10])
+    (repo / "fresh.py").write_text("a = 1\nb = 2\n")
+    assert {1, 2} <= command._change(repo, "HEAD", "fresh.py").lines
+    assert command._change(repo, "HEAD", "keep.py") == command.Change()
+
+
+def test_the_scope_does_not_narrow_the_tests(repo, capsys):
+    # Only test_wrap checks the limit, and it reaches b.py through a.py, whose own change no operator can touch.
+    (repo / "b.py").write_text("def high(x):\n    if x > 9:\n        return 1\n    return 0\n")
+    (repo / "a.py").write_text('from b import high\n\n\ndef wrap(x):\n    s = f"{x}"\n    if s:\n        return high(x)\n    return 5\n')
+    (repo / "test_wrap.py").write_text("from a import wrap\n\n\ndef test_wrap():\n    assert wrap(10) == 0\n")
+    (repo / "test_b.py").write_text("from b import high\n\n\ndef test_b():\n    assert high(20) == 1\n")
+    _commit(repo, "base")
+    (repo / "b.py").write_text((repo / "b.py").read_text().replace("9", "10"))
+    (repo / "a.py").write_text((repo / "a.py").read_text().replace('f"{x}"', 'f"{x}!"'))
+    code = command.run(None, PYTEST, changed=True, base="HEAD", fmt="json")
+    res = json.loads(capsys.readouterr().out)
+    assert code == 0 and sorted(res["tests"]) == ["test_b.py", "test_wrap.py"]
+    assert {r["kind"]: r["outcome"] for r in _by_function(res)["high"]["rows"]}["off-by-one"] == "killed"
+
+
+def test_the_report_names_every_statement_with_a_survivor(repo, capsys):
+    n = command.FULL + 3
+    (repo / "many.py").write_text("def many(x):\n" + "".join(f"    if x == {i + 100} and x > 50:\n        x += 1\n" for i in range(n)) + "    return x\n")
+    (repo / "test_many.py").write_text("from many import many\n\n\ndef test_many():\n    assert many(1) == 1\n")
+    subprocess.run(["git", "add", "-A"], cwd=repo, check=True)
+    code = command.run("many.py:many", PYTEST, tests=["test_many.py"], cold=False)
+    out = capsys.readouterr().out
+    assert code == 0 and "with no --base there is no change to limit the mutants to" in out, out
+    named = {int(m) for m in re.findall(r"^many\.py:(\d+) in many", out, re.M)}
+    assert named >= {2 + 2 * i for i in range(n)}, out
+    more = int(re.search(r"^(\d+) more statements, one line each", out, re.M).group(1))
+    assert len(named) == command.FULL + more and len(re.findall(r"^many\.py:\d+ in many: \d+ survivor", out, re.M)) == more
 
 
 UNTAGGED_MOD = '''\
@@ -2279,7 +2440,7 @@ def test_changed_mutates_each_changed_function_in_one_session_as_one_run_each_wo
     (repo / "test_other.py").write_text(OTHER_TEST)
     _commit(repo, "change")
     tests = ["test_mod.py", "test_other.py"]
-    code = command.run(None, PYTEST, changed=True, base="HEAD~1", tests=tests, cold=cold, fmt="json")
+    code = command.run(None, PYTEST, changed=True, base="HEAD~1", tests=tests, cold=cold, fmt="json", whole_function=True)
     res = json.loads(capsys.readouterr().out)
     assert code == 0, res
     fns = _by_function(res)
@@ -2434,7 +2595,7 @@ def test_several_at_share_a_session_and_a_function_the_tests_skip_is_na(repo, ca
     assert "do not call unused" in fns["unused"]["na"] and fns["unused"]["rows"] == [fns["unused"]["control"]]
     command.run(["mod.py:clamp", "mod.py:unused"], PYTEST, tests=tests)
     out = capsys.readouterr().out
-    assert out.startswith("srcly mutate several --at: 2 functions, 1 ran, 1 N/A") and "N/A: the control mutant" in out
+    assert out.startswith("srcly mutate several --at: 2 functions, 1 ran, 1 N/A") and "first line, so none fails when it throws; pass --tests with one that does: mod.py:unused" in out, out
 
 
 def test_changed_refuses_mutants_you_write_and_lists_without_running(repo, capsys):
@@ -2554,7 +2715,7 @@ def test_changed_keeps_python_warm_when_the_diff_also_changes_typescript(repo, c
     (repo / "mod.py").write_text(MOD.replace("    if x > hi:\n        return hi\n", "    if x > hi:\n        return hi  # top\n"))
     (repo / "lib.ts").write_text("export function sign(x: number) {\n  if (x < 0) return -1;\n  return 1;\n}\n")
     _commit(repo, "change")
-    code = command.run(None, PYTEST, changed=True, base="HEAD~1", tests=["test_mod.py"], fmt="json")
+    code = command.run(None, PYTEST, changed=True, base="HEAD~1", tests=["test_mod.py"], fmt="json", whole_function=True)
     res = json.loads(capsys.readouterr().out)
     assert code == 0 and res["runner"] == "warm pytest", res["notes"]
     fns = _by_function(res)

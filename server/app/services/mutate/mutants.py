@@ -108,6 +108,7 @@ class Mutant:
     tags: tuple[str, ...] = ()
     tag_why: str = ""
     guard: bool = False  # in the condition of a guard that returns, raises, continues or breaks
+    stmt: tuple[int, ...] = ()  # its statement's own lines (`Units`): in scope when the change touches one of them
 
     def apply(self, src: bytes) -> bytes:
         return src[: self.start] + self.new.encode() + src[self.end :]
@@ -839,7 +840,8 @@ def plan(path: Path, symbol: str, shown: str | None = None, start: int | None = 
 
     out.sort(key=lambda m: (ORDER[m.kind], m.start, m.new))
     defs = _defs(root, py)
-    out = [_tagged(m, root, py, defs) for m in out]
+    units = Units(root, src)
+    out = [replace(_tagged(m, root, py, defs), stmt=units.lines(m.start, m.end, clause=_empties_handler(m, root))) for m in out]
     control = _control(fn, src, py)
     return Plan(
         path=shown,
@@ -853,6 +855,94 @@ def plan(path: Path, symbol: str, shown: str | None = None, start: int | None = 
         skipped=skipped,
         start=fn.start_byte,
     )
+
+
+# What a mutant belongs to: a statement, or the part of one that a reader takes as a line of its own (an `elif`, an
+# expression-bodied arrow in a table of handlers, a `{...}` in JSX). Blocks are units so that a brace is not the header's.
+UNIT_ENDS = ("_statement", "_declaration", "_definition")
+HANDLERS = frozenset({"except_clause", "except_group_clause", "catch_clause"})
+CLAUSES = HANDLERS | {"elif_clause", "else_clause", "finally_clause", "case_clause", "switch_case", "switch_default"}
+BLOCKS = frozenset({"block", "statement_block", "class_body", "switch_body"})
+UNIT_NODES = FN | CLAUSES | BLOCKS | {"jsx_element", "jsx_self_closing_element", "jsx_fragment", "jsx_expression"}
+
+
+class Units:
+    """
+    Each statement's own lines: those that hold a token of the statement and not of a statement inside it. So an `if`
+    owns its condition's lines, however many, and none of its body's.
+    """
+
+    def __init__(self, root, src: bytes) -> None:
+        self.root, self.src = root, src  # not root.text, which starts after the file's leading blank lines
+        self.rows: dict[int, set[int]] = {}
+        self.units: list = []
+        stack = [(root, root.id)]
+        while stack:
+            n, unit = stack.pop()
+            if self.is_unit(n):
+                unit = n.id
+                self.units.append(n)
+            if n.children:
+                stack.extend((c, unit) for c in n.children)
+            elif n.type != "comment":
+                self.rows.setdefault(unit, set()).update(range(n.start_point.row + 1, n.end_point.row + 2))
+
+    @staticmethod
+    def is_unit(n) -> bool:
+        return n.is_named and (n.type in UNIT_NODES or n.type.endswith(UNIT_ENDS))
+
+    def lines(self, start: int, end: int, clause: bool = False) -> tuple[int, ...]:
+        """
+        The own lines of the statement around bytes ``start`` to ``end``, and those bytes' lines. ``clause``: the bytes
+        are the body of an ``except`` or ``catch``, and the edit is to the clause, so its header's lines are its own too.
+        """
+        n = self.root.descendant_for_byte_range(start, max(start, end - 1))
+        first = self.src.count(b"\n", 0, start) + 1
+        text = range(first, first + self.src.count(b"\n", start, end) + 1)
+        while n is not None and not (n.type in HANDLERS if clause else self.is_unit(n)):
+            n = n.parent
+        return tuple(sorted({*(self.rows.get(n.id, ()) if n is not None else ()), *text}))
+
+    def outlived(self, gone: set[int]) -> set[int]:
+        """
+        The lines left of each statement that loses some of its own lines when the lines ``gone`` are deleted. A clause
+        that goes whole (an `else`) is a loss to the statement it belongs to; a statement that goes whole is no other's.
+        """
+        left: set[int] = set()
+        for n in self.units:
+            if n.type in BLOCKS or gone.isdisjoint(self.rows.get(n.id, ())):
+                continue
+            while n is not None and n.type in CLAUSES and self.rows.get(n.id, set()) <= gone:
+                n = n.parent
+                while n is not None and (n.type in BLOCKS or not self.is_unit(n)):
+                    n = n.parent
+            if n is not None:
+                left |= self.rows.get(n.id, set()) - gone
+        return left
+
+
+def outlived(path: Path, src: bytes, gone: set[int]) -> set[int]:
+    """``Units.outlived`` for a file; none for a language srcly does not mutate."""
+    lang = language(path)
+    return Units(_parse(path, src, lang), src).outlived(gone) if lang and gone else set()
+
+
+def _empties_handler(m: Mutant, root) -> bool:
+    """Whether the mutant leaves an ``except`` or ``catch`` with nothing to do: its body, or the one call in it, goes."""
+    if m.kind != "delete-call":
+        return m.kind == "empty-except"
+    n = root.descendant_for_byte_range(m.start, max(m.start, m.end - 1))
+    while n is not None and n.type not in BLOCKS:
+        n = n.parent
+    return (n is not None and n.parent is not None and n.parent.type in HANDLERS
+            and sum(c.type != "comment" for c in n.named_children) == 1)
+
+
+def statement_lines(path: Path, src: bytes, spans: list[tuple[int, int]]) -> list[tuple[int, ...]]:
+    """The own lines of the statement around each byte span: a caller-written mutant's, as ``Mutant.stmt`` is."""
+    lang = language(path)
+    units = Units(_parse(path, src, lang), src) if lang and spans else None
+    return [units.lines(a, b) if units else () for a, b in spans]
 
 
 # --- low-signal tags ----------------------------------------------------------------------------------------------
