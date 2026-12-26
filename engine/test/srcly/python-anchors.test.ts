@@ -313,6 +313,17 @@ describe.skipIf(!python.python)(`Python anchors by name (${python.reason})`, () 
     const timeout = anchorGraphOp(session, { ...at("app/external.py", "limit", "def waited"), direction: "forward" });
     expect(boxes(timeout, "frontier").map((node) => [node.reason, node.label])).toEqual([["external-code", "asyncio.wait_for"]]);
     expect(boxes(timeout, "terminal")).toEqual([]);
+    // A cursor in a number traces the number, not the call around it.
+    const { file, span } = at("app/external.py", "2.5", "timeout=2.5");
+    const caret = { ...span, startColumn: span.startColumn + 1, endColumn: span.startColumn + 1 };
+    const fixed = anchorGraphOp(session, { file, span: caret, direction: "forward" });
+    expect(fixed.anchor).toMatchObject({ text: "2.5", span });
+    expect(boxes(fixed, "frontier").map((node) => [node.reason, node.label])).toEqual([["external-code", "asyncio.wait_for"]]);
+    expect(boxes(fixed, "terminal")).toEqual([]);
+    // A cursor in a string key still traces the read.
+    const read = at("app/external.py", '"label"', "return got.get");
+    const inKey = { ...read.span, startColumn: read.span.startColumn + 2, endColumn: read.span.startColumn + 2 };
+    expect(anchorGraphOp(session, { file: read.file, span: inKey, direction: "backward" }).anchor.text).toBe('got.get("label")');
   });
 
   it("takes no origin from a key made only of constants, and keeps a name in a key", () => {
