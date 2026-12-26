@@ -127,7 +127,8 @@ def test_write_report_creates_agent_artifacts(tmp_path: Path, monkeypatch: pytes
     monkeypatch.setattr(reporting, "scan_tree", lambda root_path, **kwargs: tree)
 
     out_dir = tmp_path / ".srcly"
-    written = reporting.write_report(root, out_dir, profile="frontend", limit=5)
+    tree.children[0].children[0].children[0].name = "Größe"  # characters of two bytes each
+    written = reporting.write_report(root, out_dir, profile="frontend", limit=5, include_tree=True)
 
     expected = {
         "manifest",
@@ -140,8 +141,14 @@ def test_write_report_creates_agent_artifacts(tmp_path: Path, monkeypatch: pytes
         "action_plan",
         "agent_skill",
         "size_budget",
+        "tree",
     }
     assert expected == set(written)
+    assert "Größe" in (out_dir / "report.md").read_text(encoding="utf-8")
+    listed = {a["path"]: a.get("bytes") for a in json.loads((out_dir / "manifest.json").read_text(encoding="utf-8"))["artifacts"]}
+    # The manifest holds this list, so it gives no size for itself.
+    assert listed.pop("manifest.json") is None
+    assert listed == {path: (out_dir / path).stat().st_size for path in listed}
     assert (out_dir / "report.md").exists()
     assert (out_dir / "action-plan.md").exists()
     assert (out_dir / "agent-skill.md").exists()
@@ -571,7 +578,11 @@ def test_report_ranks_code_and_names_what_it_left_out(tmp_path: Path, monkeypatc
     assert "fixture 1 (mostly test snapshot (.snap); top `tests/__snapshots__/golden.snap`)" in report
     # The folder ranks by its worst file, so src/ leads the tree instead of the root README.
     assert payload["tree_summary"]["children"][0]["path"] == "src"
-    assert "| `src/` | 2 |" in report
+    # #1060: the folder column counts files over the threshold; the summary says how many ranked files are listed.
+    assert "| Folder | Files | LOC | Files ≥0.4 | Worst file |" in report
+    assert "| `src/` | 2 | 360 | 1 |" in report
+    assert "- Findings: 2 of 2 ranked files listed, 0 high, 1 medium" in report
+    assert "- Findings: 1 of 2 ranked files listed" in reporting.build_report_payload(root, verbose=False, limit=1)["report_markdown"]
 
 
 def test_explain_drills_from_folder_to_symbol(

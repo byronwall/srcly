@@ -737,8 +737,10 @@ def render_markdown_report(
         f"- Findings profile: `{profile}`",
         _activity_line(manifest.get("activity")),
         _checks_line(manifest.get("checks")),
-        f"- Findings: {len(findings)} total, {high_count} high, {medium_count} medium (files ranked by metrics; "
-        "the lint and rule findings by line are under Rule findings).",
+        f"- Findings: {len(findings) + copies} of {folders['code_files']} ranked files listed"
+        + (f" ({copies} as a copy of another)" if copies else "")
+        + f", {high_count} high, {medium_count} medium. These are files ranked by metrics. Rule findings lists the lint "
+        "and rule findings, one row each; a file's `finding_count` also counts a row that names it as a related place.",
         f"- Focus paths: `{', '.join(focus_paths or []) or 'none'}`",
         f"- Deprioritized paths: `{', '.join(deprioritize_paths or []) or 'none'}`",
         "",
@@ -1089,7 +1091,8 @@ def enrich_manifest_with_artifacts(
         {
             "name": name,
             "path": path,
-            "bytes": len(_json_dumps(content).encode("utf-8")) if not isinstance(content, str) else len(content.encode("utf-8")),
+            # The manifest holds this list, so its own size is not known here.
+            **({} if name == "manifest" else {"bytes": len((content if isinstance(content, str) else _json_dumps(content)).encode("utf-8"))}),
             "read_order": read_order,
             "agent_load": agent_load,
         }
