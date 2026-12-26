@@ -6,9 +6,11 @@ import math
 import re
 import sys
 import time
+from concurrent.futures import Future, ThreadPoolExecutor, wait
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable, Iterable, Literal, Optional
+from typing import Any, Callable, Iterable, Iterator, Literal, Optional
 
 from app.models import AnalysisInfo, IgnoredRoot, Metrics, Node
 from app.services.analysis_types import ACTIVITY_METRICS, FACTS_METRICS, FINDINGS_METRICS, STATE_METRICS
@@ -16,6 +18,7 @@ from app.services import activity, analysis, findings as lint_findings, metric_c
 from app.services.capabilities import facts as capability_facts
 from app.services.findings import listing as rule_listing, stakes
 from app.services.file_classes import classify
+from app.services.scan_workers import CancelToken
 
 ARTIFACT_VERSION = 1
 
@@ -56,8 +59,6 @@ def scan_tree(
     ``reads`` names the metrics the caller reads: activity and findings that
     none of them need are left off (N/A), and the checks never run.
     """
-    from concurrent.futures import ThreadPoolExecutor
-
     from app.services import cache
 
     root = root_path.resolve()
@@ -70,18 +71,22 @@ def scan_tree(
 
     def run_engine() -> tuple[Any, Any, Any]:
         # The engine answers one request at a time: the seconds-long tier-1 ops go before the minutes-long legacy report.
+        cancel.raise_if_cancelled()
         found = dataflow_facts.collect(root, fingerprint=fingerprint, use_cache=not refresh) if facts else None
+        cancel.raise_if_cancelled()
         machines = dataflow_state.collect(root, fingerprint=fingerprint, use_cache=not refresh) if facts else None
+        cancel.raise_if_cancelled()
         flow = dataflow_signals.collect(root, fingerprint=fingerprint, use_cache=not refresh) if dataflow else None
         return found, machines, flow
 
-    with ThreadPoolExecutor(max_workers=2) as pool:
+    with ThreadPoolExecutor(max_workers=2) as pool, _stopping(root, cancel := CancelToken()) as jobs:
         checks = (
-            pool.submit(lambda: lint_findings.collect(root, fingerprint=fingerprint, use_cache=not refresh))
+            pool.submit(lambda: lint_findings.collect(root, fingerprint=fingerprint, use_cache=not refresh, cancel=cancel))
             if reads is None or reads & FINDINGS_METRICS
             else None
         )
         engine = pool.submit(run_engine) if facts or dataflow else None
+        jobs += [job for job in (checks, engine) if job]
         data, entry, scanned_at, scan_seconds = load_or_scan(root, fingerprint, refresh=refresh, verbose=verbose)
         if reads is None or reads & ACTIVITY_METRICS:
             data = activity.apply_to_scan(data, root, activity_window)
@@ -108,6 +113,26 @@ def scan_tree(
         files_failed=tree.metrics.analysis_failed_count,
     )
     return tree
+
+
+@contextmanager
+def _stopping(root: Path, cancel: CancelToken) -> Iterator[list[Future]]:
+    """
+    Stop the block's jobs when it fails (Ctrl+C), since the pool it runs in waits for them. The tools stop on
+    ``cancel``; a request to the data-flow engine ends when the engine closes, asked again and again because a job may be
+    about to start one.
+    """
+    from app.services.dataflow import engine
+
+    jobs: list[Future] = []
+    try:
+        yield jobs
+    except BaseException:
+        cancel.cancel()
+        engine.registry.close(root)
+        while wait(jobs, timeout=0.2).not_done:
+            engine.registry.close(root)
+        raise
 
 
 def ignored_note(ignored: IgnoredRoot) -> str:

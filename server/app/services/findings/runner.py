@@ -5,26 +5,24 @@ from __future__ import annotations
 import gzip
 import hashlib
 import json
-import multiprocessing
 import os
 import sys
 import threading
-import time
-from collections import Counter, OrderedDict, deque
+from collections import Counter, OrderedDict
 from dataclasses import replace
-from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from pathlib import Path
 from typing import Optional, Sequence
 
 from app.services import inputs, srcly_config
 from app.services.findings import astgrep, async_loops, boundaries, builtin_ts, stakes, copied_type_casts, duplicate_helpers, duplicate_types, effects, import_cycles, reachability, ruff, solid, typescript, ui
 from app.services.findings.model import Finding, FindingsResult, ToolRun
-from app.services.findings.tools import SkippedTool, Tool, run, timed_out
+from app.services.findings.tools import MissingTool, SkippedTool, Tool, run, start_worker, timed_out
+from app.services.scan_workers import CancelToken, run_file_analyses, track_scan
 
 FINDINGS_FORMAT = 9  # 5: Finding.sites; 6: ToolRun.outcome and unread; 7: entries keep the reads of their tools; 8: ToolRun.rules and scopes; 9: ToolRun.home, every unrun config planned as skipped
 MAX_MEMORY_ENTRIES = 8
 MAX_DISK_ENTRIES = 40
-# A thread still running this long after twice its tool's timeout is abandoned (a tool can run more than one process).
+# A worker still running this long after twice its tool's timeout is killed (a tool can run more than one process).
 GRACE_SECONDS = 15.0
 # Tools running at once. Each reads the whole repo, and several load the TypeScript program: all at once they
 # starve each other and time out on work that each finishes alone.
@@ -92,31 +90,43 @@ def _dedupe(findings: list[Finding]) -> list[Finding]:
     return out
 
 
-def run_tools(root: Path, tools: Sequence[Tool]) -> FindingsResult:
-    """Run the tools in order, ``MAX_RUNNING_TOOLS`` at a time. A tool's timeout counts from its own start."""
-    results: dict[int, tuple[ToolRun, list[Finding]]] = {}
-    if tools:
-        # A thread per tool, so an abandoned one holds no place in the queue.
-        pool = ThreadPoolExecutor(max_workers=len(tools), thread_name_prefix="srcly-findings")
-        # Each thread notes its reads into the caller's `inputs.recording`.
-        waiting = deque(enumerate(tools))
-        running: dict[Future, tuple[int, Tool, float]] = {}
-        while waiting or running:
-            while waiting and len(running) < MAX_RUNNING_TOOLS:
-                i, tool = waiting.popleft()
-                deadline = time.monotonic() + 2 * tool.timeout + GRACE_SECONDS
-                running[pool.submit(inputs.bound(run), tool)] = (i, tool, deadline)
-            wait(running, timeout=max(0.0, min(d for _, _, d in running.values()) - time.monotonic()), return_when=FIRST_COMPLETED)
-            for future, (i, tool, deadline) in list(running.items()):
-                if future.done():
-                    results[i] = future.result()  # `run` turns every failure into an N/A run
-                elif time.monotonic() >= deadline:
-                    results[i] = (tool.new_run(), [])
-                    timed_out(results[i][0], tool)
-                else:
-                    continue
-                del running[future]
-        pool.shutdown(wait=False)
+def _run_in_worker(item: tuple[int, Tool]) -> tuple[ToolRun, list[Finding], dict]:
+    with inputs.recording() as reads:
+        tool_run, found = run(item[1])
+    return tool_run, found, reads
+
+
+def run_tools(root: Path, tools: Sequence[Tool], cancel: Optional[CancelToken] = None) -> FindingsResult:
+    """
+    Run the tools, ``MAX_RUNNING_TOOLS`` at a time, each in a worker process: they are Python walks that would wait
+    for each other's GIL (and a server's requests for theirs). A tool's timeout counts from its own start, and a
+    worker past it is killed with the process it runs. Results keep the order of ``tools``.
+    Raises ``ScanCancelled`` when ``cancel`` fires or the server stops.
+    """
+    results: dict[int, tuple[ToolRun, list[Finding]]] = {
+        i: run(t) for i, t in enumerate(tools) if isinstance(t, (SkippedTool, MissingTool))
+    }
+    with track_scan(cancel or CancelToken()) as token:
+        outcome = run_file_analyses(
+            [(i, t) for i, t in enumerate(tools) if i not in results],
+            timeout_seconds=lambda item: 2 * item[1].timeout + GRACE_SECONDS,
+            max_workers=MAX_RUNNING_TOOLS,
+            cancel=token,
+            analyze_fn=_run_in_worker,
+            queue_depth=1,
+            worker_init=(start_worker, (dict(os.environ),)),
+        )
+    for (i, _), (tool_run, found, reads) in outcome.results:
+        results[i] = (tool_run, found)
+        inputs.carry(reads)
+    for failure in outcome.failures:
+        i, tool = failure.path
+        results[i] = (tool.new_run(), [])
+        if failure.reason == "timeout":
+            timed_out(results[i][0], tool)
+        else:
+            results[i][0].status, results[i][0].outcome = "na", "failed"
+            results[i][0].reason = f"{tool.label} crashed: {failure.detail}"
     runs = [results[i][0] for i in range(len(tools))]
     findings = _dedupe([f for i in range(len(tools)) for f in results[i][1]])
     counts: dict[str, list[int]] = {}
@@ -227,7 +237,7 @@ def collect(
     tools: Optional[Sequence[Tool]] = None,
     cache: Optional[FindingsCache] = None,
     use_cache: bool = True,
-    isolate: bool = False,
+    cancel: Optional[CancelToken] = None,
 ) -> FindingsResult:
     """
     Findings for ``root``. Never raises for tool problems: each tool that is
@@ -237,8 +247,7 @@ def collect(
     A failed tool is cached with the rest: a tool that fails every time (a ``tsc``
     heap crash) must not make every call run every tool again. A served failure says
     so in its reason. ``use_cache=False`` (``--refresh``) runs every tool again and
-    stores that result. ``isolate=True`` (the server) runs the tools in a child process: in-process they hold
-    the GIL for seconds at a time and every request waits behind them.
+    stores that result. ``cancel`` stops the tools and raises ``ScanCancelled``.
     """
     root = root.resolve()
     tools = list(tools) if tools is not None else plan_tools(root, portable=portable)
@@ -248,38 +257,17 @@ def collect(
         hit = store.get(key)
         if hit is not None:
             return _kept(hit, {t.id for t in tools if isinstance(t, SkippedTool)})
-    result, reads = (_in_child if isolate else _measured)(root, tools)
+    result, reads = _measured(root, tools, cancel)
     if key:
         store.put(key, result, reads)
     return result
 
 
-def _measured(root: Path, tools: Sequence[Tool]) -> tuple[FindingsResult, dict]:
+def _measured(root: Path, tools: Sequence[Tool], cancel: Optional[CancelToken] = None) -> tuple[FindingsResult, dict]:
     """The tools' result and the stamps of the files they read beyond the scan."""
     with inputs.recording() as reads:
-        result = run_tools(root, tools)
+        result = run_tools(root, tools, cancel)
     return result, reads
-
-
-def _child(send, root: Path, tools: Sequence[Tool]) -> None:
-    send.send(_measured(root, tools))
-
-
-def _in_child(root: Path, tools: Sequence[Tool]) -> tuple[FindingsResult, dict]:
-    """``_measured`` in a spawned process. Daemonic, so a server that exits does not wait for ``tsc``."""
-    ctx = multiprocessing.get_context("spawn")
-    recv, send = ctx.Pipe(duplex=False)
-    proc = ctx.Process(target=_child, args=(send, root, tools), name="srcly-findings", daemon=True)
-    proc.start()
-    send.close()
-    try:
-        return recv.recv()
-    except EOFError:
-        proc.join()
-        raise RuntimeError(f"the checks process exited with code {proc.exitcode}") from None
-    finally:
-        recv.close()
-        proc.join()
 
 
 KEPT = " (kept from the last run on these files; `srcly findings --refresh` runs it again)"

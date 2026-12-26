@@ -137,9 +137,7 @@ def _exit_with_parent() -> None:
     os._exit(1)
 
 
-def _worker_main(
-    tasks, results, timeout_seconds: float, analyze_fn: Optional[Callable[[str], Any]] = None, init: Optional[tuple] = None
-) -> None:
+def _worker_main(tasks, results, analyze_fn: Optional[Callable[[str], Any]] = None, init: Optional[tuple] = None) -> None:
     """Child-process loop: receive a path, analyze it, send the result back."""
     threading.Thread(target=_exit_with_parent, daemon=True).start()
     signal.signal(signal.SIGINT, signal.SIG_IGN)
@@ -160,13 +158,14 @@ def _worker_main(
 
     while True:
         try:
-            path = tasks.recv()
+            task = tasks.recv()
         except (EOFError, OSError):
             return
-        if path is None:
+        if task is None:
             return
+        path, limit = task
         if hasattr(signal, "setitimer"):
-            signal.setitimer(signal.ITIMER_PROF, 2 * timeout_seconds)  # SIGPROF ends the process
+            signal.setitimer(signal.ITIMER_PROF, 2 * limit)  # SIGPROF ends the process
         try:
             result = analyze_fn(path)
         except BaseException as exc:  # noqa: BLE001 - report anything back
@@ -181,14 +180,12 @@ def _worker_main(
 
 
 class _Worker:
-    def __init__(
-        self, ctx, timeout_seconds: float, analyze_fn: Optional[Callable[[str], Any]] = None, init: Optional[tuple] = None
-    ) -> None:
+    def __init__(self, ctx, analyze_fn: Optional[Callable[[str], Any]] = None, init: Optional[tuple] = None) -> None:
         # Two one-way pipes. A two-way ``Pipe`` is a socket pair, whose small buffer (8 KB on macOS)
         # made the parent spend three times as long reading the workers' results.
         child_tasks, self.tasks = ctx.Pipe(duplex=False)
         self.conn, child_results = ctx.Pipe(duplex=False)
-        args = (child_tasks, child_results, timeout_seconds, analyze_fn, init)
+        args = (child_tasks, child_results, analyze_fn, init)
         self.proc = ctx.Process(target=_worker_main, args=args, daemon=True)
         with _sigint_blocked():
             self.proc.start()
@@ -200,8 +197,8 @@ class _Worker:
         self.tasks_assigned = 0
         self.ready = False
 
-    def assign(self, path: str) -> None:
-        self.tasks.send(path)
+    def assign(self, path: str, limit: float) -> None:
+        self.tasks.send((path, limit))
         self.queue.append(path)
         self.tasks_assigned += 1
 
@@ -230,7 +227,7 @@ class _Worker:
 def run_file_analyses(
     files: list[str],
     *,
-    timeout_seconds: float,
+    timeout_seconds: float | Callable[[Any], float],
     max_workers: int,
     cancel: Optional[CancelToken] = None,
     on_file_start: Optional[FileStartCallback] = None,
@@ -248,11 +245,13 @@ def run_file_analyses(
     ``KeyboardInterrupt``; in both cases every worker is killed before
     returning so no orphan processes outlive the scan.
 
+    ``timeout_seconds`` is one limit for all, or a function that gives each file its own.
     ``analyze_fn`` must be a picklable module-level function; it defaults to
     ``analysis.scan_file`` and exists so tests can inject behavior. Each worker calls
     ``worker_init`` (a function and its arguments) once before its first file.
     """
     outcome = PoolOutcome()
+    limit_of = timeout_seconds if callable(timeout_seconds) else lambda _: timeout_seconds
     total = len(files)
     if total == 0:
         return outcome
@@ -271,7 +270,7 @@ def run_file_analyses(
     max_boot_failures = 3 * worker_count
 
     def add_worker() -> _Worker:
-        worker = _Worker(ctx, timeout_seconds, analyze_fn, worker_init)
+        worker = _Worker(ctx, analyze_fn, worker_init)
         selector.register(worker.conn, selectors.EVENT_READ, (worker, True))
         selector.register(worker.proc.sentinel, selectors.EVENT_READ, (worker, False))
         return worker
@@ -325,7 +324,7 @@ def run_file_analyses(
                 while pending and len(worker.queue) < queue_depth and worker.tasks_assigned < max_tasks_per_worker:
                     path = pending.popleft()
                     try:
-                        worker.assign(path)
+                        worker.assign(path, limit_of(path))
                     except OSError as exc:
                         if worker.queue:
                             # It died on an earlier file. The pipe reports that below; this file never started.
@@ -379,8 +378,8 @@ def run_file_analyses(
                         start_next(worker)
                 elif has_message is False:
                     fail_current(worker, "crash", f"worker exited with code {worker.proc.exitcode}")
-                elif now - worker.started_at > timeout_seconds:
-                    fail_current(worker, "timeout", f"exceeded {timeout_seconds:g}s")
+                elif now - worker.started_at > (limit := limit_of(worker.queue[0])):
+                    fail_current(worker, "timeout", f"exceeded {limit:g}s")
         clean_exit = True
     finally:
         if clean_exit:

@@ -116,10 +116,12 @@ def note_read(path: Path, since_ns: int) -> None:
 
 
 def carry(stamps: dict) -> None:
-    """Pass a cached value's stamps to the caller that is ``recording``: a hit read the same files as its build."""
+    """Pass a cached value's stamps, or those of another process, to the caller that is ``recording``: a hit read the
+    same files as its build. Two stamps of one path that differ mean it changed between the reads: no stamp holds."""
     if (collected := reads.get()) is not None:
         for path, st in stamps.items():
-            collected.setdefault(Path(path), st)
+            if collected.setdefault(Path(path), st) != st:
+                collected[Path(path)] = CHANGED_DURING_BUILD
 
 
 def unchanged(stamps: dict) -> bool:
