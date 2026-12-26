@@ -19,6 +19,7 @@ a "Property" line while the file and srcly's own code are unchanged.
 
 from __future__ import annotations
 
+from concurrent.futures import Future
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any, Iterable, Optional
@@ -205,7 +206,8 @@ def scan_tests(root: Path) -> list[str]:
 
 
 class PropertyTargetTool(Tool):
-    """Starts an engine over the whole root, asks ``propertyTargets``, closes it, and assesses each target."""
+    """Starts an engine over the whole root, asks ``propertyTargets``, closes it, and assesses each target.
+    ``start`` asks on a thread, so the engine can work beside the other checks."""
 
     rules = (RULE,)
 
@@ -222,8 +224,18 @@ class PropertyTargetTool(Tool):
         self.registry = registry
         self.unused = unused
         """(path relative to the root, name) of code srcly found unused: an unused export, or ``*`` for an unreachable file."""
+        self.asked: Optional[Future] = None
 
-    def check(self):
+    def start(self) -> None:
+        """The engine is a process of its own, and the request needs nothing from the other checks. ``check`` takes
+        the answer, or raises what stopped it. Nothing waits for the engine when the caller stops first."""
+        from app.services.symbols.index import _on_thread
+
+        self.asked = _on_thread(self._ask)
+
+    def _ask(self) -> Optional[PropertyTargetsResult]:
+        """The engine's targets, or None where the rule does not apply. Saved as soon as it comes: the save's time
+        tells ``explain`` which files changed since the engine read them."""
         from app.services.dataflow import availability
         from app.services.dataflow import engine as dataflow_engine
         from app.services.dataflow.engine import EngineError
@@ -233,7 +245,7 @@ class PropertyTargetTool(Tool):
         # A root with no TypeScript or JavaScript, or a Python root (a stray JS file in a Python backend): the rule
         # does not apply, whether or not Node is there. It checked no file, so its own count is N/A and the total is not.
         if availability.count_source_files(root, limit=1) == 0 or availability.provider(root) != "typescript":
-            return [], []
+            return None
         found = registry.probe(root)
         if not found.available:
             raise ToolFailed(found.message or found.reason or "the data-flow engine is unavailable")
@@ -243,6 +255,13 @@ class PropertyTargetTool(Tool):
             raise ToolFailed(f"data flow not analyzed: {exc.message}") from exc
         result = PropertyTargetsResult.model_validate(raw)
         saved.save(KIND, root, {"root": str(root), "code": cache.code_stamp(), "result": result.model_dump()})
+        return result
+
+    def check(self):
+        root = self.root.resolve()
+        result = self.asked.result() if self.asked else self._ask()
+        if result is None:
+            return [], []
         findings = [
             Finding(
                 path=str(a.path),
