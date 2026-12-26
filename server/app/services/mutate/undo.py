@@ -15,10 +15,12 @@ from __future__ import annotations
 
 import collections
 import hashlib
+import json
 import os
 import re
 import subprocess
 import time
+from collections.abc import Callable
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -249,13 +251,16 @@ class Verdict:
     why: str = ""
     test: str = ""  # the first new failure
     grow: set = field(default_factory=set)  # edits that share the name the code failed to find
+    part: bool = False  # unclear because each failing test saw only a part of the undo (`blind`)
+    cut: bool = False  # the time budget ended the run: it says nothing, and the edit stays as it was
 
 
-def verdict(base: Tests, got: Tests, unit, others, gone=()) -> Verdict:
+def verdict(base: Tests, got: Tests, unit, others, gone=(), blind: Callable[[str], str] = lambda test: "") -> Verdict:
     """
     What a run with ``unit`` undone says against the baseline. A failure that says only that a name is gone is not a
     test's opinion: it names the edits to undo too (``grow``), or the unit does not load. ``gone`` are the files the
-    change deleted or renamed, which no undo brings back: old text that imports one cannot run.
+    change deleted or renamed, which no undo brings back: old text that imports one cannot run. Nor is the failure of a
+    test that ran with only a part of ``unit`` undone: ``blind`` says why a test did (``blind_to``), "" when it saw all.
     """
     modules = {edits.module_name(Path(f)) for f in gone}
     if got.outcome == "timeout":
@@ -267,13 +272,18 @@ def verdict(base: Tests, got: Tests, unit, others, gone=()) -> Verdict:
             grow = {e for e in others if _shared(got.why, unit, e)}
             return Verdict("load", got.why, grow=grow)
         if got.outcome == "killed" and not got.failed and base.outcome == "survived":
+            if why := blind(""):
+                return Verdict("unclear", f"not certain: {why}", part=True)
             return Verdict("protected", got.why, "the whole run")
         if got.passed < base.passed:
             return Verdict("unclear", f"{got.passed} tests passed, {base.passed} did before, and none is named as failing")
         return Verdict("survived")
     grow: set = set()
-    broken = ""
+    broken = part = ""
     for name, text in new.items():
+        if why := blind(name):
+            part = part or why
+            continue
         first = text.split("\n")[0]
         if UNPACK.search(first) and (more := {e for e in others if _calls(unit, e)}):
             grow |= more
@@ -291,6 +301,8 @@ def verdict(base: Tests, got: Tests, unit, others, gone=()) -> Verdict:
                 broken = broken or f"{name}: {mutate._one_line(text, 140)}"
                 continue
         return Verdict("protected", mutate._one_line(text, 140), name)
+    if part and not broken:
+        return Verdict("unclear", f"not certain: {part}", part=True)
     return Verdict("load", broken, grow=grow)
 
 
@@ -364,6 +376,7 @@ class Step:
     tests: list[str]
     base: Tests | None = None
     limit: float = 0.0
+    cut: bool = False  # the time budget ended one of its runs: it judged no edit after that, and counts as not run
 
 
 def _not_certain(builds) -> str:
@@ -373,6 +386,27 @@ def _not_certain(builds) -> str:
 
 def _builds(rows) -> list[str]:
     return list(dict.fromkeys(r["built"] for r in rows if r.get("built")))
+
+
+def blind_to(own: dict, unit, run_dir: Path) -> Callable[[str], str]:
+    """
+    For a failing test's name: why it ran with only a part of ``unit`` undone, or "" when it saw all of it. ``own`` has,
+    for each edit that others load from a build, its package's folder and that build (``open_box``). Only a test of that
+    package loads the edit's source. When the unit also holds an edit of another package, a test outside the first one saw
+    the second edit undone and the first one not: its failure can come from that mix (a rename across both), which no
+    checkout ever holds. A unit inside one package is seen whole or not at all.
+    """
+    built = {own[e] for e in unit if e in own}
+    if not built or (len(built) == 1 and all(e in own for e in unit if not e.inert)):
+        return lambda test: ""
+    why = _not_certain(list(dict.fromkeys(b for _, b in sorted(built))))
+
+    def blind(test: str) -> str:
+        rel = re.split(r" > |::", test)[0].removesuffix(" (did not load)")
+        path = Path(os.path.normpath(run_dir / rel))
+        return "" if rel and path.is_file() and all(path.is_relative_to(p) for p, _ in built) else why
+
+    return blind
 
 
 def _mark(result: dict) -> None:
@@ -386,12 +420,46 @@ def _mark(result: dict) -> None:
             s["not_certain"] = _not_certain(builds)
 
 
-def open_box(top: Path, run_dir: Path, cmd: list[str], life, change: list[edits.UndoEdit], rows: list[dict]) -> mutate.Box:
+def _files(folder: Path):
+    for d, dirs, names in os.walk(folder):
+        dirs[:] = [x for x in dirs if x != "node_modules" and not x.startswith(".")]
+        yield from (Path(d, n) for n in names)
+
+
+def _built_entry(p: Path, manifest: dict, top: Path, copy: Path) -> str | None:
+    """
+    The first run-time entry of the package in ``p`` that is a build: JavaScript that the checkout has and the copy does
+    not (an ignored file). ``types`` and ``bin`` load in no test, and ``files`` is no entry. As in Node, the ``*`` of an
+    export stands for any text, a ``/`` too.
+    """
+    from app.services.packages import _raw_entries
+
+    for key, targets in _raw_entries(manifest):
+        if key in ("types", "typings") or key.startswith("bin:"):
+            continue
+        for t in (t.removeprefix("./") for t in targets if isinstance(t, str)):
+            if not re.search(r"(\.[cm]?jsx?|/\*)$", t):
+                continue
+            if "*" in t:
+                star = re.compile(".+".join(map(re.escape, t.split("*"))))
+                head = t.split("*")[0]
+                found = (f for f in _files(p / head if head.endswith("/") or not head else (p / head).parent)
+                         if star.fullmatch(f.relative_to(p).as_posix()))
+            else:
+                found = iter([p / t])
+            if any(re.search(r"\.[cm]?jsx?$", f.name) and f.is_file() and not (copy / f.relative_to(top)).exists() for f in found):
+                return t
+    return None
+
+
+def open_box(top: Path, run_dir: Path, cmd: list[str], life, change: list[edits.UndoEdit], rows: list[dict]) -> tuple[mutate.Box, dict]:
     """
     The run's copy, where a package of this repository that the tests import by name is the copy's own too, not the
     checkout's: through ``node_modules`` (with its build folders), or through an editable install in the venv. An edit
     undone in the copy would else change nothing that such a test loads. A package whose entry is a build still hides the
     undo from the others' tests, and srcly does not build: ``rows`` (one per edit of ``change``) then name it, ``built``.
+    So does a package that the built one depends on, which the build can hold a copy of. Also returns, for each such
+    edit, its own package's folder and that build (``blind_to``).
     """
     from app.services.findings.verify import copy_ignored
 
@@ -406,25 +474,42 @@ def open_box(top: Path, run_dir: Path, cmd: list[str], life, change: list[edits.
             paths += [ln for ln in f.read_text(errors="replace").splitlines() if os.path.isabs(ln)]
         for f in d.glob("lib/python*/site-packages/__editable__*.py"):  # setuptools: 'name': '/path/to/name'
             paths += [os.path.dirname(p) for p in re.findall(r"""['"](/[^'"]+)['"]""", f.read_text(errors="replace"))]
+    manifests: dict[Path, dict] = {}
     for p in sorted(packages):
-        rel, manifest = p.relative_to(top).as_posix(), p / "package.json"
-        if not manifest.is_file():
+        try:
+            data = json.loads((p / "package.json").read_text())
+        except (OSError, ValueError):
             continue
-        entries = re.findall(r"""["'](?:\./)?(\w[\w./*-]*(?:\.[cm]?jsx?|/\*))["']""", manifest.read_text())
-        # A pattern (./dist/*.js) counts by the files it matches.
-        built = next((e for e in entries for f in (p.glob(e) if "*" in e else [p / e])
-                      if re.search(r"\.[cm]?jsx?$", f.name) and f.is_file() and not (box.copy / f.relative_to(top)).exists()), None)
-        if built:
-            for e, row in zip(change, rows):
-                if e.file.path.is_relative_to(p):
-                    row["built"] = f"{rel}/{built}"
+        if isinstance(data, dict):
+            manifests[p] = data
+    named = {m.get("name"): p for p, m in manifests.items()}
+    builds = {p: f"{p.relative_to(top).as_posix()}/{b}" for p, m in manifests.items() if (b := _built_entry(p, m, top, box.copy))}
+    own: dict[edits.UndoEdit, tuple[Path, str]] = {}
+
+    def mark(p: Path, build: str) -> None:
+        for e, row in zip(change, rows):
+            if e not in own and e.file.path.is_relative_to(p):
+                own[e] = (p, row.setdefault("built", build))
+
+    for p, build in builds.items():
+        mark(p, build)
+    for p, build in builds.items():  # then what the build can hold a copy of: its own package's build comes first
+        reach, front = {p}, [p]
+        while front:
+            m = manifests[front.pop()]
+            for name in (n for k in ("dependencies", "devDependencies", "peerDependencies") if isinstance(m.get(k), dict) for n in m[k]):
+                if (q := named.get(name)) and q not in reach:
+                    reach.add(q)
+                    front.append(q)
+        for q in sorted(reach - {p}):
+            mark(q, build)
     if packages:
         copy_ignored(box.copy, top, {p.relative_to(top).as_posix() for p in packages})
     here = [p for p in dict.fromkeys(paths) if runners.Checkout(top).place(p) is not None]
     if here:
         moved = map(runners.to_copy(top, box.copy), here)
         box.env["PYTHONPATH"] = os.pathsep.join([*moved, *filter(None, [box.env.get("PYTHONPATH")])])
-    return box
+    return box, own
 
 
 # --- the run ----------------------------------------------------------------------------------
@@ -479,16 +564,27 @@ def run(result: dict, commit: str | None, base: str | None, cmd: list[str], test
 
     records: dict[str, dict] = {}
     ran: list[Step] = []  # the steps that judged the edits
-    life.planned = lambda: [r | {"tests": [os.path.relpath(top / t, cwd) for s in ran for t in s.tests]}
+    life.planned = lambda: [r | {"tests": [os.path.relpath(top / t, cwd) for s in ran if not s.cut for t in s.tests]}
                             for r in records.values()]
-    box = open_box(top, run_dir, cmd, life, change.edits, result["edits"])
+    box, own = open_box(top, run_dir, cmd, life, change.edits, result["edits"])
     result["copy_s"] = box.secs
     bench = Bench(box, change.files, top, run_dir)
     life.own("runner", bench.close)
-    spent = 0.0  # seconds of the wider steps
+    spent, since = 0.0, None  # seconds of the wider steps that ended, and when the one that runs now began
 
     def left() -> float:
-        return budget - spent
+        return budget - spent - (time.perf_counter() - since if since is not None else 0)
+
+    @contextmanager
+    def wider(on: bool = True):
+        """Count what runs inside against the budget; ``judge`` then gives no run more time than is left."""
+        nonlocal spent, since
+        since = time.perf_counter() if on else None
+        try:
+            yield
+        finally:
+            spent += time.perf_counter() - since if on else 0
+            since = None
 
     def baseline(s: Step, limit: float) -> str:
         """Run the step's tests on the change as it is; "" when they can judge an edit, else why not."""
@@ -516,14 +612,24 @@ def run(result: dict, commit: str | None, base: str | None, cmd: list[str], test
         return ""
 
     done: dict[tuple, Verdict] = {}
+    main: Step | None = None  # the step whose control failed: its runs are outside the budget
     needed = dict(units)  # the names alone, before any run adds to a group
 
     def judge(s: Step, unit) -> Verdict:
         k = (id(s), unit)
         if k not in done:
+            # A wider run gets the time that is left, and no more. When that ends it, the edit did not: no verdict.
+            limit = s.limit if since is None or s is main else min(s.limit, left())
+            if s.cut or limit <= 0:
+                s.cut = True
+                return Verdict("survived", cut=True)
             with bench.undone(unit):
-                got = bench.run(s.tests, s.limit)
-            done[k] = verdict(s.base, got, unit, [e for e in change.live if e not in unit], which["gone_files"])
+                got = bench.run(s.tests, limit)
+            if got.outcome == "timeout" and limit < s.limit:
+                s.cut = True
+                return Verdict("survived", cut=True)
+            done[k] = verdict(s.base, got, unit, [e for e in change.live if e not in unit], which["gone_files"],
+                              blind_to(own, unit, run_dir))
         return done[k]
 
     def settle(e, over: list[Step]) -> None:
@@ -543,25 +649,30 @@ def run(result: dict, commit: str | None, base: str | None, cmd: list[str], test
 
     # The control: the first tests that fail with the whole change undone.
     everything = frozenset(change.edits)
-    found, control, passed_all = None, None, []
+    found, control, passed_all, part = None, None, [], None
     for i, s in enumerate(steps):
-        t0 = time.perf_counter()
         if i and left() <= 0:
             break
-        why = baseline(s, mutate.BASELINE_LIMIT if not i else max(left(), mutate.MIN_LIMIT))
-        if i == 0:
-            box.guard.check()
-            if why:
-                return _na(result, f"the tests did not run on the change as it is ({mutate._one_line(why, 160)})")
-        if s.base:
-            control = judge(s, everything)
-            if control.status in ("protected", "load"):
-                found = i
-            else:
-                passed_all += s.tests if control.status == "survived" else []
-        spent += time.perf_counter() - t0 if i else 0
+        with wider(i > 0):
+            why = baseline(s, mutate.BASELINE_LIMIT if not i else max(left(), mutate.MIN_LIMIT))
+            if i == 0:
+                box.guard.check()
+                if why:
+                    return _na(result, f"the tests did not run on the change as it is ({mutate._one_line(why, 160)})")
+            if s.base:
+                control = judge(s, everything)
+                if control.status in ("protected", "load"):
+                    found = i
+                elif control.part:
+                    part = i if part is None else part
+                elif control.status == "survived" and not control.cut:
+                    passed_all += s.tests
         if found is not None:
             break
+    if found is None and part is not None:
+        # No test saw the whole change undone and failed. One failed on a part of it: its step can still judge an edit
+        # that it sees whole, and the run has an answer only when it needs one of those.
+        found, control = part, judge(steps[part], everything)
     if found is None:
         rest = sum(len(s.tests) for s in steps if s.base is None)
         result["counts"] = {}
@@ -576,19 +687,23 @@ def run(result: dict, commit: str | None, base: str | None, cmd: list[str], test
         return _na(result, f"these tests do not cover this change: they pass with all of it undone "
                    f"({_test_list(passed_all, top, cwd)}){more}")
     main = steps[found]
-    if found:
+    if passed_all:
         notes.append(f"{mutate._n(len(passed_all), 'test file')} passed with the whole change undone and were left out: "
                      f"{mutate._some(passed_all)}")
-    result["control"] = {"status": control.status, "test": control.test, "why": control.why}
-
     order = lambda e: (len(units[e]), e.n)  # noqa: E731 - the smallest group first
     for e in sorted(units, key=order):
         settle(e, [main])
+    if control.part and not any(v.status == "protected" for v in status.values()):
+        result.update(counts={}, tests=main.tests)
+        return _na(result, f"srcly cannot tell whether these tests cover this change: one fails with all of it undone "
+                   f"({_test_list(main.tests, top, cwd)}), but {control.why.removeprefix('not certain: ')}")
+    result["control"] = {"status": control.status, "test": control.test, "why": control.why}
 
     ran.append(main)
     alive = lambda: {units[e] for e in units if status[e].status == "survived"}  # noqa: E731
     skipped_steps: list[str] = []
-    rest = nearest(top, [t for s in steps[found + 1 :] for t in s.tests], [e for e in units if status[e].status == "survived"])
+    rest = nearest(top, [t for s in steps[found + 1 :] for t in s.tests if t not in passed_all],
+                   [e for e in units if status[e].status == "survived"])
     queue = collections.deque(Step(rest[i : i + CHUNK]) for i in range(0, len(rest), CHUNK))
     while queue and alive():
         s = queue.popleft()
@@ -596,23 +711,22 @@ def run(result: dict, commit: str | None, base: str | None, cmd: list[str], test
             skipped_steps += s.tests
             continue
         # The baseline, then one run for each survivor, must fit in the time that is left.
-        t0 = time.perf_counter()
-        share = left() / (1 + len(alive()))
-        limit = min(share, SLOW) if len(s.tests) > 1 else share
-        why = baseline(s, limit)
-        cost = time.perf_counter() - t0
-        if s.base is None and cost >= limit:
-            if len(s.tests) > 1:
-                queue += [Step([t]) for t in s.tests]
+        with wider():
+            share = left() / (1 + len(alive()))
+            limit = min(share, SLOW) if len(s.tests) > 1 else share
+            why = baseline(s, limit)
+            cost = time.perf_counter() - since
+            if s.base is None and cost >= limit:
+                if len(s.tests) > 1:
+                    queue += [Step([t]) for t in s.tests]
+                else:
+                    skipped_steps += s.tests
+            elif s.base is None:
+                notes.append(f"{mutate._some(s.tests)} did not run on the change as it is ({mutate._one_line(why, 100)}), left out")
             else:
-                skipped_steps += s.tests
-        elif s.base is None:
-            notes.append(f"{mutate._some(s.tests)} did not run on the change as it is ({mutate._one_line(why, 100)}), left out")
-        else:
-            ran.append(s)
-            for e in sorted((e for e in units if status[e].status == "survived"), key=order):
-                settle(e, ran)
-        spent += time.perf_counter() - t0
+                ran.append(s)
+                for e in sorted((e for e in units if status[e].status == "survived"), key=order):
+                    settle(e, ran)
     for u in alive():
         r = _record(u, top, cwd, result.get("command") or cmd)
         records[r["id"]] = r | {"gone_files": which["gone_files"]}
@@ -625,9 +739,8 @@ def run(result: dict, commit: str | None, base: str | None, cmd: list[str], test
         for s in ran:
             if s is not main and left() <= 0:
                 break
-            t0 = time.perf_counter()
-            v = judge(s, both)
-            spent += time.perf_counter() - t0 if s is not main else 0
+            with wider(s is not main):
+                v = judge(s, both)
             if v.status == "protected":
                 result["together"] = {"test": v.test, "why": v.why}
                 break
@@ -636,6 +749,8 @@ def run(result: dict, commit: str | None, base: str | None, cmd: list[str], test
             v = status[e]
             row.update(status=v.status, why=v.why, test=v.test, **{"with": sorted(x.n for x in units[e] if x is not e and not x.inert)})
     _mark(result)
+    skipped_steps += [t for s in ran if s.cut for t in s.tests]
+    ran[:] = [s for s in ran if not s.cut]
     count = collections.Counter(r["status"] for r in result["edits"])
     result.update(counts={k: count[k] for k in (*STATUS, "skipped")}, tests=[t for s in ran for t in s.tests],
                   runs=[{"tests": s.tests, "passed": s.base.passed, "skipped": s.base.skipped, "failing_before": sorted(s.base.failed),
@@ -717,7 +832,7 @@ def replay(result: dict, record: dict, cmd: list[str], tests: list[str], timeout
     if gone := [t for t, f in zip(tests, listed) if not f.exists()]:
         raise SystemExit(f"srcly mutate: --tests: {', '.join(gone)} not found")
     rels = [f.relative_to(top).as_posix() for f in listed]
-    box = open_box(top, run_dir, cmd, life, unit, result["edits"])
+    box, own = open_box(top, run_dir, cmd, life, unit, result["edits"])
     bench = Bench(box, files, top, run_dir)
     life.own("runner", bench.close)
     life.to("baseline")
@@ -726,7 +841,8 @@ def replay(result: dict, record: dict, cmd: list[str], tests: list[str], timeout
     if base.outcome == "timeout" or base.outcome == "not-a-kill":
         return _na(result, f"the tests did not run on the change as it is ({mutate._one_line(base.why, 160)})")
     with bench.undone(unit):
-        v = verdict(base, bench.run(rels, timeout or max(mutate.MIN_LIMIT, 10 * base.secs)), unit, (), record["gone_files"])
+        v = verdict(base, bench.run(rels, timeout or max(mutate.MIN_LIMIT, 10 * base.secs)), unit, (), record["gone_files"],
+                    blind_to(own, unit, run_dir))
     for row in result["edits"]:
         row.update(status=v.status, why=v.why, test=v.test)
     result["survivors"] = [{"id": record["id"], "edits": [e.n for e in unit], "place": 0}] if v.status == "survived" else []

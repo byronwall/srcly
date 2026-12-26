@@ -2912,6 +2912,14 @@ def test_undo_runs_wider_tests_before_it_reports_and_counts_a_failing_test_by_na
     assert command.run(None, PYTEST, undo=True, base="HEAD~1", tests=["test_shop.py"], budget=0) == 0
     text = capsys.readouterr().out
     assert "1 more related test file did not run" in text and "1 already failing" in text
+    # A wider test that hangs only without the edit gets the time that is left, not its own limit: the budget ended
+    # the run, the edit did not, so it is no timeout and the file counts as not run.
+    (shop / "test_wide.py").write_text("import time\n\nfrom shop import label\n\n\ndef test_label():\n    if label(' a ') == ' a ':\n        time.sleep(120)\n")
+    command.run(None, PYTEST, undo=True, base="HEAD~1", fmt="json", tests=["test_shop.py"], budget=8, timeout=60)
+    res = json.loads(capsys.readouterr().out)
+    row = next(r for r in res["edits"] if "strip" in r["new"])
+    assert row["status"] == "survived" and res["not_run"] == ["test_wide.py"] and res["tests"] == ["test_shop.py"], res
+    assert res["wider_s"] < 30, res["wider_s"]
 
 
 def test_undo_links_a_name_only_to_the_files_that_import_it(repo):
@@ -2976,23 +2984,25 @@ def test_undo_stops_when_the_failure_count_and_the_names_disagree(tmp_path):
 
 
 @needs_vitest
-@pytest.mark.parametrize("exports, built", [('{".": "./dist/index.js"}', "core/dist/index.js"), ('{".": "./dist/*.js"}', "core/dist/*.js")])
-def test_undo_is_not_certain_about_a_package_that_others_load_from_its_build(vrepo, capsys, exports, built):
+@pytest.mark.parametrize("exports, built, file", [
+    ('{".": "./dist/index.js"}', "core/dist/index.js", "dist/index.js"), ('{".": "./dist/*.js"}', "core/dist/*.js", "dist/index.js"),
+    ('{"./*": "./dist/*.js"}', "core/dist/*.js", "dist/deep/index.js")])  # as in Node, the * of an export spans folders
+def test_undo_is_not_certain_about_a_package_that_others_load_from_its_build(vrepo, capsys, exports, built, file):
     # The undo changes the source only: the build that the app loads still holds the edit, so its test passes either way.
     fmt = "export const fmt = (x) => String(x);\n"
     test = 'import {{ fmt }} from "{}";\nimport {{ expect, test }} from "vitest";\ntest("t", () => expect(fmt(1)).toBe("{}"));\n'
     src, own, app = vrepo / "core/src/index.ts", vrepo / "core/src/index.test.ts", vrepo / "app/page.test.ts"
-    for p in (src, app, vrepo / "core/dist/index.js"):
+    for p in (src, app, vrepo / "core" / file):
         p.parent.mkdir(parents=True, exist_ok=True)
     (vrepo / ".gitignore").write_text("node_modules\ndist\n")
     (vrepo / "core/package.json").write_text('{"name": "core", "type": "module", "exports": %s}' % exports)
     (vrepo / "node_modules/core").symlink_to("../core")
     src.write_text(fmt)
     own.write_text(test.format("./index", 1))
-    app.write_text(test.format("../core/dist/index.js" if "*" in exports else "core", 1))
+    app.write_text(test.format(f"../core/{file}" if "*" in exports else "core", 1))
     _commit(vrepo, "old")
     new = fmt.replace("String(x)", 'String(x) + "!"')
-    (vrepo / "core/dist/index.js").write_text(new)
+    (vrepo / "core" / file).write_text(new)
     src.write_text(new)
     app.write_text(app.read_text().replace('"1"', '"1!"'))
     vitest, unsure = ["node_modules/.bin/vitest", "run"], f"tests of other packages load the last build, {built}, "
@@ -3013,3 +3023,49 @@ def test_undo_is_not_certain_about_a_package_that_others_load_from_its_build(vre
     assert unsure in res["survivors"][0]["not_certain"]
     assert command.run(None, [], replay=res["survivors"][0]["id"], tests=["app/page.test.ts"], fmt="json") == 0
     assert unsure in json.loads(capsys.readouterr().out)["survivors"][0]["not_certain"]
+
+
+@needs_vitest
+def test_undo_counts_only_a_build_that_a_test_loads_and_a_failure_that_saw_the_whole_undo(vrepo, capsys):
+    test = 'import {{ {0} }} from "{1}";\nimport {{ expect, test }} from "vitest";\ntest("t", () => expect({2}).toBe("{3}"));\n'
+    files = {".gitignore": "node_modules\ndist\n", "core/src/index.ts": "export const fmt = (x) => String(x);\n",
+             # core's entry is its source: the bundle in `files` is published, and no test loads it.
+             "core/package.json": '{"name": "core", "type": "module", "exports": "./src/index.ts", "files": ["dist/*.js"]}',
+             "core/dist/index.js": "export const fmt = (x) => String(x);\n",
+             # ui's entry is its build, which holds a copy of core.
+             "ui/package.json": '{"name": "ui", "type": "module", "exports": "./dist/index.js", "dependencies": {"core": "workspace:*"}}',
+             "ui/src/index.ts": 'export { fmt as show } from "core";\n', "ui/dist/index.js": "export const show = (x) => String(x);\n",
+             "app/page.ts": 'import { show } from "ui";\nexport const page = (x) => show(x);\n',
+             "app/kind.test.ts": test.format("fmt", "core", "typeof fmt(1)", "string"), "app/page.test.ts": test.format("page", "./page", "page(1)", "1")}
+    for name, text in files.items():
+        (vrepo / name).parent.mkdir(parents=True, exist_ok=True)
+        (vrepo / name).write_text(text)
+    (vrepo / "node_modules/core").symlink_to("../core")
+    _commit(vrepo, "old")
+    vitest = ["node_modules/.bin/vitest", "run"]
+
+    def undo(*tests) -> tuple[int, dict]:
+        code = command.run(None, vitest, undo=True, tests=list(tests), fmt="json")
+        return code, json.loads(capsys.readouterr().out)
+
+    # The test loads core's source and passes without the edit: a certain answer, whatever `files` lists.
+    (vrepo / "core/src/index.ts").write_text('export const fmt = (x) => String(x) + "!";\n')
+    code, res = undo("app/kind.test.ts")
+    assert code == command.NA_EXIT and "do not cover this change" in res["na"], res
+
+    # With ui linked, the app's test loads ui's build, which still holds the edit of core: not certain, and the build is named.
+    (vrepo / "node_modules/ui").symlink_to("../ui")
+    (vrepo / "ui/dist/index.js").write_text('export const show = (x) => String(x) + "!";\n')
+    (vrepo / "app/page.test.ts").write_text(test.format("page", "./page", "page(1)", "1!"))
+    code, res = undo("app/page.test.ts")
+    assert code == command.NA_EXIT and "cannot tell" in res["na"] and "the last build, ui/dist/index.js" in res["na"], res
+    _commit(vrepo, "bang")
+
+    # A rename across ui and the app changes no behavior. With it undone the app's old call meets ui's new build and
+    # fails: that test saw half of the undo, so it protects nothing, and the run has no answer.
+    (vrepo / "ui/src/index.ts").write_text('export { fmt as shown } from "core";\n')
+    (vrepo / "ui/dist/index.js").write_text('export const shown = (x) => String(x) + "!";\n')
+    (vrepo / "app/page.ts").write_text('import { shown } from "ui";\nexport const page = (x) => shown(x);\n')
+    code, res = undo("app/page.test.ts")
+    assert code == command.NA_EXIT and "cannot tell" in res["na"] and "ui/dist/index.js" in res["na"], res
+    assert "protected" not in {r.get("status") for r in res["edits"]} and "control" not in res
