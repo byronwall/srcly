@@ -225,11 +225,9 @@ def build_py_edges(root: Path, files: List[Path]) -> Tuple[List[DepEdge], Dict[s
     index = PyModuleIndex(root, files)
     infos: Dict[Path, PyFileInfo] = {}
     for f in files:
-        mod = index.name_of.get(f)
-        if mod is None:
-            continue
         try:
-            infos[f] = parse_py_file(f, mod)
+            # A path with no dotted name (`my-scripts/run.py`): nothing can import it, but it can import.
+            infos[f] = parse_py_file(f, index.name_of.get(f, ""))
         except Exception as e:  # pragma: no cover
             print(f"[deps] failed to parse {f}: {e}", file=sys.stderr)
 

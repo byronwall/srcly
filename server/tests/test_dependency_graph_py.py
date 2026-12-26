@@ -106,6 +106,14 @@ def test_namespace_packages_and_flat_scripts(tmp_path: Path):
     assert ("tools/report.py", "helpers.py") in edges
 
 
+def test_a_file_with_no_module_name_is_read(tmp_path: Path):
+    write(tmp_path, "pkg/m.py", "def f(): ...\n")
+    write(tmp_path, "my-scripts/run-it.py", "from pkg.m import f\n")  # no dotted name: nothing can import it
+    g = build_dependency_graph(tmp_path, use_cache=False)
+    assert ("my-scripts/run-it.py", "pkg/m.py") in edge_map(g)
+    assert not next(n for n in g.nodes if n.id == "my-scripts/run-it.py").unread
+
+
 def test_python_test_files_are_flagged(tmp_path: Path):
     write(tmp_path, "pkg/__init__.py")
     write(tmp_path, "pkg/core.py", "A = 1\n")
