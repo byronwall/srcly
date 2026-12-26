@@ -154,7 +154,7 @@ def test_scoping_globals_decorators_and_name_only_members(tmp_path: Path):
 
 def test_a_call_through_an_annotated_field_uses_the_fields_class(tmp_path: Path):
     write(tmp_path, "events.py", "class Event:\n    def dump(self): pass\n    def only(self): pass\n")
-    write(tmp_path, "kinds.py", "class Far:\n    def go(self): pass\n")
+    write(tmp_path, "kinds.py", "class Far:\n    def go(self): pass\nclass Box:\n    far: Far\nbox: Box = Box()\n")
     write(
         tmp_path,
         "f.py",
@@ -182,6 +182,7 @@ def test_a_call_through_an_annotated_field_uses_the_fields_class(tmp_path: Path)
                 "def narrowed(form: Form):",
                 "    if isinstance(form.data, Special): form.data.narrow()",
                 "def far(form: Form): form.far.go()",
+                "def shared(): kinds.box.far.go()",
                 "def guessed(form: Form): form.loose.only()",
             ]
         ),
@@ -191,6 +192,7 @@ def test_a_call_through_an_annotated_field_uses_the_fields_class(tmp_path: Path)
     assert not any(t == "events.py#Event.dump" for _s, _k, t, _r in r)
     assert ("f.py#saved", "call", "f.py#Item.save", "typed") in r
     assert ("f.py#far", "call", "kinds.py#Far.go", "typed") in r
+    assert ("f.py#shared", "call", "kinds.py#Far.go", "typed") in r
     assert ("f.py#narrowed", "call", "f.py#Special.narrow", "name") in r
     assert ("f.py#guessed", "call", "events.py#Event.only", "name") in r
 
