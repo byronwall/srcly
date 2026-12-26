@@ -675,10 +675,11 @@ def test_files_nuxt_loads_by_folder_are_entries(tmp_path: Path, source: str) -> 
         "modules/one.ts", "modules/two/runtime/plugin.ts", "modules/two/extra/plugin.ts",
     ]
     dead = ["middleware/admin/dead.ts", "plugins/store/dead.ts", "composables/nested/dead.ts", "utils/nested/dead.ts", "lib/dead.ts"]
+    top_dead = ["server/lib/dead.ts", "shared/dead.ts", "shared/utils/nested/dead.ts", "modules/two/extra/dead.ts"]
     for folder in ("", "layers/base/"):
         for name in [*live, *dead]:
             _write(site / folder / source / name, "export default 1;\n")
-        for name in [*top, "server/lib/dead.ts", "shared/dead.ts"]:
+        for name in [*top, *top_dead]:
             _write(site / folder / name, "export default 1;\n")
         _write(site / folder / "modules" / "two" / "index.ts", 'export default defineNuxtModule({ setup() { addPlugin(resolve("./extra/plugin")); } });\n')
         src_dir = f'srcDir: "{source}", ' if source == "web/" else ""
@@ -693,7 +694,7 @@ def test_files_nuxt_loads_by_folder_are_entries(tmp_path: Path, source: str) -> 
     def unreachable() -> list[str]:
         return sorted(Path(f.path).relative_to(tmp_path.resolve()).as_posix() for f in analyze(tmp_path) if f.rule == "unreachable-file")
 
-    rest = [f"site/{folder}{name}" for folder in ("", "layers/base/") for name in [*(source + d for d in dead), "server/lib/dead.ts", "shared/dead.ts"]]
+    rest = [f"site/{folder}{name}" for folder in ("", "layers/base/") for name in [*(source + d for d in dead), *top_dead]]
     assert unreachable() == sorted(["other/plugins/dead.ts", *rest])
 
     # The documented setting that scans more folders, by a glob or by name.
@@ -711,6 +712,9 @@ def test_a_nuxt_project_with_no_component_resolves_its_aliases(tmp_path: Path) -
     _write(root / "web" / "plugins" / "http.ts", 'import { http } from "~/lib/http";\nexport default http;\n')
     _write(root / "web" / "lib" / "http.ts", "export const http = 1;\n")
     _write(root / "web" / "lib" / "dead.ts", "export const dead = 1;\n")
+    # A package is a Nuxt project by its dependencies alone, too.
+    _write(root / "bare" / "package.json", '{"name": "bare", "devDependencies": {"nuxt": "4.0.0"}}')
+    _write(root / "bare" / "app" / "plugins" / "live.ts", "export default 1;\n")
 
     assert [Path(f.path).relative_to(root).as_posix() for f in analyze(root)] == ["web/lib/dead.ts"]
 
