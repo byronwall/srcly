@@ -240,15 +240,15 @@ def test_flow_of_a_named_wrapped_component(client, flow_repo):
         'import { Child } from "./child";\nimport { memo } from "./lib";\n'
         "export const Named = memo(() => <Child />);\n"
         "export const Twice = memo(memo(function Twice() { return <Child />; }));\n"
+        "export const H4 = memo(() => <Child />);\n"
         # Computed values, not components.
         "export const rows = [1].map(() => <Child />);\n"
         "export const Rows = [1].map(() => <Child />);\n"
-        "export const ROWS = memo(() => <Child />);\n"
         "export const Total = memo(() => 1);\n",
         encoding="utf-8",
     )
     flows = _flows(client, flow_repo)
-    assert set(flows) == {"page.tsx#Named", "page.tsx#Twice"}
+    assert set(flows) == {"page.tsx#Named", "page.tsx#Twice", "page.tsx#H4"}
     assert {f for f, _ in flows["page.tsx#Named"]["files"]} == {"page.tsx", "lib.ts", "child.tsx"}
     assert ("child.tsx#Child", 1, "open", [3]) in _rows(client, flow_repo, "page.tsx#Named")
 

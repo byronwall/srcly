@@ -44,7 +44,7 @@ def _is_function(name: str, value: Optional[Node], at_top: bool) -> bool:
         return False
     if value.type in _FUNCTION_LIKE:
         return True
-    if not at_top or not name[:1].isupper() or name.isupper():
+    if not at_top or not name[:1].isupper():
         return False
     while value.type == "call_expression":
         callee, args = value.child_by_field_name("function"), value.child_by_field_name("arguments")
