@@ -813,14 +813,13 @@ def check_files(root: Path, files: list[str], tool_id: str, deadline: float) -> 
         checked.append(str(full))
         sources.append((rel, source, _names_of(rel, source)))
 
-    # (package, function name) → files. Counted after the reads, so that all folders get their package at one moment.
-    declared = Counter((package_of(rel), name) for rel, _source, names in sources for name in names)
+    declared = Counter(name for _rel, _source, names in sources for name in names)  # function name → files
     # Most names are in one file, and no group holds them: only a file with a shared name is read in full.
     found: list[Helper] = []
     for rel, source, names in sources:
         if time.monotonic() > deadline:
             raise ToolTimeout("while comparing functions")
-        if any(declared[package_of(rel), name] >= (2 if _strong(name) else WEAK_FILES) for name in names):
+        if any(declared[name] >= (2 if _strong(name) else WEAK_FILES) for name in names):
             found.extend(helpers(rel, source))
 
     mods: dict[str, Optional[_Module]] = {}
