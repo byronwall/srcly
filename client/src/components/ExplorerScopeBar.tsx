@@ -1,9 +1,9 @@
 import { Show, createMemo } from "solid-js";
 import { CornerLeftUp } from "lucide-solid";
 import { IconButton } from "./ui/IconButton";
-import { metricCellColor, metricCellText, witnessOf } from "../utils/explorerColumns";
+import { metricCellColor, metricCellText } from "../utils/explorerColumns";
 import { HeatSwatch } from "./ui/HeatSwatch";
-import { ancestorChain, scopeDisplayName, summarizeScope } from "../utils/explorerScope";
+import { ancestorChain, scopeDisplayName, summarizeScope, topWitness } from "../utils/explorerScope";
 import type { MetricDef } from "../utils/metricsStore";
 import { naNote } from "../utils/dataflowNa";
 import { extractFilePath } from "../utils/dataProcessing";
@@ -47,7 +47,7 @@ export function ExplorerScopeBar(props: {
   const summary = createMemo(() => summarizeScope(props.root, props.colorMetric));
 
   // A max (complexity, component metrics) names the scope that sets it, not just its file.
-  const witness = () => witnessOf(props.root, props.colorMetric.id);
+  const witness = () => topWitness(summary(), props.colorMetric.id);
   const witnessFile = () => witness()?.path.split("::")[0].split("/").pop() ?? "";
 
   const openTop = () => {

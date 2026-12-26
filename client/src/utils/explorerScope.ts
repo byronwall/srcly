@@ -1,3 +1,4 @@
+import { witnessOf } from "./explorerColumns";
 import type { MetricDef } from "./metricsStore";
 
 export type ScopeNode = {
@@ -59,6 +60,14 @@ export function summarizeScope<T extends ScopeNode>(root: T, metric: MetricDef):
     stack.push(...((node.children ?? []) as T[]));
   }
   return summary;
+}
+
+/**
+ * What the scope bar's Top row names, from the same node as its value. The scope itself keeps its
+ * unfiltered max under a sidebar filter, so its witness can be in a hidden file.
+ */
+export function topWitness(summary: ScopeSummary<ScopeNode>, metricId: string) {
+  return summary.worst ? witnessOf(summary.worst.node, metricId) : null;
 }
 
 /** A node's label: the scan root shows its folder's name instead of "root". */
