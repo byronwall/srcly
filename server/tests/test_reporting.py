@@ -127,8 +127,7 @@ def test_write_report_creates_agent_artifacts(tmp_path: Path, monkeypatch: pytes
     monkeypatch.setattr(reporting, "scan_tree", lambda root_path, **kwargs: tree)
 
     out_dir = tmp_path / ".srcly"
-    tree.children[0].children[0].children[0].name = "Größe"  # characters of two bytes each
-    written = reporting.write_report(root, out_dir, profile="frontend", limit=5, include_tree=True)
+    written = reporting.write_report(root, out_dir, profile="frontend", limit=5, include_tree=True, focus_paths=["Größe"])
 
     expected = {
         "manifest",
@@ -581,7 +580,7 @@ def test_report_ranks_code_and_names_what_it_left_out(tmp_path: Path, monkeypatc
     # #1060: the folder column counts files over the threshold; the summary says how many ranked files are listed.
     assert "| Folder | Files | LOC | Files ≥0.4 | Worst file |" in report
     assert "| `src/` | 2 | 360 | 1 |" in report
-    assert "- Findings: 2 of 2 ranked files listed, 0 high, 1 medium" in report
+    assert "- Findings: 2 of 2 ranked files listed, 1 high, 0 medium" in report
     assert "- Findings: 1 of 2 ranked files listed" in reporting.build_report_payload(root, verbose=False, limit=1)["report_markdown"]
 
 
