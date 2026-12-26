@@ -159,15 +159,15 @@ def test_a_package_star_re_export_leads_to_the_one_module_that_defines_the_name(
     write(tmp_path, "pkg/root.py", "class Root:\n    def go(self): pass\n")
     # Root comes through two modules, one of which imports it back from the package: still one definition.
     write(tmp_path, "pkg/base.py", "from .root import Root\nclass Twice: pass\nclass _Hidden: pass\n")
-    write(tmp_path, "pkg/crud.py", "from . import Root\nclass Crud(Root): pass\ndef make(): return Crud()\n")
-    write(tmp_path, "pkg/twin.py", "class Twice: pass\n")
+    write(tmp_path, "pkg/crud.py", "from . import Root\nfrom outside import Ext\nclass Crud(Root): pass\ndef make(): return Crud()\n")
+    write(tmp_path, "pkg/twin.py", "class Twice: pass\nclass Ext: pass\n")
     write(tmp_path, "pkg/listed.py", "__all__ = ['_Shown']\nclass _Shown: pass\nclass Unlisted: pass\n")
     write(tmp_path, "pkg/computed.py", "__all__ = [n for n in dir()]\nclass Computed: pass\n")
     write(tmp_path, "pkg/again/__init__.py", "from .deep import *\n")
     write(tmp_path, "pkg/again/deep.py", "class Deep: pass\n")
     write(tmp_path, "lib/__init__.py", "from outside import *\nfrom .own import *\n")
     write(tmp_path, "lib/own.py", "class Own: pass\n")
-    names = ["Root", "Crud", "Deep", "_Shown", "Twice", "_Hidden", "Unlisted", "Computed"]
+    names = ["Root", "Crud", "Deep", "_Shown", "Twice", "Ext", "_Hidden", "Unlisted", "Computed"]
     write(
         tmp_path,
         "use.py",
@@ -182,7 +182,7 @@ def test_a_package_star_re_export_leads_to_the_one_module_that_defines_the_name(
         ),
     )
     r = refs(build_symbol_index(tmp_path, use_cache=False))
-    # Twice has two definitions, and the outside star or the computed list can change what Own and Computed are.
+    # Twice and Ext have two definitions, one of them a library's, and the outside star or the computed list can change what Own and Computed are.
     assert {(s, t) for s, k, t, _r in r if k == "extends" and s.startswith("use.py")} == {
         ("use.py#SubRoot", "pkg/root.py#Root"),
         ("use.py#SubCrud", "pkg/crud.py#Crud"),
