@@ -168,14 +168,14 @@ def _entry_key(root: Path) -> str:
 def code_stamp() -> str:
     """
     srcly's code as this process runs it: the version, and the stats of every file of the ``app``
-    package and, in a checkout, of the engine's source and models. An edit in a checkout changes it
+    package and, in a checkout, of the engine's entry scripts, source and models. An edit in a checkout changes it
     where the version does not.
     """
     from app.services.dataflow.availability import ENGINE_DIR
 
     digest = hashlib.blake2b(digest_size=20)
     digest.update(_srcly_version().encode())
-    for top in (Path(__file__).resolve().parents[1], ENGINE_DIR / "src", ENGINE_DIR / "models", ENGINE_DIR / "python"):
+    for top in (Path(__file__).resolve().parents[1], ENGINE_DIR / "bin", ENGINE_DIR / "src", ENGINE_DIR / "models", ENGINE_DIR / "python"):
         for dirpath, dirnames, filenames in os.walk(top):
             dirnames[:] = sorted(d for d in dirnames if d not in ("__pycache__", "node_modules"))
             for name in sorted(filenames):
