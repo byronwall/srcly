@@ -125,3 +125,9 @@ def test_findings_and_marks_come_from_the_scan_on_screen(tmp_path: Path, monkeyp
     gone = _client().get("/api/files/findings", params={"path": str(file), "root": str(root), "scan": "gone"}).json()
     assert (gone["status"], gone["reason"]) == ("na", "This scan is no longer kept: scan again")
     assert view(scan="gone") == ("na", [], [])
+    # An edit moves the lines: the older scan still lists what it found, and marks no line with it.
+    file.write_text("# a comment\nimport os\nmissing_name\n")
+    os.utime(file, (newer.created_at + 1, newer.created_at + 1))
+    assert view(scan=older.id) == ("na", ["F821"], [])
+    moved = _client().get("/api/files/findings", params={"path": str(file), "scan": older.id}).json()
+    assert moved["reason"].startswith("The file changed after this scan")

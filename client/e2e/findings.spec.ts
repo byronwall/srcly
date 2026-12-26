@@ -111,5 +111,8 @@ test("two tabs on an older and a newer scan each show their own scan's checks in
   const newer = await context.newPage();
   await open(newer);
   await expect(await listed(newer)).toHaveCount(2);
-  await expect(await listed(page)).toHaveCount(1);
+  const older = await listed(page);
+  await expect(older).toHaveCount(1);
+  // The edit may have moved the older scan's lines, and the view says so.
+  await expect(page.getByRole("dialog")).toContainText("The file changed after this scan");
 });

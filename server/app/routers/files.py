@@ -132,26 +132,32 @@ def get_file_markers(
     return {"markers": markers}
 
 
-def _findings_job_result(file_path: Path, scan_root: str | None, scan: str | None):
-    """The checks of the ``scan`` on screen, as its tree counts them: a newer scan of the same folder has its own
-    (#1233). Without a scan that holds the file, the checks last run on its folder."""
+def _findings_job_result(file_path: Path, scan_root: str | None, scan: str | None) -> tuple:
+    """
+    The checks of the ``scan`` on screen, as its tree counts them: a newer scan of the same folder has its own
+    (#1233). Without a scan that holds the file, the checks last run on its folder. With them, whether the file
+    changed after that scan started: its findings then name lines that may have moved.
+    """
     from app.services import findings, scan_jobs
 
     if scan:
+        real = file_path.resolve()
         owner = scan_jobs.manager.get(scan)
-        if owner is None:
-            return findings.FindingsResult(root=scan_root or "", status="na", reason="This scan is no longer kept: scan again")
-        if owner.root_path in (real := file_path.resolve(), *real.parents):
-            return owner.findings_result()
+        root = owner.root_path if owner else Path(scan_root).resolve() if scan_root else real.parent
+        if root in (real, *real.parents):
+            if owner is None:
+                return findings.FindingsResult(root=str(root), status="na", reason="This scan is no longer kept: scan again"), False
+            return owner.findings_result(), real.is_file() and real.stat().st_mtime > owner.created_at
     job = findings.manager.for_file(file_path, scan_root)
-    return job.result if job is not None else None
+    return (job.result if job is not None else None), False
 
 
 def _findings_markers(file_path: Path, scan_root: str | None, scan: str | None) -> dict:
     """Lines behind ``finding_count`` / ``error_count``, from the same checks as the file's findings list."""
     from app.services import findings
 
-    return findings.markers_for(str(file_path), _findings_job_result(file_path, scan_root, scan))
+    result, moved = _findings_job_result(file_path, scan_root, scan)
+    return {} if moved else findings.markers_for(str(file_path), result)
 
 
 def _facts_markers(file_path: Path, scan_root: str | None, snapshot: str | None) -> dict:
@@ -189,7 +195,11 @@ def get_file_findings(
     """
     from app.services import findings
 
-    return findings.file_findings(str(Path(path)), _findings_job_result(Path(path), scan_root, scan))
+    result, moved = _findings_job_result(Path(path), scan_root, scan)
+    data = findings.file_findings(str(Path(path)), result)
+    if moved and data["status"] in ("ok", "partial"):
+        return {**data, "status": "na", "reason": "The file changed after this scan, so its lines may have moved: scan again"}
+    return data
 
 
 @router.get("/commits")

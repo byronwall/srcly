@@ -41,11 +41,13 @@ export async function fetchFileMarkers(args: {
   if (args.ref) {
     query.set("ref", args.ref);
     if (args.repoRoot) query.set("repoRoot", args.repoRoot);
-  } else if (args.repoRoot) {
-    query.set("root", args.repoRoot);
+  } else {
     if (args.scan) query.set("scan", args.scan);
-    if (args.stateSnapshot) query.set("stateSnapshot", args.stateSnapshot);
-    if (args.factsSnapshot) query.set("factsSnapshot", args.factsSnapshot);
+    if (args.repoRoot) {
+      query.set("root", args.repoRoot);
+      if (args.stateSnapshot) query.set("stateSnapshot", args.stateSnapshot);
+      if (args.factsSnapshot) query.set("factsSnapshot", args.factsSnapshot);
+    }
   }
   const res = await fetch(`/api/files/markers?${query}`, { signal: args.signal });
   if (!res.ok) throw new Error(`Failed to locate metrics: ${res.status} ${res.statusText}`);
