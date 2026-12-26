@@ -102,6 +102,29 @@ def test_untyped_receivers_resolve_by_unique_member_name_only(tmp_path: Path):
     assert idx.unresolved_members == 1  # `shared` exists and could not be pinned; `nothing` is nobody's member
 
 
+def test_a_member_is_never_guessed_when_its_receiver_is_known(tmp_path: Path):
+    # 1228: `A` has no `isActive` the index can see, so B's must not get the call.
+    write(tmp_path, "b.ts", "export const B = { isActive() { return true; } };\n")
+    write(tmp_path, "a.ts", (
+        'import { Base } from "lib";\ninterface Q { isActive(): boolean }\ndeclare function make(): Q;\n'
+        "export const A: Q = make();\nexport class K extends Base {}\n"
+        "export function f() { return A.isActive(); }\nexport function g() { return K.isActive(); }\n"
+        "export function h(k: K) { return k.isActive(); }\n"
+    ))
+    idx = build_symbol_index(tmp_path, use_cache=False)
+    r = refs(idx)
+    assert not any(t == "b.ts#B.isActive" for _s, _k, t, _r in r)
+    assert ("a.ts#f", "read", "a.ts#A", "exact") in r
+    assert ("a.ts#g", "read", "a.ts#K", "exact") in r
+    assert idx.unresolved_members == 1  # `k.isActive()`: K's base is outside the index
+
+
+def test_an_instance_of_a_class_held_in_a_variable_still_resolves_by_name(tmp_path: Path):
+    write(tmp_path, "a.ts", "class A { only() {} }\nexport const Alias = A;\n")
+    write(tmp_path, "use.ts", 'import { Alias } from "./a";\nexport function f() { const x = new Alias(); x.only(); }\n')
+    assert ("use.ts#f", "call", "a.ts#A.only", "name") in refs(build_symbol_index(tmp_path, use_cache=False))
+
+
 def test_name_resolution_never_claims_builtin_members_or_property_reads(tmp_path: Path):
     write(tmp_path, "a.ts", "export class Index { has(k: string) { return true; } location = 1; }\n")
     write(tmp_path, "use.ts", "export function f(set: Set<string>, x) { set.has('a'); return x.location; }\n")
