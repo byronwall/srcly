@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { filterTree, findTreeNodeByPath } from "./dataProcessing";
+import { filterData, filterTree, findTreeNodeByPath } from "./dataProcessing";
 
 const tree = {
   name: "repo",
@@ -40,5 +40,23 @@ describe("filterTree", () => {
 
   it("returns the original tree when no filter is active", () => {
     expect(filterTree(tree, "")).toBe(tree);
+  });
+});
+
+describe("filterData", () => {
+  const fn = (name: string, loc: number) => ({ name, path: `/r/a.ts::${name}`, type: "function", metrics: { loc } });
+  const root = { name: "run", path: "/r/a.ts::run", type: "function", metrics: { loc: 30 }, children: [fn("a", 10), fn("b", 5)] };
+
+  it("hides only the excluded scopes under a function or a file, as the sidebar does (#1097)", () => {
+    const out = filterData(root, { excludedPaths: ["/r/a.ts::a"] });
+    expect(out.children.map((c: any) => c.name)).toEqual(["b"]);
+    expect(out.metrics.loc).toBe(20);
+    expect(root.metrics.loc).toBe(30);
+    expect(filterData(root, { excludedPaths: ["/elsewhere"] })).toBe(root);
+    const file = { name: "a.ts", path: "/r/a.ts", type: "file", metrics: { loc: 40 }, children: [root] };
+    const folder = { name: "r", path: "/r", type: "folder", metrics: { loc: 40 }, children: [file] };
+    const inFile = filterData(folder, { excludedPaths: ["/r/a.ts::a"] }).children[0];
+    expect(inFile.metrics.loc).toBe(30);
+    expect(findTreeNodeByPath(inFile, "/r/a.ts::a")).toBeNull();
   });
 });

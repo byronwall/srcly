@@ -116,6 +116,25 @@ export function filterData(node: any, options: FilterOptions): any {
   const excludedPathSet =
     excludedPaths && excludedPaths.length > 0 ? new Set(excludedPaths) : null;
 
+  // Inside a file, only excluded scopes go: a scope stays when its children are gone. Each removed
+  // child's lines leave the parent's `loc`, or the treemap would draw them as `(body)`.
+  function withoutExcluded(n: any): any {
+    if (!excludedPathSet || !n.children?.length) return n;
+    let removed = 0;
+    let changed = false;
+    const children: any[] = [];
+    for (const child of n.children) {
+      const kept = excludedPathSet.has(child.path) ? null : withoutExcluded(child);
+      if (kept !== child) {
+        changed = true;
+        removed += (child.metrics?.loc || 0) - (kept?.metrics?.loc || 0);
+      }
+      if (kept) children.push(kept);
+    }
+    if (!changed) return n;
+    return { ...n, children, metrics: { ...n.metrics, loc: Math.max(0, (n.metrics?.loc || 0) - removed) } };
+  }
+
   function recurse(n: any): any {
     // Check if path is excluded
     if (excludedPathSet && n.path && excludedPathSet.has(n.path)) {
@@ -134,8 +153,10 @@ export function filterData(node: any, options: FilterOptions): any {
         return null;
       }
 
-      return n;
+      return withoutExcluded(n);
     }
+
+    if (n.type === "function") return withoutExcluded(n);
 
     if (!n.children || n.children.length === 0) return null;
 
