@@ -9,7 +9,8 @@ tier-1 results (``facts.py`` and ``state.py``): which saved run belongs to a
 scan (root and fingerprint), which run a tree was drawn from (``key``), and
 whether a file still has the bytes the run read (``started`` and ``digests``).
 The fingerprint covers the files git lists; ``declarations`` covers the rest of
-what the Program read, such as a package's ``.d.ts`` files (#1146).
+what the Program read, such as a package's ``.d.ts`` files (#1146) and the links
+that led to them (#1216).
 """
 
 from __future__ import annotations
@@ -33,6 +34,9 @@ TS_SUFFIXES = (".ts", ".tsx", ".mts", ".cts")
 RUNNING = "Calculating: the data-flow check is running"
 # The N/A reason every data-flow metric gives a `.d.ts` file.
 DECLARATION = "Declaration files hold no code to check"
+
+# Bump when a saved ``Report`` records something new about what its run read: an older one is a miss.
+FORMAT = 2
 
 # Saved file → (its mtime, the parsed result): the app reads it on every tree request.
 _memo: dict[Path, tuple[float, Any]] = {}
@@ -95,7 +99,8 @@ class Report:
     digests: dict[str, str] = field(default_factory=dict)
     """Absolute path → digest of each file the op read, taken when it finished: the code viewer marks a file only while its bytes match."""
     declarations: dict[str, Any] = field(default_factory=dict)
-    """Absolute path → stamp (``inputs.stamp``) of each file the Program read beyond the project's own source."""
+    """Absolute path → stamp (``inputs.stamp``) of each file the Program read beyond the project's own source, and of
+    each link that led to one."""
 
     KIND: ClassVar[str]
     OP: ClassVar[str]
@@ -106,6 +111,22 @@ class Report:
     def read_files(self) -> list[str]:
         """The files the op read, relative to ``root``."""
         raise NotImplementedError
+
+    def holds(self) -> bool:
+        """Whether what the Program read beyond the project's own source is the same now. A saved result is used
+        for a scan only when it does."""
+        return inputs.unchanged(self.declarations)
+
+    def packages_hold(self) -> bool:
+        """``holds`` for the packages alone: a declaration file of the project itself is an edit to its source."""
+        # The stamp of a link ends in the folder it leads to; a workspace package is there, in the project.
+        linked = [st[-1] for st in self.declarations.values() if st and isinstance(st[-1], str) and os.path.isabs(st[-1])]
+
+        def package(path: str) -> bool:
+            folders = Path(path).parents
+            return "node_modules" in Path(path).parts or Path(self.root) not in folders or any(Path(link) in folders for link in linked)
+
+        return inputs.unchanged({p: st for p, st in self.declarations.items() if package(p)})
 
     def key(self) -> Optional[str]:
         """Which result this is: the tree carries it, so the code viewer marks from this very result or not at all.
@@ -121,6 +142,7 @@ class Report:
 
     def as_dict(self) -> dict[str, Any]:
         return {
+            "format": FORMAT,
             "root": self.root,
             "status": self.status,
             "reason": self.reason,
@@ -133,6 +155,8 @@ class Report:
 
     @classmethod
     def from_dict(cls: type[R], data: dict[str, Any]) -> R:
+        if data.get("format") != FORMAT:
+            raise ValueError("saved by an older srcly")
         result = data.get("result")
         return cls(
             root=data["root"],
@@ -161,7 +185,7 @@ def file_digests(report: Report) -> dict[str, str]:
 
 def declaration_stamps(engines: Any, root: Path, started: float) -> dict[str, Any]:
     """
-    The stamps of the other files the live engine's Program read. One written
+    The stamps of the other files the live engine's Program read, and of the links to them. One written
     after ``started`` gets a stamp that never matches, so the next run reads it;
     so does every one when the Program is already older than its files.
     """
@@ -174,9 +198,12 @@ def declaration_stamps(engines: Any, root: Path, started: float) -> dict[str, An
         status = engine.request("status", {"declarations": True}, timeout=5.0)
     except EngineError:
         return {}
+    declarations = status.get("declarations") or []
+    if status.get("stale"):
+        return {path: inputs.CHANGED_DURING_BUILD for path in declarations}
     with inputs.recording() as stamps:
-        for path in status.get("declarations") or []:
-            inputs.note_read(Path(path), 0 if status.get("stale") else int(started * 1e9))
+        for path in declarations:
+            inputs.note_read(Path(path), int(started * 1e9))
     return {str(path): stamp for path, stamp in stamps.items()}
 
 
@@ -195,7 +222,7 @@ def snapshot(cls: type[R], root: Path, fingerprint: Optional[str]) -> R:
     hit = cached(cls, root)
     if hit is None or fingerprint is None:
         return cls(str(root.resolve()), "na", cls.NOT_RUN)
-    if hit.fingerprint != fingerprint or not inputs.unchanged(hit.declarations):
+    if hit.fingerprint != fingerprint or not hit.holds():
         return cls(str(root.resolve()), "na", cls.STALE)
     return hit
 
@@ -203,9 +230,11 @@ def snapshot(cls: type[R], root: Path, fingerprint: Optional[str]) -> R:
 def for_marks(cls: type[R], file_path: Path, scan_root: Optional[str], key: Optional[str]) -> Optional[R]:
     """
     The saved run the scan's tree was drawn from (its ``key``), while
-    ``file_path`` still has the bytes that run read; else None. A newer run for
-    the root (a rescan, a refresh) marks nothing until the tree reloads, so a
-    count and its marks never come from different runs.
+    ``file_path`` still has the bytes that run read and the packages it read are
+    the same (#1217); else None. A newer run for the root (a rescan, a refresh)
+    marks nothing until the tree reloads, so a count and its marks never come
+    from different runs. An edit to another file of the project keeps the marks:
+    else each edit would clear them everywhere.
     """
     report = cached(cls, Path(scan_root)) if scan_root and key else None
     if report is None or report.key() != key:
@@ -220,7 +249,7 @@ def for_marks(cls: type[R], file_path: Path, scan_root: Optional[str], key: Opti
     path = str(file_path.resolve())
     if digest(path) != report.digests.get(path):
         return None
-    return report
+    return report if report.packages_hold() else None
 
 
 def collect(
@@ -246,7 +275,7 @@ def collect(
     root = root.resolve()
     if use_cache and fingerprint:
         hit = cached(cls, root)
-        if hit is not None and hit.fingerprint == fingerprint and hit.status == "ok" and inputs.unchanged(hit.declarations):
+        if hit is not None and hit.fingerprint == fingerprint and hit.status == "ok" and hit.holds():
             return hit
     registry = registry or dataflow_engine.registry
     started = time.time()

@@ -14,7 +14,7 @@ export const statusResultSchema = z.strictObject({
   rssBytes: z.number().int().nonnegative(),
   /** The latest progress frame of the running request, if any. */
   progress: progressSchema.nullable(),
-  /** With `{ declarations: true }`: the other files the Program read (`ProgramInputs.declarations`), absolute. */
+  /** With `{ declarations: true }`: the other files the Program read and the links it reached them through (`ProgramInputs`), absolute. */
   declarations: z.array(z.string()).optional(),
 });
 

@@ -16,7 +16,7 @@ import { discoverSolidRouteCandidates } from "../analysis/scope-adapters/solid-r
 import { loadTypescript, strictNulls } from "../project/typescript";
 import { resolveProjectConfigs } from "../project/tsconfig";
 import type { AnalysisReport, AnalyzerArgs } from "../types";
-import { hashProgramInputs, projectArgs, type ProgramInputs } from "./fingerprint";
+import { hashProgramInputs, linksOf, projectArgs, type ProgramInputs } from "./fingerprint";
 import type { LanguageHost } from "./host";
 import { createPythonTier1, type PythonTier1 } from "./python/session";
 import { alignDefaultExportEvidence } from "./route-identity";
@@ -171,10 +171,11 @@ export function createEngineSession(config: EngineConfig, progress?: AnalyzerPro
         .getSourceFiles()
         .filter((file) => (file.isDeclarationFile || !isWithin(file.fileName, root)) && !program.isSourceFileDefaultLibrary(file))
         .map((file) => path.normalize(file.fileName)),
+      links: linksOf(analyzer.links),
     };
     const generation: Generation = {
       id: nextGeneration,
-      programHash: hashProgramInputs(inputs),
+      programHash: hashProgramInputs(inputs, true),
       tsconfig: args.tsconfig ?? "",
       typescript: ts.version,
       nullProof: strictNulls(program),

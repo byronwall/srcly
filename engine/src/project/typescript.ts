@@ -74,9 +74,20 @@ export function buildPrimaryProgram(args: AnalyzerArgs, reportProgress?: Analyze
   }
   const files = programRoots(resolution, args);
   reportProgress?.({ step: "program", message: `Building TypeScript program for ${files.size} files`, completed: 0, total: files.size });
-  const program = ts.createProgram([...files], resolution.primary.options);
+  // The Program names a linked package's files by their real paths only, so keep the path each import found them through.
+  const links = new Map<string, string>();
+  const host: TypeScript.CompilerHost = ts.createCompilerHost(resolution.primary.options);
+  const realpath = host.realpath;
+  if (realpath) {
+    host.realpath = (found) => {
+      const real = realpath(found);
+      if (real !== found) links.set(found, real);
+      return real;
+    };
+  }
+  const program = ts.createProgram([...files], resolution.primary.options, host);
   reportProgress?.({ step: "program", message: `TypeScript program ready (${files.size} files)`, completed: files.size, total: files.size });
-  return { ts, modulePath, program, resolution };
+  return { ts, modulePath, program, resolution, links };
 }
 
 /** The Program's root files: the given roots of a scoped Program, else each analyzed file the configs name. */
