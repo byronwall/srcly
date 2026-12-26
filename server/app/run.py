@@ -14,6 +14,7 @@ import uvicorn
 
 from app import startup_info
 from app.services import activity, file_classes, metric_catalog, quadrants, reporting, scopes
+from app.services.analysis import file_root_message
 from app.services.output_warning import warn_if_not_ignored
 from app.services.scan_workers import ScanCancelled
 
@@ -143,6 +144,8 @@ def _main(argv: list[str] | None = None) -> None:
 
     if not os.path.exists(target_path):
         raise SystemExit(f"Path does not exist: {target_path}")
+    if message := file_root_message(Path(target_path)):
+        raise SystemExit(message)
 
     port = args.port
     if port is None:
@@ -231,7 +234,8 @@ def _journeys_view(root: Path, rel: str, port: int) -> str:
     return f"View: {url}\n  serve it: srcly {shlex.quote(str(root))} --port {port}"
 
 
-def _resolve_target_path(path: str | None) -> Path:
+def _resolve_target_path(path: str | None, *, file_ok: bool = False) -> Path:
+    """The folder a command reads. ``file_ok``: the command finds the folder from a file itself."""
     if path is None:
         target_path = Path(_find_repo_root(os.getcwd()))
     else:
@@ -239,6 +243,8 @@ def _resolve_target_path(path: str | None) -> Path:
 
     if not target_path.exists():
         raise SystemExit(f"Path does not exist: {target_path}")
+    if not file_ok and (message := file_root_message(target_path)):
+        raise SystemExit(message)
     return target_path
 
 
@@ -910,7 +916,7 @@ def _dispatch(args) -> None:
     if args.command == "rules":
         from app.services.findings import rules
 
-        print(rules.main(args.words, args.path, args.format, _resolve_target_path))
+        print(rules.main(args.words, args.path, args.format, lambda path: _resolve_target_path(path, file_ok=True)))
         return
     if args.command == "state":
         from app.services.dataflow import state
@@ -1116,7 +1122,7 @@ def _dispatch(args) -> None:
         return
 
     if args.command == "explain":
-        target_path = _resolve_target_path(args.path).resolve()
+        target_path = _resolve_target_path(args.path, file_ok=args.packages).resolve()
         if args.packages:
             from app.services import packages
             from app.services.analysis import find_repo_root
@@ -1257,7 +1263,7 @@ def _run_changes(args) -> None:
         worktree=False if args.no_worktree else None,
     )
     try:
-        payload = service.build_payload(_resolve_target_path(args.path), params, capabilities=True)
+        payload = service.build_payload(_resolve_target_path(args.path, file_ok=True), params, capabilities=True)
     except LensError as exc:
         raise SystemExit(str(exc)) from exc
     print(reporting._json_dumps(payload) if args.json else service.render_markdown(payload), end="" if args.json else "\n")

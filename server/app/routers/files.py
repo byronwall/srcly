@@ -218,9 +218,9 @@ def get_file_commits(
 
 
 @router.get("/suggest")
-def suggest_files(path: str = Query(..., description="Path to list contents of")):
+def suggest_folders(path: str = Query(..., description="Path to list contents of")):
     """
-    List files and directories in the given path for auto-suggestion.
+    The folders in the given path, for the pickers of the folder to analyze (a file cannot be one).
     """
     try:
         # Handle empty path or root
@@ -240,19 +240,14 @@ def suggest_files(path: str = Query(..., description="Path to list contents of")
         for item in p.iterdir():
             try:
                 # Skip hidden files/dirs
-                if item.name.startswith('.'):
+                if item.name.startswith('.') or not item.is_dir():
                     continue
-                    
-                items.append({
-                    "name": item.name,
-                    "path": str(item.absolute()),
-                    "type": "folder" if item.is_dir() else "file"
-                })
+
+                items.append({"name": item.name, "path": str(item.absolute())})
             except PermissionError:
                 continue
                 
-        # Sort: folders first, then files
-        items.sort(key=lambda x: (x["type"] != "folder", x["name"].lower()))
+        items.sort(key=lambda x: x["name"].lower())
         
         return {
             "items": items,

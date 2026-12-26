@@ -1,5 +1,5 @@
 import { createEffect, createResource, createSignal, For, on, Show } from "solid-js";
-import { ChevronDown, File, Folder, History, RefreshCw } from "lucide-solid";
+import { ChevronDown, Folder, History, RefreshCw } from "lucide-solid";
 import Popover from "../components/Popover";
 import { Button } from "../components/ui/Button";
 import { IconButton } from "../components/ui/IconButton";
@@ -7,8 +7,8 @@ import { OptionRow, PopoverPanel, PopoverSectionTitle } from "../components/ui/P
 import { TextInput } from "../components/ui/TextInput";
 import { recentPaths } from "../utils/recentPaths";
 
-type Suggestion = { name: string; path: string; type: "file" | "folder" };
-type Row = { path: string; label: string; icon: "folder" | "file" | "recent" };
+type Suggestion = { name: string; path: string };
+type Row = { path: string; label: string; icon: "folder" | "recent" };
 
 async function suggest(path: string): Promise<Suggestion[]> {
   const res = await fetch(`/api/files/suggest?path=${encodeURIComponent(path)}`);
@@ -27,7 +27,7 @@ const SlashWrapped = (props: { path: string }) => (
   </For>
 );
 
-const ICONS = { folder: Folder, file: File, recent: History };
+const ICONS = { folder: Folder, recent: History };
 
 /**
  * The analyzed folder's menu, opened from the chevron beside its name in the
@@ -49,7 +49,7 @@ export default function FolderMenu(props: {
   const [suggestions] = createResource(() => (browsing() ? draft() : false), suggest);
   const rows = (): Row[] =>
     browsing()
-      ? (suggestions() ?? []).map((s) => ({ path: s.path, label: s.name, icon: s.type }))
+      ? (suggestions() ?? []).map((s) => ({ path: s.path, label: s.name, icon: "folder" as const }))
       : recentPaths()
           .filter((p) => p !== props.path)
           .map((p) => ({ path: p, label: p, icon: "recent" as const }));

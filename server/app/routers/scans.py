@@ -68,6 +68,7 @@ def start_scan(req: StartScanRequest) -> dict:
     target = Path(req.path) if req.path else analysis_router.ROOT_PATH
     if not target.exists():
         raise HTTPException(status_code=404, detail=f"Path not found: {target}")
+    analysis_router.refuse_file_root(target)
     return scan_jobs.manager.start(target, force=req.force).snapshot()
 
 

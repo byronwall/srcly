@@ -1,4 +1,4 @@
-import { File, Folder } from "lucide-solid";
+import { Folder } from "lucide-solid";
 import { createSignal, createEffect, For, Show } from "solid-js";
 import { recentPaths, rememberPath } from "../utils/recentPaths";
 import Popover from "./Popover";
@@ -6,10 +6,9 @@ import { Button } from "./ui/Button";
 import { OptionRow, PopoverPanel, PopoverSectionTitle } from "./ui/PopoverPanel";
 import { TextInput } from "./ui/TextInput";
 
-interface FileItem {
+interface FolderItem {
   name: string;
   path: string;
-  type: "file" | "folder";
 }
 
 export interface FilePickerProps {
@@ -22,7 +21,7 @@ export default function FilePicker(props: FilePickerProps) {
   const [path, setPath] = createSignal(
     props.externalPath ?? props.initialPath ?? ""
   );
-  const [suggestions, setSuggestions] = createSignal<FileItem[]>([]);
+  const [suggestions, setSuggestions] = createSignal<FolderItem[]>([]);
   const [showSuggestions, setShowSuggestions] = createSignal(false);
   const [loading, setLoading] = createSignal(false);
   const [showRecent, setShowRecent] = createSignal(false);
@@ -92,16 +91,10 @@ export default function FilePicker(props: FilePickerProps) {
     setShowRecent(false);
   };
 
-  const selectItem = (item: FileItem) => {
+  // Keep suggesting: the next list holds this folder's folders.
+  const selectItem = (item: FolderItem) => {
     setPath(item.path);
-    if (item.type === "folder") {
-      // If folder, keep suggesting
-      setShowSuggestions(true);
-    } else {
-      // If file, we are done? Or maybe user wants to select it
-      setShowSuggestions(false);
-      props.onSelect(item.path);
-    }
+    setShowSuggestions(true);
   };
 
   return (
@@ -134,11 +127,7 @@ export default function FilePicker(props: FilePickerProps) {
                   onClick={() => selectItem(item)}
                 >
                   <span class="flex shrink-0 text-[var(--plc-on-subtle)]">
-                    {item.type === "folder" ? (
-                      <Folder size={14} aria-hidden="true" />
-                    ) : (
-                      <File size={14} aria-hidden="true" />
-                    )}
+                    <Folder size={14} aria-hidden="true" />
                   </span>
                   <span class="truncate">{item.name}</span>
                 </OptionRow>
