@@ -278,6 +278,7 @@ def test_a_call_and_a_module_variable_have_the_class_that_the_function_returns(t
                 "    clock: Clock",
                 "    SECRET = 1",
                 "    def load(self): pass",
+                "    def copy(self) -> 'Settings': pass",
                 "def get_settings() -> Settings: pass",
                 "def unsaid(): pass",
                 "settings = get_settings()",
@@ -294,6 +295,8 @@ def test_a_call_and_a_module_variable_have_the_class_that_the_function_returns(t
         "variable": "settings.load()\n    settings.SECRET\n    settings.clock.tick()",
         "through_package": "pkg.manager.load()\n    pkg.manager.SECRET\n    pkg.settings.clock.tick()",
         "own_variable": "local.load()\n    local.SECRET\n    local.clock.tick()",
+        "annotated_through_module": "dotted().load()\n    dotted().SECRET\n    dotted().clock.tick()",
+        "through_class": "Settings.copy(a).load()\n    x = run.Settings.copy(a)\n    x.SECRET\n    x.clock.tick()",
         "constructed": "Settings().load()\n    run.Settings().SECRET\n    Settings().clock.tick()",
     }
     unknown = {
@@ -305,7 +308,7 @@ def test_a_call_and_a_module_variable_have_the_class_that_the_function_returns(t
     write(
         tmp_path,
         "use.py",
-        "\n".join(["import pkg", "from pkg import run, settings", "from pkg.run import get_settings, Settings", "local = run.get_settings()", *[f"def {name}(a):\n    {body}" for name, body in {**bodies, **unknown}.items()]]),
+        "\n".join(["import pkg", "from pkg import run, settings", "from pkg.run import get_settings, Settings", "local = run.get_settings()", "def dotted() -> run.Settings: pass", *[f"def {name}(a):\n    {body}" for name, body in {**bodies, **unknown}.items()]]),
     )
     r = refs(build_symbol_index(tmp_path, use_cache=False))
     for member in ("Settings.load", "Settings.SECRET", "Clock.tick"):
@@ -327,12 +330,16 @@ def test_a_package_name_is_the_submodule_only_when_its_init_does_not_bind_it(tmp
     for name in ("same", "plain", "starred", "deep/inner", "unbound"):
         write(tmp_path, f"pkg/{name}.py", f"def {name.rpartition('/')[2]}(): pass\n")
     write(tmp_path, "pkg/gone.py", "import sys\n")
+    write(tmp_path, "top.py", "from pkg import *\n")
+    write(tmp_path, "over/__init__.py", "from top import *\n")
+    write(tmp_path, "starred.py", "from over import same, plain\ndef f():\n    same()\n    plain.plain()\n")
     names = ("same", "starred", "inner")
     write(tmp_path, "direct.py", "from pkg import same, starred, inner, plain, unbound, gone\ndef f():\n    same()\n    starred()\n    inner()\n    plain.plain()\n    unbound.unbound()\n    gone.sys\n    return gone\n")
     write(tmp_path, "dotted.py", "import pkg\nfrom pkg.same import same as own\ndef f():\n    own()\n    pkg.starred()\n    pkg.deep.inner()\n    pkg.plain.plain()\n    pkg.unbound.unbound()\n")
     r = refs(build_symbol_index(tmp_path, use_cache=False))
     called = {f"pkg/{'deep/' if n == 'inner' else ''}{n}.py#{n}" for n in (*names, "plain", "unbound")}
     assert {t for s, k, t, _how in r if s == "dotted.py#f"} == called
+    assert {t for s, k, t, _how in r if s == "starred.py#f"} == {"pkg/same.py#same", "pkg/plain.py#plain"}
     assert {t for s, k, t, _how in r if s == "direct.py#f"} == called | {"pkg/gone.py"}
 
 
