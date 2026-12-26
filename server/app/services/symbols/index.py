@@ -490,6 +490,12 @@ def assemble(root: Path, parts: List[FileSymbols], checker: Optional[CheckerResu
                 settled = _settle(p, symbols, members_by_name)
                 if settled is not None:
                     _note_base(settled, symbols)
+    # `self.a, self.b = f()` where a base has `a`: the write is to the inherited one.
+    for sid in [s for p in parts for s in p.unpacked if s in symbols]:
+        name, cls = symbols[sid].name, symbols.get(symbols[sid].container or "")
+        if cls is not None and _member_of(cls, name, symbols, skip_self=True) not in (None, sid):
+            del symbols[sid], cls.members[name]
+            members_by_name[name].remove(sid)
     super_inits: Dict[str, int] = {}
     for part in parts:
         for p in part.pending:

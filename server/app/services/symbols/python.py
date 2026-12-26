@@ -5,10 +5,10 @@ the TypeScript extractor.
 A class's methods see the class only through ``self``, ``cls``, ``super()``
 or the class name (Python scoping), so a class scope resolves names only
 while the walk is directly in the class body. Fields come from class-body
-assignments and from ``self.<name> = …`` in any method. A function-local
-import binds names for that function alone. Module attribute chains
-(``pkg.sub.func``) descend to the deepest module the index knows and take
-the next part as the member.
+assignments and from ``self.<name> = …`` in any method, alone or unpacked
+(``self.a, self.b = …``). A function-local import binds names for that function
+alone. Module attribute chains (``pkg.sub.func``) descend to the deepest module
+the index knows and take the next part as the member.
 """
 
 from __future__ import annotations
@@ -30,6 +30,7 @@ class _Binding:
     file: str  # repo-relative id of the target module
     symbol: Optional[str]  # declared name in it; None for the module itself
     dotted: str = ""  # the module's dotted name, for deeper chains
+    starred_function: bool = False  # a function that a star re-export gives: what a call of it returns has no known class
 
 
 @dataclass
@@ -65,6 +66,7 @@ class PyProgram:
 
                 print(f"[symbols] failed to parse {f}: {e}", file=sys.stderr)
         self.defined: Dict[Path, Set[str]] = {f: {d.name for d in i.declarations} for f, i in self.infos.items()}
+        self.listed: Dict[Path, Optional[Set[str]]] = {}
         self.rel_of: Dict[Path, str] = {}
         for f in self.infos:
             try:
@@ -72,22 +74,77 @@ class PyProgram:
             except ValueError:
                 continue
 
-    def find_definer(self, file: Path, name: str, depth: int = 0) -> Tuple[Path, str]:
-        """Pass a name through package `__init__` re-exports to the module that defines it ("" = a submodule)."""
+    def find_definer(self, file: Path, name: str, depth: int = 0) -> Tuple[Path, str, bool]:
+        """Pass a name through package `__init__` re-exports to the module that defines it ("" = a submodule), and say if a star import led there."""
         info = self.infos.get(file)
         if info is None or depth > 10 or not info.is_package or name in self.defined.get(file, set()):
-            return file, name
+            return file, name, False
         src = info.imported_names.get(name)
         if src is None:
-            return file, name
+            found = self._sources(file, name, {})
+            return (*next(iter(found)), True) if len(found) == 1 else (file, name, False)
         mod, orig = src
         sub = self.index.resolve(f"{mod}.{orig}")
         if sub is not None and sub != file:
-            return sub, ""
+            return sub, "", False
         target = self.index.resolve(mod)
         if target is None or target == file:
-            return file, name
+            return file, name, False
         return self.find_definer(target, orig, depth + 1)
+
+    def _sources(self, file: Path, name: str, seen: Dict[Tuple[Path, str], Set[Tuple[Path, str]]]) -> Set[Tuple[Path, str]]:
+        """
+        Every place a module can have a name from, through its imports and star imports ("" = a submodule).
+        One place is an answer. With more, which one wins depends on what runs, so there is none.
+        """
+        if name in self.defined.get(file, set()):
+            return {(file, name)}
+        if (file, name) in seen:  # a second path to a module, or a cycle
+            return seen[file, name]
+        found = seen[file, name] = set()
+        info = self.infos.get(file)
+        if info is None:
+            return found
+        if name in info.imported_names:
+            mod, orig = info.imported_names[name]
+            sub, target = self.index.resolve(f"{mod}.{orig}"), self.index.resolve(mod)
+            if sub is not None:
+                found.add((sub, ""))
+            elif target is None:
+                found.add((Path(mod), orig))  # a library's
+            elif (target, orig) in seen:
+                found |= seen[target, orig]
+            else:
+                found |= self._sources(target, orig, seen) or {(target, orig)}
+            return found
+        for imp in info.imports:
+            if not imp.star:
+                continue
+            target = self.index.resolve(imp.module)
+            if target is None:
+                found.add((Path(imp.module), name))  # a library's star can hold any name
+                continue
+            listed = self._listed(target)
+            hidden = name.startswith("_") if listed is None else bool(listed) and name not in listed
+            through = set() if hidden else self._sources(target, name, seen)
+            found |= through
+            if through and listed == set():
+                found.add((target, "__all__"))  # a computed `__all__` can leave the name out
+        return found
+
+    def _listed(self, file: Path) -> Optional[Set[str]]:
+        """The names in a module's `__all__`: None without one, empty when it is not one plain list."""
+        if file not in self.listed:
+            root = self.infos[file].tree_root if file in self.infos else None
+            lists = [n for n in root.named_children if b"__all__" in (n.text or b"")] if root is not None else []
+            names: Optional[Set[str]] = set() if lists else None
+            if len(lists) == 1 and (a := next(iter(lists[0].named_children), None)) is not None and a.type == "assignment":
+                value = a.child_by_field_name("right")
+                if _text(a.child_by_field_name("left")) == "__all__" and value is not None and value.type in ("list", "tuple"):
+                    items = [_string_text(c) for c in value.named_children if c.type != "comment"]
+                    names = {i for i in items if i} if all(items) else set()
+            self.listed[file] = names
+        return self.listed[file]
 
     def bind_from(self, module: str, name: str) -> Optional[_Binding]:
         """`from module import name`."""
@@ -97,12 +154,13 @@ class PyProgram:
         base = self.index.resolve(module)
         if base is None:
             return None
-        f, sym = self.find_definer(base, name)
+        f, sym, starred = self.find_definer(base, name)
         if f not in self.rel_of:
             return None
         if sym == "":
             return _Binding(self.rel_of[f], None, self.index.name_of.get(f, ""))
-        return _Binding(self.rel_of[f], sym, self.index.name_of.get(f, ""))
+        function = starred and any(d.name == sym and d.kind == "function" for d in self.infos[f].declarations)
+        return _Binding(self.rel_of[f], sym, self.index.name_of.get(f, ""), function)
 
     def bind_module(self, dotted: str) -> Optional[_Binding]:
         """`import a.b.c` binds `a`; `import a.b.c as x` binds x to a.b.c."""
@@ -291,7 +349,8 @@ class PyFileExtractor:
             self._emit_chain(sid, "", members, kind, n)
             return
         if type_name:
-            self._emit_chain(self.resolve_name(type_name), "typed", members, kind, n)
+            type_id, _t, made_by = self._lookup(type_name)
+            self._emit_chain(None if made_by is not None and made_by.starred_function else type_id, "typed", members, kind, n)
             return
         self._emit_chain(None, "local", members, kind, n)
 
@@ -635,8 +694,8 @@ class PyFileExtractor:
             # else a local: declared, not a reference
         elif t == "attribute":
             self._on_attribute(target, "write")
-        elif t in ("pattern_list", "tuple_pattern", "list_pattern", "list", "tuple"):
-            for c in target.named_children:
+        elif t in _UNPACKED:
+            for c in _unpacked(target):
                 self._visit_write_target(c)
         elif t == "subscript":
             value = target.child_by_field_name("value")
@@ -740,6 +799,10 @@ class PyFileExtractor:
         supers = n.child_by_field_name("superclasses")
         if supers is not None:
             for base in supers.named_children:
+                while base.type == "subscript":  # `Base[T]`: the class is Base; its type arguments are read
+                    for arg in base.children_by_field_name("subscript"):
+                        self.visit(arg)
+                    base = base.child_by_field_name("value")
                 if base.type == "identifier":
                     bid = self.resolve_name(_text(base))
                     self._ref(bid, "extends", base)
@@ -751,7 +814,7 @@ class PyFileExtractor:
                     v = base.child_by_field_name("value")
                     if v is not None:
                         self.visit(v)
-                elif base.type == "subscript":
+                else:  # an expression that makes the class: `make_base(Key)`
                     self.visit(base)
         self._pop()
         body = n.child_by_field_name("body")
@@ -775,14 +838,17 @@ class PyFileExtractor:
                 kind: SymbolKind = "method" if t.type == "function_definition" else "class"
                 m = self._add(mname, kind, stmt, sym.id, sym.exported)
                 scope.named[mname] = m.id
-        for assign in _self_assignments(body):
-            target = assign.child_by_field_name("left")
-            attr = target.child_by_field_name("attribute") if target is not None else None
-            if attr is not None:
-                f = self._add(_text(attr), "field", assign, sym.id, sym.exported)
-                if f.typed_as is None:
-                    f.typed_as = self._declared_type(assign)
-                f.declared_as = f.declared_as or self._annotated_class(assign)
+        # A field's own assignment declares it before an unpacked one.
+        fields = [(assign.child_by_field_name("left") != attr.parent, assign, attr) for assign, attr in _self_assignments(body)]
+        for unpacked, assign, attr in sorted(fields, key=lambda f: f[0]):
+            if unpacked and _text(attr) not in sym.members:
+                self.out.unpacked.append(f"{sym.id}.{_text(attr)}")
+            f = self._add(_text(attr), "field", assign, sym.id, sym.exported)
+            if unpacked:
+                continue  # the right side is not the field's value
+            if f.typed_as is None:
+                f.typed_as = self._declared_type(assign)
+            f.declared_as = f.declared_as or self._annotated_class(assign)
         for c in body.named_children:
             self.visit(c)
         self._pop()
@@ -847,17 +913,23 @@ def _top_statements(block: Node) -> Iterator[Node]:
             yield stmt
 
 
-def _assignment_targets(left: Optional[Node]) -> Iterator[Node]:
+_UNPACKED = ("pattern_list", "tuple_pattern", "list_pattern", "list", "tuple", "parenthesized_expression", "list_splat_pattern", "splat_pattern")
+
+
+def _unpacked(left: Optional[Node]) -> Iterator[Node]:
+    """Each target of an assignment's left side: `a, (b.c, *d) = …` → a, b.c, d."""
     if left is None:
         return
-    if left.type == "identifier":
+    if left.type in _UNPACKED:
+        for c in left.named_children:
+            yield from _unpacked(c)
+    else:
         yield left
-    elif left.type in ("pattern_list", "tuple_pattern", "list_pattern", "list", "tuple", "parenthesized_expression"):
-        for c in left.named_children:
-            yield from _assignment_targets(c)
-    elif left.type in ("list_splat_pattern", "splat_pattern"):
-        for c in left.named_children:
-            yield from _assignment_targets(c)
+
+
+def _assignment_targets(left: Optional[Node]) -> Iterator[Node]:
+    """The names among them."""
+    return (t for t in _unpacked(left) if t.type == "identifier")
 
 
 def _bound_names(body: Node) -> Iterator[str]:
@@ -881,8 +953,8 @@ def _bound_names(body: Node) -> Iterator[str]:
             stack.extend(node.named_children)
 
 
-def _self_assignments(body: Node) -> Iterator[Node]:
-    """`<first param>.name = …` assignments in the class's methods (any depth inside them)."""
+def _self_assignments(body: Node) -> Iterator[Tuple[Node, Node]]:
+    """Each `<first param>.name = …` in the class's methods (any depth inside them), alone or unpacked: the assignment and the name."""
     for stmt in _top_statements(body):
         t = stmt.child_by_field_name("definition") if stmt.type == "decorated_definition" else stmt
         if t is None or t.type != "function_definition":
@@ -898,12 +970,11 @@ def _self_assignments(body: Node) -> Iterator[Node]:
                 continue
             if node.type in ("function_definition", "class_definition", "lambda"):
                 continue
-            if node.type in ("assignment", "augmented_assignment"):
-                left = node.child_by_field_name("left")
-                if left is not None and left.type == "attribute":
-                    obj = left.child_by_field_name("object")
-                    if obj is not None and obj.type == "identifier" and _text(obj) == first and node.type == "assignment":
-                        yield node
+            if node.type == "assignment":
+                for target in _unpacked(node.child_by_field_name("left")):
+                    obj, attr = target.child_by_field_name("object"), target.child_by_field_name("attribute")
+                    if attr is not None and obj is not None and obj.type == "identifier" and _text(obj) == first:
+                        yield node, attr
             stack.extend(node.named_children)
 
 

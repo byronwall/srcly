@@ -40,6 +40,14 @@ def test_classes_methods_fields_and_self(tmp_path: Path):
                 "    def total(self): return self.count",
                 "    @total.setter",
                 "    def total(self, v): self.count = v",
+                "    def split(self, spare):",
+                "        self.low, (self.high, *self.rest) = Store()",
+                "        self.low.bump()",
+                "        return self.high, self.rest",
+                "",
+                "class Special(Store):",
+                "    def reset(self):",
+                "        self.items, self.own = [], 1",
                 "",
                 "store = Store()",
                 "store.bump()",
@@ -64,6 +72,22 @@ def test_classes_methods_fields_and_self(tmp_path: Path):
     assert ("app/store.py#Store.total", "write", "app/store.py#Store.count", "exact") in r
     assert ("app/store.py#store", "instantiate", "app/store.py#Store", "exact") in r
     assert ("app/store.py", "call", "app/store.py#Store.bump", "typed") in r
+    # An unpacked target is a field too, and the right side is not its value.
+    assert {(k, t.partition("#")[2]) for src, k, t, _r in r if src == "app/store.py#Store.split"} == {
+        ("write", "Store.low"),
+        ("write", "Store.high"),
+        ("write", "Store.rest"),
+        ("read", "Store.low"),
+        ("read", "Store.high"),
+        ("read", "Store.rest"),
+        ("instantiate", "Store"),
+        ("call", "Store.bump"),
+    }
+    assert s["app/store.py#Store.low"].kind == "field" and s["app/store.py#Store.low"].typed_as is None
+    assert ("app/store.py#Store.split", "call", "app/store.py#Store.bump", "name") in r
+    # Where a base has the member, an unpacking writes the inherited one.
+    assert "app/store.py#Special.items" not in s
+    assert {(k, t.partition("#")[2]) for src, k, t, _r in r if src == "app/store.py#Special.reset"} == {("write", "Store.items"), ("write", "Special.own")}
     # Only one `total` symbol for the getter and setter; the decorator names no reference.
     assert sum(1 for sym in s.values() if sym.name == "total") == 1
 
@@ -97,6 +121,13 @@ def test_cross_module_references_through_packages_and_init(tmp_path: Path):
                 "",
                 "class Sub(models.Node):",
                 "    pass",
+                "",
+                "class Key: pass",
+                "class Generic(Node[Key]):",
+                "    def go(self): self.walk()",
+                "class Dotted(models.Node[Key]):",
+                "    def go(self): self.walk()",
+                "class Made(local_import()[Key]): pass",
             ]
         ),
     )
@@ -110,7 +141,57 @@ def test_cross_module_references_through_packages_and_init(tmp_path: Path):
     assert ("pkg/app.py#run", "instantiate", "pkg/models.py#Node", "exact") in r
     assert ("pkg/app.py#local_import", "read", "pkg/models.py#LIMIT", "exact") in r
     assert ("pkg/app.py#Sub", "extends", "pkg/models.py#Node", "exact") in r
-    assert idx.symbols["pkg/app.py#Sub"].bases == ["pkg/models.py#Node"]
+    # `Node[Key]` extends Node, whose members it inherits, and reads Key.
+    for sub in ("Sub", "Generic", "Dotted"):
+        assert idx.symbols[f"pkg/app.py#{sub}"].bases == ["pkg/models.py#Node"]
+    for sub in ("Generic", "Dotted"):
+        assert {(k, t) for s, k, t, _r in r if s == f"pkg/app.py#{sub}"} == {("extends", "pkg/models.py#Node"), ("read", "pkg/app.py#Key")}
+        assert (f"pkg/app.py#{sub}.go", "call", "pkg/models.py#Node.walk", "exact") in r
+    assert {(k, t) for s, k, t, _r in r if s == "pkg/app.py#Made"} == {("call", "pkg/app.py#local_import"), ("read", "pkg/app.py#Key")}
+
+
+def test_a_package_star_re_export_leads_to_the_one_module_that_defines_the_name(tmp_path: Path):
+    write(
+        tmp_path,
+        "pkg/__init__.py",
+        "from .base import *\nfrom .crud import *\nfrom .twin import *\nfrom .listed import *\nfrom .computed import *\nfrom .again import *\n",
+    )
+    write(tmp_path, "pkg/root.py", "class Root:\n    def go(self): pass\n")
+    # Root comes through two modules, one of which imports it back from the package: still one definition.
+    write(tmp_path, "pkg/base.py", "from .root import Root\nclass Twice: pass\nclass _Hidden: pass\n")
+    write(tmp_path, "pkg/crud.py", "from . import Root\nfrom outside import Ext\nclass Crud(Root): pass\ndef make(): return Crud()\n")
+    write(tmp_path, "pkg/twin.py", "class Twice: pass\nclass Ext: pass\n")
+    write(tmp_path, "pkg/listed.py", "__all__ = ['_Shown']\nclass _Shown: pass\nclass Unlisted: pass\n")
+    write(tmp_path, "pkg/computed.py", "__all__ = [n for n in dir()]\nclass Computed: pass\n")
+    write(tmp_path, "pkg/again/__init__.py", "from .deep import *\n")
+    write(tmp_path, "pkg/again/deep.py", "class Deep: pass\n")
+    write(tmp_path, "lib/__init__.py", "from outside import *\nfrom .own import *\n")
+    write(tmp_path, "lib/own.py", "class Own: pass\n")
+    names = ["Root", "Crud", "Deep", "_Shown", "Twice", "Ext", "_Hidden", "Unlisted", "Computed"]
+    write(
+        tmp_path,
+        "use.py",
+        "\n".join(
+            [
+                f"from pkg import {', '.join(names)}",
+                "from lib import Own",
+                "from pkg import make",
+                "def made():\n    x = make()\n    x.go()",
+                *[f"class Sub{n}({n}):\n    def run(self): self.go()" for n in [*names, "Own"]],
+            ]
+        ),
+    )
+    r = refs(build_symbol_index(tmp_path, use_cache=False))
+    # Twice and Ext have two definitions, one of them a library's, and the outside star or the computed list can change what Own and Computed are.
+    assert {(s, t) for s, k, t, _r in r if k == "extends" and s.startswith("use.py")} == {
+        ("use.py#SubRoot", "pkg/root.py#Root"),
+        ("use.py#SubCrud", "pkg/crud.py#Crud"),
+        ("use.py#SubDeep", "pkg/again/deep.py#Deep"),
+        ("use.py#Sub_Shown", "pkg/listed.py#_Shown"),
+    }
+    assert {s for s, k, t, how in r if t == "pkg/root.py#Root.go" and how == "exact"} == {"use.py#SubRoot.run", "use.py#SubCrud.run"}
+    # `x` is what make returns: `x.go()` is no use of make.
+    assert {(k, t, how) for s, k, t, how in r if s == "use.py#made"} == {("call", "pkg/crud.py#make", "exact"), ("call", "pkg/root.py#Root.go", "name")}
 
 
 def test_scoping_globals_decorators_and_name_only_members(tmp_path: Path):
