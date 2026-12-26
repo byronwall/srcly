@@ -216,7 +216,7 @@ def test_a_package_star_re_export_leads_to_the_one_module_that_defines_the_name(
 
 def test_a_call_on_a_functions_result_uses_the_class_its_return_annotation_names(tmp_path: Path):
     write(tmp_path, "pkg/__init__.py", "from .makers import *\n")
-    write(tmp_path, "pkg/makers.py", "from typing import Optional\nclass Store:\n    def save(self): pass\ndef make() -> Optional['Store']: pass\n")
+    write(tmp_path, "pkg/makers.py", "from typing import Optional\nclass Store:\n    mate: 'Store'\n    def save(self): pass\n    def join(self): pass\ndef make() -> Optional['Store']: pass\n")
     # The `drop` that a guess by name would find.
     write(tmp_path, "far.py", "class Far:\n    def drop(self): pass\n")
     bodies = {
@@ -226,6 +226,8 @@ def test_a_call_on_a_functions_result_uses_the_class_its_return_annotation_names
         "added": "x = a\n    x += make()",
         "looped": "for x in a: pass\n    x = make()",
         "either": "x = a.b()\n    if a: x = make()",
+        "opened": "x = make()\n    with a as x: pass",
+        "walrus": "if (x := a): pass\n    x = make()",
         "bare": "x = unsaid()",
         "awaitable": "x = later()",
         "wrapped": "x = changed()",
@@ -237,8 +239,9 @@ def test_a_call_on_a_functions_result_uses_the_class_its_return_annotation_names
         "use.py",
         "\n".join(
             [
-                "import functools",
+                "import functools, far",
                 "from pkg import make, Store",
+                "def quoted(a: 'far.Far'): pass",
                 "def unsaid(): return Store()",
                 "async def later() -> Store: pass",
                 "def deco(fn): pass",
@@ -248,13 +251,16 @@ def test_a_call_on_a_functions_result_uses_the_class_its_return_annotation_names
                 "def overloaded(a: str) -> str: pass",
                 "@functools.lru_cache(maxsize=1)",
                 "def kept() -> Store: pass",
-                *[f"def {name}(a):\n    {body}\n    x.save()\n    x.drop()\n    x.name = 1" for name, body in bodies.items()],
+                *[f"def {name}(a):\n    {body}\n    x.save()\n    x.drop()\n    x.name = 1\n    x.mate.join()" for name, body in bodies.items()],
             ]
         ),
     )
     r = refs(build_symbol_index(tmp_path, use_cache=False))
-    assert {(s, k, how) for s, k, t, how in r if t == "pkg/makers.py#Store.save"} == {(f"use.py#{name}", "call", "typed") for name in ("once", "maybe", "cached")}
-    assert {(k, t, how) for s, k, t, how in r if s in {f"use.py#{name}" for name in bodies} and not t.endswith(".save")} == {
+    for member in ("save", "join"):  # `join` is called on x.mate, a Store too
+        typed = {(s, k) for s, k, t, how in r if t == f"pkg/makers.py#Store.{member}" and how == "typed"}
+        assert typed == {(f"use.py#{name}", "call") for name in ("once", "maybe", "cached")}
+    assert ("use.py#quoted", "type", "far.py#Far", "exact") in r
+    assert {(k, t, how) for s, k, t, how in r if s in {f"use.py#{name}" for name in bodies} and not t.endswith((".save", ".mate", ".join"))} == {
         ("call", t, "exact") for t in ("pkg/makers.py#make", "use.py#unsaid", "use.py#later", "use.py#changed", "use.py#overloaded", "use.py#kept")
     }
 

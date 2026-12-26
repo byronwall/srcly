@@ -913,8 +913,7 @@ class PyFileExtractor:
             elif t == "as_pattern":
                 alias = node.child_by_field_name("alias")
                 if alias is not None:
-                    for target in _assignment_targets(alias):
-                        bind(_text(target), None)
+                    scope.mixed.update(_text(target) for c in alias.named_children for target in _assignment_targets(c))
             elif t == "named_expression":
                 name = node.child_by_field_name("name")
                 if name is not None:
