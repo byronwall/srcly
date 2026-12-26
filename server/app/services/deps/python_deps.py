@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -114,6 +115,12 @@ class PyModuleIndex:
 
     def resolve(self, dotted: str) -> Optional[Path]:
         return self.by_name.get(dotted)
+
+    def beside(self, folder: Path, files: List[Path]) -> "PyModuleIndex":
+        """The index as a script with no module name sees it: its own folder is first on ``sys.path``."""
+        own = copy.copy(self)
+        own.by_name = {**self.by_name, **{n: f for f in files if (n := module_name(f, folder))}}
+        return own
 
     def resolve_prefix(self, dotted: str) -> Optional[Path]:
         """Longest existing module that is a prefix of `dotted` (for `import a.b.c`)."""
@@ -252,12 +259,16 @@ def build_py_edges(root: Path, files: List[Path]) -> Tuple[List[DepEdge], Dict[s
 
     stdlib = getattr(sys, "stdlib_module_names", frozenset())
     edges: List[DepEdge] = []
+    scripts: Dict[Path, PyModuleIndex] = {}  # folder → what a script with no module name in it can import
     for f, info in infos.items():
+        mods = index
+        if f not in index.name_of:
+            mods = scripts.get(f.parent) or scripts.setdefault(f.parent, index.beside(f.parent, files))
         bindings: Dict[str, ImportBinding] = {}
         ns_module: Dict[str, str] = {}  # namespace binding → dotted module name
         for imp in info.imports:
             if not imp.is_from:
-                target = index.resolve_prefix(imp.module)
+                target = mods.resolve_prefix(imp.module)
                 if target is None:
                     if imp.module:
                         edges.append(DepEdge(source=f, line=imp.line, spec=imp.module, lazy=imp.lazy, target=_external(imp.module, stdlib), type_only=imp.type_only))
@@ -268,7 +279,7 @@ def build_py_edges(root: Path, files: List[Path]) -> Tuple[List[DepEdge], Dict[s
                     # `import a.b.c` binds `a`; `import a.b.c as x` binds x to a.b.c.
                     local = imp.local or imp.module.split(".")[0]
                     dotted = imp.module if imp.local else imp.module.split(".")[0]
-                    bound = index.resolve(dotted) or target
+                    bound = mods.resolve(dotted) or target
                     bindings[local] = ImportBinding(line=imp.line, spec=imp.module, target_file=bound, target_symbol=None, display=imp.module, type_only=imp.type_only, namespace=True)
                     ns_module[local] = dotted
                     if bound != target and not imp.local:
@@ -278,10 +289,10 @@ def build_py_edges(root: Path, files: List[Path]) -> Tuple[List[DepEdge], Dict[s
                     edges.append(DepEdge(source=f, line=imp.line, spec=imp.module, lazy=imp.lazy, target=target, type_only=imp.type_only))
                 continue
 
-            base = index.resolve(imp.module)
+            base = mods.resolve(imp.module)
             if base is None:
                 if imp.module and not imp.module.startswith("."):
-                    hits = [(n, l, index.resolve(f"{imp.module}.{n}")) for n, l in imp.names]
+                    hits = [(n, l, mods.resolve(f"{imp.module}.{n}")) for n, l in imp.names]
                     hits = [h for h in hits if h[2] is not None]
                     if hits:
                         for n, l, h in hits:
@@ -293,7 +304,7 @@ def build_py_edges(root: Path, files: List[Path]) -> Tuple[List[DepEdge], Dict[s
                             else:
                                 edges.append(DepEdge(source=f, line=imp.line, spec=imp.module, lazy=imp.lazy, target=h, type_only=imp.type_only))
                         continue
-                    if index.resolve_prefix(imp.module) is None:
+                    if mods.resolve_prefix(imp.module) is None:
                         edges.append(
                             DepEdge(source=f, line=imp.line, spec=imp.module, lazy=imp.lazy, target=_external(imp.module, stdlib), symbols=[n for n, _ in imp.names], type_only=imp.type_only)
                         )
@@ -303,7 +314,7 @@ def build_py_edges(root: Path, files: List[Path]) -> Tuple[List[DepEdge], Dict[s
                     edges.append(DepEdge(source=f, line=imp.line, spec=imp.module, lazy=imp.lazy, target=base, symbols=["*"] if imp.star else [], type_only=imp.type_only))
                 continue
             for name, local in imp.names:
-                sub = index.resolve(f"{imp.module}.{name}")
+                sub = mods.resolve(f"{imp.module}.{name}")
                 if sub is not None:
                     t, t_sym, barrel_flag, is_ns = sub, None, False, True
                     ns_module_name = f"{imp.module}.{name}"
@@ -339,7 +350,7 @@ def build_py_edges(root: Path, files: List[Path]) -> Tuple[List[DepEdge], Dict[s
                     k = 0
                     file_k = b.target_file
                     for i in range(len(parts), 0, -1):
-                        hit = index.resolve(".".join([mod, *parts[:i]])) if mod else None
+                        hit = mods.resolve(".".join([mod, *parts[:i]])) if mod else None
                         if hit is not None:
                             k, file_k = i, hit
                             break

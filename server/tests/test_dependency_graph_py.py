@@ -108,9 +108,12 @@ def test_namespace_packages_and_flat_scripts(tmp_path: Path):
 
 def test_a_file_with_no_module_name_is_read(tmp_path: Path):
     write(tmp_path, "pkg/m.py", "def f(): ...\n")
-    write(tmp_path, "my-scripts/run-it.py", "from pkg.m import f\n")  # no dotted name: nothing can import it
+    # No dotted name: nothing can import it. Its own folder is first on sys.path when it runs.
+    write(tmp_path, "my-scripts/run-it.py", "from pkg.m import f\nimport helper\nfrom lib.util import g\n")
+    write(tmp_path, "my-scripts/helper.py")
+    write(tmp_path, "my-scripts/lib/util.py", "def g(): ...\n")
     g = build_dependency_graph(tmp_path, use_cache=False)
-    assert ("my-scripts/run-it.py", "pkg/m.py") in edge_map(g)
+    assert {t for s, t in edge_map(g) if s == "my-scripts/run-it.py"} == {"pkg/m.py", "my-scripts/helper.py", "my-scripts/lib/util.py"}
     assert not next(n for n in g.nodes if n.id == "my-scripts/run-it.py").unread
 
 
