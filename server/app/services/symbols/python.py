@@ -43,6 +43,8 @@ class _Scope:
     globals: Set[str] = field(default_factory=set)
     # In a method: the parameter that stands for the instance or the class.
     receiver_param: Optional[str] = None
+    # Every name the function binds that `locals` can lack, known before its nested functions are read: they run after it.
+    hides: Set[str] = field(default_factory=set)
 
 
 class PyProgram:
@@ -174,7 +176,7 @@ class PyFileExtractor:
                 return s.class_id
             if s.is_class and s is not self.scope:
                 continue  # a method does not see its class body's names
-            if name in s.locals or name in s.named or name in s.bindings or name in s.globals:
+            if name in s.locals or name in s.named or name in s.hides:
                 return None
         return None
 
@@ -458,6 +460,7 @@ class PyFileExtractor:
                     self.scope.locals[name] = None
             body = n.child_by_field_name("body")
             if body is not None:
+                self.scope.hides.update(_bound_names(body))
                 self.visit(body)
             self._pop()
             return
@@ -687,6 +690,7 @@ class PyFileExtractor:
         body = n.child_by_field_name("body")
         if body is not None:
             self._collect_locals(body, scope)
+            scope.hides.update(_bound_names(body))
             self._predeclare_nested(body, scope)
             for c in body.named_children:
                 self.visit(c)
@@ -854,6 +858,27 @@ def _assignment_targets(left: Optional[Node]) -> Iterator[Node]:
     elif left.type in ("list_splat_pattern", "splat_pattern"):
         for c in left.named_children:
             yield from _assignment_targets(c)
+
+
+def _bound_names(body: Node) -> Iterator[str]:
+    """Names a function or lambda binds by an import, a nested definition, a ``global`` or a comprehension, outside nested functions."""
+    stack = [body]
+    while stack:
+        node = stack.pop()
+        t = node.type
+        if t in ("function_definition", "class_definition"):
+            yield _text(node.child_by_field_name("name"))
+        elif t in ("import_statement", "import_from_statement"):
+            for name in node.children_by_field_name("name"):
+                yield _text(name.child_by_field_name("alias")) if name.type == "aliased_import" else _text(name).partition(".")[0]
+        elif t == "global_statement":
+            yield from (_text(c) for c in node.named_children)
+        elif t != "lambda":
+            if t == "for_in_clause":
+                yield from (_text(target) for target in _assignment_targets(node.child_by_field_name("left")))
+            elif t == "named_expression":
+                yield _text(node.child_by_field_name("name"))
+            stack.extend(node.named_children)
 
 
 def _self_assignments(body: Node) -> Iterator[Node]:
