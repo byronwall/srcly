@@ -137,6 +137,7 @@ def load_or_scan(root: Path, fingerprint: str, *, refresh: bool = False, verbose
         fingerprint,
         cache.pack(raw),
         files_total=int(data.get("metrics", {}).get("file_count") or 0),
+        files_failed=int(data.get("metrics", {}).get("analysis_failed_count") or 0),
         scan_seconds=scan_seconds,
     )
     return data, None, scanned_at, scan_seconds

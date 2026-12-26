@@ -9,8 +9,10 @@ from fastapi.testclient import TestClient
 
 from app.main import app
 from app.models import Metrics, Node
-from app.services import cache, scan_jobs
+from app.services import cache, reporting, scan_jobs
 from app.services.cache import AnalysisCache, fingerprint, pack
+from app.services.compare import snapshots
+from app.services.compare.git_refs import ResolvedRef
 from app.services.scan_jobs import ScanJobManager
 from tree_helpers import serialize_tree
 
@@ -248,6 +250,24 @@ def test_second_start_is_served_from_cache(counting_scan, repo: Path) -> None:
     assert snapshot["cached_at"] == pytest.approx(time.time(), abs=60)
     assert (snapshot["files_total"], snapshot["files_failed"]) == (2, 1)
     assert second.result_json() == first.result_json()
+
+
+@pytest.mark.parametrize("save", ["cli", "compare"])
+def test_a_scan_saved_outside_the_app_keeps_its_failed_files(repo: Path, monkeypatch, save: str) -> None:
+    def scan(root_path, **_kwargs):
+        return serialize_tree(Node(name="root", type="folder", path=str(root_path),
+                                   metrics=Metrics(file_count=2, analysis_failed_count=1), children=[]))
+
+    monkeypatch.setattr(scan_jobs.analysis, "scan_codebase_json", scan)
+    monkeypatch.setattr(scan_jobs, "manager", ScanJobManager())
+    if save == "cli":
+        reporting.load_or_scan(repo, fingerprint(repo))
+    else:
+        monkeypatch.setattr(snapshots, "_with_checks", lambda tree, *_args, **_kwargs: tree)
+        snapshots._load_worktree(repo, ResolvedRef(ref="WORKTREE", sha=None, label="working tree"), cancel=None, observer=None, force=True)
+    snapshot = scan_jobs.manager.start(repo).snapshot()
+    assert snapshot["cached"] is True
+    assert (snapshot["files_total"], snapshot["files_failed"]) == (2, 1)
 
 
 def test_force_and_file_changes_trigger_a_rescan(counting_scan, repo: Path) -> None:
