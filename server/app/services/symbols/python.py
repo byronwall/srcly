@@ -341,9 +341,20 @@ class PyFileExtractor:
         return self.resolve_name(name) if name else None
 
     def _annotated_class(self, assignment: Node) -> Optional[str]:
-        """The class a field's annotation names, as a symbol id; `Optional[Item]` and `Item | None` name Item."""
-        name = _type_name(_without_none(assignment.child_by_field_name("type")))
-        return self.resolve_name(name) if name else None
+        """The class a field's annotation names, as a symbol id; `Optional[Item]`, `Item | None` and `models.Item` name Item."""
+        node = _without_none(assignment.child_by_field_name("type"))
+        name = _type_name(node)
+        if name is not None or node is None:
+            return self.resolve_name(name) if name else None
+        chain = self._chain(node.named_children[0] if node.type == "type" else node)
+        if chain is None or len(chain) < 2 or chain[0].type != "identifier":
+            return None
+        head, *between, last = (_text(c) for c in chain)
+        module = self._lookup(head)[2]
+        if module is None or module.symbol is not None:
+            return None
+        found = self.program.bind_from(".".join([module.dotted, *between]), last)
+        return self._binding_id(found) if found is not None else None
 
     def _bind_import(self, stmt: Node, scope: _Scope) -> None:
         if stmt.type == "import_statement":
