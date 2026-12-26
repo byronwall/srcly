@@ -339,7 +339,7 @@ def test_a_tsconfig_a_script_gives_to_tsc_is_checked_too(tmp_path: Path) -> None
     _write(root / "package.json", json.dumps({"scripts": {
         "typecheck": "tsc -p tsconfig.json && node_modules/.bin/tsc --project=tsconfig.site.json --noEmit",
         "build": "tsc -p tsconfig.build.json", "gone": "tsc -p tsconfig.gone.json", "other": "mytsc -p tsconfig.unused.json", "w": "tsc -b web",
-        **{n: f"tsc -p tsconfig.{n}.json" for n in ("strict", "out", "same", "tests", "types", "two", "more", "other")}}}))
+        **{n: f"tsc -p tsconfig.{n}.json" for n in ("strict", "out", "same", "tests", "types", "two", "more", "apart")}}}))
     _write(root / "tsconfig.json", '{ "extends": "./tsconfig.base.json", "include": ["src"], "exclude": ["src/x.ts"] }')
     _write(root / "tsconfig.base.json", '{ "compilerOptions": { "target": "es2022" } }')
     _write(root / "tsconfig.site.json", '{ "files": ["site/a.ts"] }')
@@ -353,11 +353,11 @@ def test_a_tsconfig_a_script_gives_to_tsc_is_checked_too(tmp_path: Path) -> None
     _write(root / "tsconfig.types.json", '{ "extends": "./tsconfig.json", "compilerOptions": { "declaration": true } }')  # reports TS4023
     _write(root / "tsconfig.two.json", '{ "extends": ["./tsconfig.json", "./strict.json"] }')
     _write(root / "tsconfig.more.json", '{ "extends": "./tsconfig.json", "include": ["src", "test"] }')
-    _write(root / "tsconfig.other.json", '{ "extends": "./tsconfig.base.json" }')  # its base is not a config that is run
+    _write(root / "tsconfig.apart.json", '{ "extends": "./tsconfig.base.json" }')  # its base is not a config that is run
     _write(root / "web" / "tsconfig.json", "{}")
     assert [p.relative_to(root).as_posix() for p in typescript.tsconfigs(root, root)] == [
         "tsconfig.json", "web/tsconfig.json", "tsconfig.site.json", "tsconfig.strict.json", "tsconfig.tests.json", "tsconfig.types.json", "tsconfig.two.json",
-        "tsconfig.more.json", "tsconfig.other.json"]
+        "tsconfig.more.json", "tsconfig.apart.json"]
 
 
 def test_a_skipped_tsc_that_checks_javascript_covers_it(tmp_path: Path) -> None:
