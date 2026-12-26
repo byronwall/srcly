@@ -19,7 +19,8 @@ import { checkGeneration, requireTypescript, type EngineSession } from "../sessi
  * - idempotent: a cleanup verb (`normalize`, `dedupe`, `clamp`, ...) whose first
  *   parameter's type is its return type.
  * - parser: a `string` first parameter that it splits or matches, and a return
- *   that is not only a string.
+ *   that is not only a string; or a loop that tests its characters by index in
+ *   three or more places, and an object or array return.
  *
  * A function has at most one shape, in that order; a round-trip pair is one
  * target. Only shaped functions are walked for effects: a target has no
@@ -337,6 +338,11 @@ const CLEANUP_VERBS = new Set([
 const SPLITS = new Set(["split", "match", "matchAll"]);
 /** String methods that cut a piece of their receiver: still text, a parse only when a decoder reads it (`Number(text.slice(0, 2))`). */
 const SLICES = new Set(["slice", "substring", "substr", "at", "charAt"]);
+/** String methods that read one character at an index. */
+const CHARACTER_READS = new Set(["charAt", "charCodeAt", "codePointAt", "at"]);
+const COMPARISONS = new Set(["===", "!==", "==", "!=", "<", "<=", ">", ">="]);
+/** Character tests in a loop that make it a scanner. One or two are a search for a delimiter. */
+const SCAN_TESTS = 3;
 /** Calls that decode text into a value. */
 const DECODERS = new Set(["Number", "parseInt", "parseFloat", "BigInt", "JSON.parse", "Date.parse", "Number.parseInt", "Number.parseFloat"]);
 /** String methods that pass their receiver on, cleaned (`text.trim().split(...)`). */
@@ -408,7 +414,7 @@ function inverseTypes(ts: typeof TypeScript, checker: TypeScript.TypeChecker, de
   return spread ? { evidence: `\`${decoder.name}\`: ${a} → ${b}; \`${encoder.name}\` takes ${b}'s fields (${fields.join(", ")}) → ${a}`, args: fields.map((f) => `p.${f}`) } : null;
 }
 
-/** How a parser splits or matches its `string` first parameter, or null. */
+/** How a parser splits, matches or scans its `string` first parameter, or null. */
 function parserEvidence(ts: typeof TypeScript, checker: TypeScript.TypeChecker, fn: Fn): string | null {
   const first = fn.params[0];
   if (!first || !(checker.getNonNullableType(first.type).flags & ts.TypeFlags.String)) return null;
@@ -469,8 +475,46 @@ function parserEvidence(ts: typeof TypeScript, checker: TypeScript.TypeChecker, 
     }
     ts.forEachChild(node, visit);
   };
-  if ((fn.node as TypeScript.FunctionLikeDeclarationBase).body) visit((fn.node as TypeScript.FunctionLikeDeclarationBase).body!);
-  return found;
+  if (!body) return null;
+  visit(body);
+  // A position, a distance or a score is a search, not a parse.
+  if (found || !structured(ts, checker, ret)) return found;
+  const at = characterTests(ts, checker, body, rooted);
+  return at.length >= SCAN_TESTS ? `reads \`${first.name}\` by index at line ${source.getLineAndCharacterOfPosition(at[0]!.getStart(source)).line + 1}` : null;
+}
+
+/**
+ * The places in a loop that test a character read from the input by a moving
+ * index (`text[i]`, `text.charCodeAt(i + 1)`, or a variable that holds one): a
+ * comparison, a `case`, or an argument of a call that answers yes or no.
+ */
+function characterTests(ts: typeof TypeScript, checker: TypeScript.TypeChecker, body: TypeScript.Node, rooted: (expression: TypeScript.Expression) => boolean): TypeScript.Node[] {
+  const held = new Set<TypeScript.Symbol>();
+  const moving = (index: TypeScript.Expression | undefined) => !!index && !ts.isNumericLiteral(index) && !(ts.isPrefixUnaryExpression(index) && ts.isNumericLiteral(index.operand));
+  const read = (expression: TypeScript.Expression): boolean => {
+    const node = skipParens(ts, expression);
+    if (ts.isIdentifier(node)) {
+      const symbol = safeSymbol(checker, node);
+      return !!symbol && held.has(symbol);
+    }
+    if (ts.isElementAccessExpression(node)) return rooted(node.expression) && moving(node.argumentExpression);
+    return ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && CHARACTER_READS.has(node.expression.name.text) && rooted(node.expression.expression) && moving(node.arguments[0]);
+  };
+  const out: TypeScript.Node[] = [];
+  const visit = (node: TypeScript.Node, loop: boolean): void => {
+    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer && read(node.initializer)) {
+      const symbol = safeSymbol(checker, node.name);
+      if (symbol) held.add(symbol);
+    }
+    if (loop) {
+      if (ts.isBinaryExpression(node) && COMPARISONS.has(ts.tokenToString(node.operatorToken.kind) ?? "") && (read(node.left) || read(node.right))) out.push(node);
+      if (ts.isCaseClause(node) && read(node.parent.parent.expression)) out.push(node);
+      if (ts.isCallExpression(node) && node.arguments.some(read) && checker.getTypeAtLocation(node).flags & ts.TypeFlags.BooleanLike) out.push(node);
+    }
+    ts.forEachChild(node, (child) => visit(child, loop || ts.isIterationStatement(node, false)));
+  };
+  visit(body, false);
+  return out;
 }
 
 /** `normalizeTitle` → [`normalize`, `title`]; `strip_optional` → [`strip`, `optional`]. */
