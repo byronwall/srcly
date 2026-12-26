@@ -2162,8 +2162,8 @@ class BodyWalker:
             return element
         base = self.expr(node.value)
         # A constant key picks what is read; it is not part of the value.
-        # `Literal["a", "b"]` reads nothing: the type is made of its constants.
-        picks = isinstance(node.slice, ast.Constant) or (only_constants(node.slice) and dotted not in LITERAL_TYPES)
+        # `Literal["a", "b"]` and `Literal["a"]` read nothing: the type is made of its constants.
+        picks = only_constants(node.slice) and dotted not in LITERAL_TYPES
         index = None if picks else self.expr(node.slice)
         if isinstance(node.slice, ast.Constant) and isinstance(node.slice.value, (str, int)):
             metadata = {"indexKind": "string-literal" if isinstance(node.slice.value, str) else "numeric-literal", "indexValue": str(node.slice.value)}

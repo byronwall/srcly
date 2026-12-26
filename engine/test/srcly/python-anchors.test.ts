@@ -302,6 +302,7 @@ describe.skipIf(!python.python)(`Python anchors by name (${python.reason})`, () 
     expect(origins("rows[i]")).toEqual(["i", "rows"]);
     expect(origins("rows[i:-1]")).toEqual(["1", "i", "rows"]);
     expect(origins('Literal["on", "off"]')).toEqual(['"off"', '"on"']);
+    expect(origins('Literal["forward"]')).toEqual(['"forward"']);
   });
 
   it("begins a value at a call into code outside the program, walking upstream", () => {
