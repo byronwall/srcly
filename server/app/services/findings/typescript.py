@@ -13,7 +13,7 @@ import os
 import re
 import subprocess
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 from app.services.findings.model import Finding, rel_label
 from app.services.findings.tools import SkippedTool, Tool, ToolFailed, find_up, find_within, first_line, run_process, timeout_for
@@ -95,24 +95,62 @@ def script_configs(folder: Path) -> list[Path]:
     return out
 
 
-def _adds_no_file(config: Path, listed: list[Path]) -> bool:
-    """Whether ``config`` extends a listed config of its folder and picks no files itself (``tsconfig.build.json``):
-    every file it checks is already checked."""
+def _setting(config: Path, pick: Callable[[dict[str, Any]], Any], depth: int = 0) -> Any:
+    """What ``pick`` finds in ``config``, else through its relative ``extends``; None when neither has it or a file cannot be read."""
+    try:
+        data = read_jsonc(config)
+    except (OSError, ValueError):
+        return None
+    if (found := pick(data)) is not None:
+        return found
+    bases = data.get("extends")
+    # A later base wins over an earlier one.
+    for base in reversed(bases if isinstance(bases, list) else [bases]):
+        if isinstance(base, str) and base.startswith(".") and depth < 8:
+            target = (config.parent / base).resolve()
+            found = _setting(target if target.is_file() else Path(f"{target}.json"), pick, depth + 1)
+            if found is not None:
+                return found
+    return None
+
+
+def _options(data: dict[str, Any]) -> dict[str, Any]:
+    options = data.get("compilerOptions")
+    return options if isinstance(options, dict) else {}
+
+
+# Options that change what tsc writes and not what it reports. ``declaration``, ``composite`` and ``rootDir`` are not here:
+# each makes tsc report more (TS4023, TS6307, TS6059).
+_OUTPUT_OPTIONS = frozenset({
+    "noEmit", "noEmitOnError", "outDir", "declarationDir", "declarationMap", "emitDeclarationOnly", "sourceMap", "inlineSourceMap",
+    "inlineSources", "removeComments", "incremental", "tsBuildInfoFile"})
+
+
+def _checks_nothing_new(config: Path, listed: list[Path]) -> bool:
+    """Whether ``config`` only extends a listed config of its folder (``tsconfig.build.json``), adds no file and checks none
+    of them differently (#1231)."""
     try:
         data = read_jsonc(config)
     except (OSError, ValueError):
         return False
     bases = data.get("extends")
     bases = bases if isinstance(bases, list) else [bases]
-    return "files" not in data and "include" not in data and any(
-        isinstance(b, str) and b.startswith(".") and base.parent == config.parent and (config.parent / b).resolve() in (base, base.with_suffix(""))
-        for b in bases for base in listed)
+    if "files" in data or "include" in data or len(bases) != 1 or not isinstance(bases[0], str) or not bases[0].startswith("."):
+        return False
+    target = (config.parent / bases[0]).resolve()
+    base = next((b for b in listed if b.parent == config.parent and target in (b, b.with_suffix(""))), None)
+    if base is None:
+        return False
+    # Its own ``exclude`` replaces the base's: an entry it leaves out adds files.
+    if "exclude" in data and not set(_setting(base, lambda d: d.get("exclude")) or ()) <= set(data["exclude"] or ()):
+        return False
+    return all(o in _OUTPUT_OPTIONS or v == _setting(base, lambda d: _options(d).get(o)) for o, v in _options(data).items())
 
 
 def tsconfigs(root: Path, stop: Optional[Path]) -> list[Path]:
     """
     tsconfig.json files under ``root`` or, failing that, the nearest above it; solutions expanded. Then the other
-    configs their packages' scripts give to tsc (``tsc -p tsconfig.site.json``), when they can add files (#1042).
+    configs their packages' scripts give to tsc (``tsc -p tsconfig.site.json``), when they can add files (#1042) or check them differently (#1231).
     """
     found = find_within(root, frozenset({"tsconfig.json"}))
     if not found:
@@ -127,29 +165,14 @@ def tsconfigs(root: Path, stop: Optional[Path]) -> list[Path]:
     folders = dict.fromkeys([*(c.parent for c in found), *(p.parent for p in find_within(root, frozenset({"package.json"})))])
     named = [p for folder in folders for config in script_configs(folder) for p in expand_solution(config)]
     for project in named:
-        if project not in out and (stop is None or stop.resolve() in project.parents) and not _adds_no_file(project, out):
+        if project not in out and (stop is None or stop.resolve() in project.parents) and not _checks_nothing_new(project, out):
             out.append(project)
     return out
 
 
-def checks_js(config: Path, depth: int = 0) -> bool:
+def checks_js(config: Path) -> bool:
     """Whether ``config`` turns ``checkJs`` on, itself or through a relative ``extends``; False when it cannot be read."""
-    try:
-        data = read_jsonc(config)
-    except (OSError, ValueError):
-        return False
-    options = data.get("compilerOptions")
-    if isinstance(options, dict) and "checkJs" in options:
-        return options["checkJs"] is True
-    bases = data.get("extends")
-    # A later base wins over an earlier one.
-    for base in reversed(bases if isinstance(bases, list) else [bases]):
-        if isinstance(base, str) and base.startswith(".") and depth < 8:
-            target = (config.parent / base).resolve()
-            target = target if target.is_file() else Path(f"{target}.json")
-            if checks_js(target, depth + 1):
-                return True
-    return False
+    return _setting(config, lambda d: _options(d).get("checkJs")) is True
 
 
 def tsc_extensions(config: Path) -> tuple[str, ...]:
