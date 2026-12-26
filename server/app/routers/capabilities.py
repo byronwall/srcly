@@ -67,7 +67,7 @@ def _tree_key(root: Path) -> Optional[Tuple[str, ...]]:
     try:
         head = subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD"], capture_output=True, text=True, timeout=10).stdout.strip()
         status = subprocess.run(
-            ["git", "-C", str(root), "status", "--porcelain", "-z", "--untracked-files=all", "--ignore-submodules=all"],
+            ["git", "-C", str(root), "--no-optional-locks", "status", "--porcelain", "-z", "--untracked-files=all", "--ignore-submodules=all"],
             capture_output=True,
             text=True,
             timeout=30,

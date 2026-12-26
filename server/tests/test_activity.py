@@ -167,6 +167,14 @@ def test_dirty_tree_is_a_note_not_na(repo: Path) -> None:
     assert result.ok and result.note == "1 file has uncommitted changes, not counted"
 
 
+def test_reading_activity_leaves_the_git_index_alone(repo: Path) -> None:
+    """The saved findings stamp the index: a page that rewrites it makes the next scan run every check again."""
+    os.utime(repo / "src/stable.py", (1, 1))
+    index = (repo / ".git/index").stat().st_mtime_ns
+    assert activity.collect(repo).note == ""
+    assert (repo / ".git/index").stat().st_mtime_ns == index
+
+
 def test_log_timeout_is_na(repo: Path, monkeypatch) -> None:
     real = activity.run_git
 
