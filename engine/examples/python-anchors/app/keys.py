@@ -23,3 +23,6 @@ def chosen(rows, i: int) -> object:
 
 def windowed(rows, i: int) -> object:
     return rows[i:-1]
+
+
+Forward = Literal["forward"]

@@ -150,6 +150,8 @@ ts:global#process.stdin (origin)
   yieldsFirstFunction: true
 py:asyncio.tasks#gather (passes-through)
   rowFlow: {"passes":"*"}
+py:asyncio.tasks#wait_for (passes-through)
+  rowFlow: {"passes":[0]}
 py:rest_framework.serializers#BaseSerializer.is_valid (passes-through)
   rowFlow: {"passes":"*"}
 py:rest_framework.serializers#Serializer.is_valid (passes-through)

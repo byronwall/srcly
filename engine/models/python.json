@@ -982,6 +982,16 @@
     },
     {
       "language": "py",
+      "module": "asyncio.tasks",
+      "name": "wait_for",
+      "model": "passes-through",
+      "flows": [
+        "Argument[0] -> ReturnValue"
+      ],
+      "note": "returns the result of the awaitable it is given"
+    },
+    {
+      "language": "py",
       "module": "flask",
       "name": "request.*",
       "model": "passes-through",

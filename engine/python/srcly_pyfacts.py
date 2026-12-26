@@ -67,15 +67,25 @@ ROLE_ELEMENTS: dict[str, tuple[str, dict[str, Any]]] = {
 }
 
 
+# A `passes-through` row's note, its key, and the arguments whose value reaches the result (None: every one).
+PassesThrough = tuple[str, str, "set[int] | None"]
+
+
+def passed_arguments(flows: list[str]) -> set[int] | None:
+    """`Argument[0] -> ReturnValue`: only argument 0 reaches the result. `Argument[0..] -> ReturnValue`: every argument does."""
+    named = [found.group(1) for flow in flows if (found := re.fullmatch(r"Argument\[(\d+(?:\.\.)?)\] -> ReturnValue", flow))]
+    return None if not named or any(item.endswith("..") for item in named) else {int(item) for item in named}
+
+
 class LibraryModels:
     """Python's library model rows, found by fullname: an exact row first, then the longest prefix."""
 
     def __init__(self) -> None:
         self.exact: dict[str, tuple[str, Recognition]] = {}
         self.prefixes: list[tuple[str, str, Recognition]] = []
-        # `passes-through` rows: library code whose result derives from its receiver and arguments, by fullname (or prefix): its note and row key.
-        self.through: dict[str, tuple[str, str]] = {}
-        self.through_prefixes: list[tuple[str, tuple[str, str]]] = []
+        # `passes-through` rows: library code whose result derives from its receiver and arguments, by fullname (or prefix): its note, its row key and the arguments that reach the result.
+        self.through: dict[str, PassesThrough] = {}
+        self.through_prefixes: list[tuple[str, PassesThrough]] = []
 
     def load(self, files: list[Path]) -> None:
         for file in files:
@@ -85,7 +95,7 @@ class LibraryModels:
                 path = row.get("name") or row.get("member")
                 key = f"{row['module']}.{path}"
                 if row.get("model") == "passes-through":
-                    note = (row.get("note") or "its result derives from what it is given", f"{row['module']}#{path}")
+                    note = (row.get("note") or "its result derives from what it is given", f"{row['module']}#{path}", passed_arguments(row.get("flows", [])))
                     if key.endswith("*"):
                         self.through_prefixes.append((key[:-1], note))
                     else:
@@ -117,8 +127,8 @@ class LibraryModels:
         """A read that is an origin: `os.environ`, `sys.argv`, Flask's `request`."""
         return self.find(name, ("origin",))
 
-    def passes(self, name: str | None) -> tuple[str, str] | None:
-        """The note and key of a `passes-through` row: `asyncio.gather`, Flask's `request.args.get`."""
+    def passes(self, name: str | None) -> PassesThrough | None:
+        """The note, key and passed arguments of a `passes-through` row: `asyncio.gather`, Flask's `request.args.get`."""
         if not name:
             return None
         return self.through.get(name) or next((note for prefix, note in self.through_prefixes if name.startswith(prefix)), None)
@@ -146,6 +156,8 @@ WRAPPER_DECORATORS = {
     "contextlib.contextmanager", "contextlib.asynccontextmanager", "dataclasses.dataclass",
 }
 MODEL_BASES = {"BaseModel", "pydantic.BaseModel", "pydantic.main.BaseModel", "SQLModel", "TypedDict", "NamedTuple"}
+# Methods of a built-in type or a standard container protocol, by mypy's names: the language's own.
+LANGUAGE_OWN = ("builtins.", "typing.", "collections.abc.", "_collections_abc.")
 # A settings model reads each of its fields from the environment (pydantic-settings).
 LITERAL_TYPES = {"typing.Literal", "typing_extensions.Literal"}
 SETTINGS_BASES = {"pydantic_settings.BaseSettings", "pydantic_settings.main.BaseSettings", "pydantic.BaseSettings", "pydantic.env_settings.BaseSettings"}
@@ -1381,6 +1393,8 @@ class BodyWalker:
         # `to_ops = functools.partial(send, "ops")`: the name, the function and the arguments it binds first.
         self.partials: dict[str, tuple[FunctionInfo, list[tuple[ast.expr, str | None]], list[tuple[ast.keyword, str | None]]]] = {}
         self.made_partials: dict[int, tuple[FunctionInfo, list[tuple[ast.expr, str | None]], list[tuple[ast.keyword, str | None]]]] = {}
+        # `task = asyncio.create_task(…)`: a name bound once to a call outside the program, and that call's name.
+        self.outside_calls: dict[str, str] = {}
         # `article.title = …`: each write to a field or key of a local name, by the name, with where it is.
         self.field_writes: dict[str, list[tuple[tuple[int, int], str]]] = {}
 
@@ -1698,6 +1712,8 @@ class BodyWalker:
             made = self.made_partials.get(id(node.value))
             if made is not None and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name) and self.single_store(node.targets[0].id):
                 self.partials[node.targets[0].id] = made
+            for target in node.targets:
+                self.note_outside_call(target, node.value, value)
             return
         if isinstance(node, ast.AnnAssign):
             value = self.expr(node.value) if node.value is not None else None
@@ -1709,6 +1725,8 @@ class BodyWalker:
                 alias = self.bind(node.target, value, node.value or node.target, "carrier", annotation=node.annotation, alias_kind="parameter" if field else "alias")
                 if field:
                     self.settings_origin(node.target, alias)
+                if node.value is not None:
+                    self.note_outside_call(node.target, node.value, value)
             return
         if isinstance(node, ast.AugAssign):
             value = self.expr(node.value)
@@ -1827,6 +1845,17 @@ class BodyWalker:
             for position, write in self.field_writes[child.id]:
                 if position < here:
                     self.relate(write, element, "call-input", f"written into {child.id}, which {callee_text} sends", child, status=status)
+
+    def note_outside_call(self, target: ast.expr, call: ast.expr, value: str | None) -> None:
+        """`task = asyncio.create_task(…)`, with `task` bound once: awaiting the name awaits that call."""
+        attributes = self.program.elements.get(value or "", {}).get("attributes", {})
+        callee = attributes.get("externalCallee")
+        # `task = self.tasks.get(key)` finds a task that other code made: awaiting it does not await the lookup.
+        if (attributes.get("callee") or "").startswith(LANGUAGE_OWN):
+            return
+        # A parameter of that name is a binding too.
+        if callee and isinstance(call, ast.Call) and isinstance(target, ast.Name) and self.single_store(target.id) and len(self.scope.defs.get(target.id, [])) == 1:
+            self.outside_calls[target.id] = callee
 
     def single_store(self, name: str) -> bool:
         """Whether this body binds `name` exactly once, so a read of it here sees that binding."""
@@ -2162,8 +2191,8 @@ class BodyWalker:
             return element
         base = self.expr(node.value)
         # A constant key picks what is read; it is not part of the value.
-        # `Literal["a", "b"]` reads nothing: the type is made of its constants.
-        picks = isinstance(node.slice, ast.Constant) or (only_constants(node.slice) and dotted not in LITERAL_TYPES)
+        # `Literal["a", "b"]` and `Literal["a"]` read nothing: the type is made of its constants.
+        picks = only_constants(node.slice) and dotted not in LITERAL_TYPES
         index = None if picks else self.expr(node.slice)
         if isinstance(node.slice, ast.Constant) and isinstance(node.slice.value, (str, int)):
             metadata = {"indexKind": "string-literal" if isinstance(node.slice.value, str) else "numeric-literal", "indexValue": str(node.slice.value)}
@@ -2181,7 +2210,10 @@ class BodyWalker:
         if inner is None:
             return None
         # An awaited call is named by the call: when that is code outside the program, the value left through it.
-        callee = self.program.elements[inner]["attributes"].get("externalCallee") if inner in self.program.elements else None
+        if isinstance(node.value, ast.Name):
+            callee = self.outside_calls.get(node.value.id) if self.scope.owner_of(node.value.id) is self.scope else None
+        else:
+            callee = self.program.elements[inner]["attributes"].get("externalCallee") if inner in self.program.elements else None
         element = self.element("value", node, self.source.segment(node), attributes={"externalCallee": callee} if callee else None)
         self.note(node, "Await")
         self.relate(inner, element, "carrier", "awaited", node)
@@ -2480,7 +2512,7 @@ class BodyWalker:
         # (`typing.Mapping.get` on a `Mapping`-annotated value), is the language's own: its result derives from
         # its receiver and arguments by definition (modelled). Any other library code is assumed to carry the
         # value, so a trace that lands only through it is partial, not ok.
-        builtin = bool(target_name and target_name.startswith(("builtins.", "typing.", "collections.abc.", "_collections_abc.")))
+        builtin = bool(target_name and target_name.startswith(LANGUAGE_OWN))
         # A `passes-through` row, by mypy's name, the import's, a library base's, or the receiver's class: the same, modelled by the row.
         own_class = self.program.checked.receivers.get(source.rel, {}).get(span_key(self.span(node.func.value))) if isinstance(node.func, ast.Attribute) else None
         row = next((hit for name in (target_name, dotted, self.program.inherited_name(dotted), f"{own_class}.{node.func.attr}" if own_class else None)  # type: ignore[union-attr]
@@ -2492,6 +2524,19 @@ class BodyWalker:
         if through is None and result_of is not None:
             through = f"reads the rows of a {result_of} query result"
             self.program.elements[element]["attributes"]["resultOf"] = result_of
+        # A row can say that only some arguments reach the result (`asyncio.wait_for(job, 5)` returns what `job` does): the
+        # others leave through the call and are no part of its value. A row counts by position, so it says nothing of a
+        # call that passes such an argument by name or unpacks a list.
+        passed = row[2] if row else None
+        kept_out: list[ast.expr] = []
+        if passed is not None and max(passed) < len(node.args) and not any(isinstance(arg, ast.Starred) for arg in node.args):
+            kept_out = [arg for index, arg in enumerate(node.args) if index not in passed] + [kw.value for kw in node.keywords]
+        if kept_out:
+            taken = self.element("call-result", node, f"{callee_text}(…)", suffix="taken", attributes=attributes)
+            for child, value in inputs:
+                if child in kept_out:
+                    self.relate(value, taken, "call-input", f"handed to {callee_text}, whose result does not carry it", child, status="partial", proof_kind="host-api")
+            inputs = [(child, value) for child, value in inputs if child not in kept_out]
         for child, value in inputs:
             if builtin:
                 self.relate(value, element, "call-input", f"handed to the built-in {callee_text}; its result derives from it", child, status="partial", proof_kind="host-api")

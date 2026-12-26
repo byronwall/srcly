@@ -287,9 +287,32 @@ describe.skipIf(!python.python)(`Python anchors by name (${python.reason})`, () 
     const awaited = anchorGraphOp(session, { ...at("app/external.py", "delay", "asyncio.sleep"), direction: "forward" });
     expect(boxes(awaited, "frontier").map((node) => [node.reason, node.label])).toEqual([["external-code", "asyncio.sleep"]]);
     expect(boxes(awaited, "terminal")).toEqual([]);
+    // So does an `await` of a name bound once to that call; a name bound twice names no callee.
+    const forward = (name: string, fn: string) => anchorGraphOp(session, { ...at("app/external.py", name, `def ${fn}(`), direction: "forward" });
+    expect(boxes(forward("first", "later"), "frontier").map((node) => [node.reason, node.label])).toEqual([["external-code", "asyncio.create_task"]]);
+    expect(boxes(forward("first", "later"), "terminal")).toEqual([]);
+    for (const [name, fn] of [["second", "rebound"], ["fourth", "given"], ["fifth", "found"]]) expect(boxes(forward(name, fn), "frontier").filter((node) => node.reason === "external-code"), fn).toEqual([]);
+    expect(boxes(forward("third", "later_used"), "frontier")).toEqual([]);
+    expect(boxes(forward("third", "later_used"), "terminal").map((node) => node.label)).toEqual(["return slept"]);
     const used = anchorGraphOp(session, { ...at("app/external.py", "job", "wait_for"), direction: "forward" });
     expect(boxes(used, "frontier")).toEqual([]);
     expect(boxes(used, "terminal").map((node) => node.label)).toEqual(["return done"]);
+  });
+
+  it("keeps an argument that a library row does not pass out of the result", () => {
+    // `asyncio.wait_for(job, limit)` returns what `job` does: the timeout leaves through the call.
+    const origins = (text: string, near: string) => {
+      const graph = anchorGraphOp(session, { ...at("app/external.py", text, near), direction: "backward" });
+      return [...new Set(boxes(graph).filter((node) => node.side === "up" && node.elementKind === "parameter").map((node) => node.label))].sort();
+    };
+    expect(origins("done", "return done")).toEqual(["job"]);
+    expect(origins("asyncio.wait_for(job, limit)", "asyncio.wait_for(job, limit)")).toEqual(["job"]);
+    expect(origins("asyncio.wait_for(waiting, timeout=bound)", "asyncio.wait_for(waiting, timeout=bound)")).toEqual(["waiting"]);
+    // The row counts by position: an awaitable given by name is not lost.
+    expect(origins("asyncio.wait_for(fut=waiting, timeout=bound)", "asyncio.wait_for(fut=waiting, timeout=bound)")).toEqual(["bound", "waiting"]);
+    const timeout = anchorGraphOp(session, { ...at("app/external.py", "limit", "def waited"), direction: "forward" });
+    expect(boxes(timeout, "frontier").map((node) => [node.reason, node.label])).toEqual([["external-code", "asyncio.wait_for"]]);
+    expect(boxes(timeout, "terminal")).toEqual([]);
   });
 
   it("takes no origin from a key made only of constants, and keeps a name in a key", () => {
@@ -302,6 +325,7 @@ describe.skipIf(!python.python)(`Python anchors by name (${python.reason})`, () 
     expect(origins("rows[i]")).toEqual(["i", "rows"]);
     expect(origins("rows[i:-1]")).toEqual(["1", "i", "rows"]);
     expect(origins('Literal["on", "off"]')).toEqual(['"off"', '"on"']);
+    expect(origins('Literal["forward"]')).toEqual(['"forward"']);
   });
 
   it("begins a value at a call into code outside the program, walking upstream", () => {
