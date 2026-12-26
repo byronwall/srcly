@@ -71,8 +71,9 @@ def payload(view: Projection, at: str = "") -> dict[str, Any]:
     """
     The Findings view's whole answer for one scan and folder: status, the checks that ran, the rules (one entry
     per rule and stakes level, its count and status the projection's cell for the rule at ``at``), the ranked
-    rows, and the data-flow source's state (``ok`` with its subtotal, or N/A naming why). Every count and N/A
-    here is a projection cell: the tree and the Explorer's column read the same ones.
+    rows, and the data-flow source's state (``ok`` with its subtotal, or N/A naming why). ``levels`` has one cell
+    per stakes level. Every count and N/A here is a projection cell: the tree and the Explorer's column read the
+    same ones.
     """
     from app.services.dataflow.facts import listed as flow_rules
 
@@ -100,8 +101,9 @@ def payload(view: Projection, at: str = "") -> dict[str, Any]:
     for key, _ in sorted(listed.items(), key=lambda kv: (stakes.LEVELS.index(kv[0][1]), stakes.rule_key(kv[0][0]))):
         rule, level, source = key
         c = view.cell(rule, level, at)
-        rules.append({"rule": rule, "stakes": level, "source": source, "count": c["count"] or 0, "outside": skipped_here[key],
+        rules.append({"rule": rule, "stakes": level, "source": source, "count": c["count"], "outside": skipped_here[key],
                       "status": STATUS.get(c["state"], c["state"]), "reason": c["reason"]})
+    levels = {level: view.cell(level=level, at=at) for level in stakes.LEVELS}
     gaps = view.gaps()
     return {
         "status": "ok",
@@ -117,7 +119,7 @@ def payload(view: Projection, at: str = "") -> dict[str, Any]:
         # The findings listed here, checks' and data flow's, that name no scanned file (a git-ignored file in a
         # tsconfig, a file outside the root): in no folder of the tree, so in no total; named beside it, never dropped.
         "outside": sum(r["outside"] for r in found),
-        "levels": dict(Counter(r["stakes"] for r in found if not r["outside"])),
+        "levels": {level: {"count": c["count"], "status": STATUS.get(c["state"], c["state"]), "reason": c["reason"]} for level, c in levels.items()},
         "checks": checks,
         "not_checked": gaps,
         "dataflow": dataflow,

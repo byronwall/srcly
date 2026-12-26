@@ -47,8 +47,8 @@ export interface RuleEntry {
   rule: string;
   stakes: Stakes;
   source: "checks" | "dataflow";
-  /** Its findings on scanned files: the tree's count, and the rule column's at the root. */
-  count: number;
+  /** Its findings on scanned files: the tree's count, and the rule column's here. Null where the column reads N/A. */
+  count: number | null;
   /** Its findings on files the scan skips: listed, in no count. */
   outside: number;
   /** `ran`: a complete count here. `partial`: counted, but the rule did not run on every file here (why in `reason`). */
@@ -60,6 +60,13 @@ export interface RuleEntry {
 export interface FlowKind {
   rule: string;
   stakes: Stakes;
+  count: number | null;
+  status: string;
+  reason: string;
+}
+
+/** One stakes level's cell here, as the Explorer column reads it: a null count is N/A, with why in `reason`. */
+export interface LevelCell {
   count: number | null;
   status: string;
   reason: string;
@@ -79,7 +86,7 @@ export interface FindingsPayload {
   outside: number;
   /** Every checker that could report one ran in full. */
   complete: boolean;
-  levels: Partial<Record<Stakes, number>>;
+  levels: Partial<Record<Stakes, LevelCell>>;
   checks: FindingsTool[];
   not_checked: { checker: string; reason: string }[];
   /** Saved data-flow findings for these files: `ok` with their subtotal here, or N/A naming why (never run, older source). */

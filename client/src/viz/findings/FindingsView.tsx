@@ -10,6 +10,8 @@ import { byFolder, cellAt, fetchFindingCounts, fetchFindingRows, filterRows, sco
 
 const PAGE = 50;
 const nf = new Intl.NumberFormat("en-US");
+/** A cell's text: "–" where it reads N/A (never 0), and a star on a count that is only a lower bound. */
+const countText = (count: number | null | undefined, status?: string) => (count === null || count === undefined ? "–" : `${nf.format(count)}${status === "ran" ? "" : "*"}`);
 const DOT: Record<Stakes, string> = { bug: "var(--plc-error)", dead: "var(--plc-warning)", style: "var(--plc-on-disabled)" };
 
 /**
@@ -42,9 +44,21 @@ export default function FindingsView(props: { rootPath: string; onOpenAt: (at: s
   const flowUnchecked = () => (latest()?.dataflow.status === "ok" && latest()?.dataflow.here) || null;
   // The picked rule's cell here, else the scope's: why the listed rows are not a clean 0, or only a partial count.
   const ruleCell = () => (rule() && ruleCounts.state === "ready" && ruleCounts() ? cellAt(ruleCounts()!, scope()) : null);
-  const listUnchecked = () => (rule() ? (ruleCell() && ruleCell()!.n === null ? ruleCounts()!.na[scope()] : null) : unchecked());
-  // Why the list here is only a lower bound: the picked rule's cell, else the folder's own (a checker failed or was skipped).
-  const listPartial = () => (rule() ? (ruleCell()?.partial ?? null) : (latest()?.partial ?? null));
+  // A picked level's cell here: the one the Explorer column reads for that level.
+  const levelCell = () => (stakes() && latest()?.at === scope() ? latest()!.levels[stakes()!] : undefined);
+  // The cell for this pick is not read yet: an empty list is not a clean one.
+  const reading = () => (rule() ? ruleCounts.loading : Boolean(stakes()) && !levelCell());
+  const listUnchecked = () => {
+    if (rule()) return ruleCounts.error ? String(ruleCounts.error.message ?? ruleCounts.error) : ruleCell() && ruleCell()!.n === null ? ruleCounts()!.na[scope()] : null;
+    if (!stakes()) return unchecked();
+    return levelCell()?.count === null ? levelCell()!.reason : null;
+  };
+  // Why the list here is only a lower bound: the pick's cell, else the folder's own (a checker failed or was skipped).
+  const listPartial = () => {
+    if (rule()) return ruleCell()?.partial ?? null;
+    if (!stakes()) return latest()?.partial ?? null;
+    return levelCell()?.status === "partial" ? levelCell()!.reason : null;
+  };
   const [shown, setShown] = createSignal(PAGE);
   createEffect(on([rule, stakes, scope], () => setShown(PAGE), { defer: true }));
 
@@ -113,9 +127,11 @@ export default function FindingsView(props: { rootPath: string; onOpenAt: (at: s
                 <ScopePath rootPath={props.rootPath} at={scope()} />
                 <div class="mb-2 flex min-h-6 items-center gap-2 text-[13px] tabular-nums">
                   <span class="font-semibold" data-findings-shown title={listUnchecked() ?? undefined}>
-                    {rows().length === 0 && listUnchecked()
-                      ? "Not checked"
-                      : `${nf.format(rows().length - skippedRows())} ${rows().length - skippedRows() === 1 ? "finding" : "findings"}`}
+                    {rows().length === 0 && reading()
+                      ? "Reading…"
+                      : rows().length === skippedRows() && listUnchecked()
+                        ? "Not checked"
+                        : `${nf.format(rows().length - skippedRows())} ${rows().length - skippedRows() === 1 ? "finding" : "findings"}`}
                   </span>
                   <Show when={skippedRows()}>
                     <span class="text-[var(--plc-on-subtle)]" data-findings-shown-outside>+ {nf.format(skippedRows())} on skipped files</span>
@@ -128,11 +144,14 @@ export default function FindingsView(props: { rootPath: string; onOpenAt: (at: s
                   </Show>
                 </div>
                 <Show when={rule() || stakes()}>
-                  <Where rows={rows()} onPick={(name) => go({ at: scope() ? `${scope()}/${name}` : name })} />
+                  {/* The chips come from these rows' folder, not from `at`, which moves before the next rows load. */}
+                  <Where rows={rows()} onPick={(name) => go({ at: d().at ? `${d().at}/${name}` : name })} />
                 </Show>
                 <Show when={rows().length} fallback={
-                    <p class="text-[13px] text-[var(--plc-on-muted)]" data-findings-empty={listUnchecked() ? "na" : listPartial() ? "partial" : "clean"}>
-                      {listUnchecked()
+                    <p class="text-[13px] text-[var(--plc-on-muted)]" data-findings-empty={reading() ? "reading" : listUnchecked() ? "na" : listPartial() ? "partial" : "clean"}>
+                      {reading()
+                        ? "Reading…"
+                        : listUnchecked()
                         ? `Not checked here: ${listUnchecked()}`
                         : listPartial()
                           ? `No findings in the files checked here. ${listPartial()}`
@@ -261,6 +280,7 @@ function RuleList(props: {
       <For each={STAKES}>
         {(level) => {
           const rules = () => props.data.rules.filter((r) => r.stakes === level.id);
+          const cell = () => props.data.levels[level.id];
           return (
             <Show when={rules().length}>
               <div class="mb-3">
@@ -268,14 +288,16 @@ function RuleList(props: {
                   type="button"
                   class="flex w-full items-baseline gap-2 rounded px-1.5 py-0.5 text-left text-[11px] font-semibold hover:bg-[var(--plc-surface-hover)]"
                   classList={{ "text-[var(--plc-accent)]": props.stakes === level.id && !props.rule, "text-[var(--plc-on-subtle)]": !(props.stakes === level.id && !props.rule) }}
-                  title={level.hint}
+                  title={cell()?.reason ? `${level.hint}\n${cell()!.reason}` : level.hint}
                   aria-pressed={props.stakes === level.id && !props.rule}
                   data-stakes={level.id}
                   onClick={() => props.onPick(undefined, props.stakes === level.id && !props.rule ? undefined : level.id)}
                 >
                   <i class="h-[7px] w-[7px] shrink-0 self-center rounded-full" style={{ background: DOT[level.id] }} />
                   {level.label}
-                  <span class="plc-data-sm ml-auto font-normal">{nf.format(props.data.levels[level.id] ?? 0)}</span>
+                  <span class="plc-data-sm ml-auto font-normal" data-level-count>
+                    {countText(cell()?.count, cell()?.status)}
+                  </span>
                 </button>
                 <For each={rules()}>
                   {(r) => {
@@ -299,8 +321,7 @@ function RuleList(props: {
                           <span class="shrink-0 text-[10.5px] text-[var(--plc-on-subtle)]">flow</span>
                         </Show>
                         <span class="plc-data-sm shrink-0 tabular-nums text-[var(--plc-on-muted)]" data-rule-count>
-                          {nf.format(r.count)}
-                          {r.status === "ran" ? "" : "*"}
+                          {countText(r.count, r.status)}
                         </span>
                       </button>
                     );
