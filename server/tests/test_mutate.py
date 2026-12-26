@@ -632,7 +632,11 @@ def test_sigterm_mid_run_kills_the_tests_and_removes_the_copy(repo, tmp_path, co
 @pytest.mark.parametrize("cold", [True, False], ids=["cold", "warm"])
 def test_sigkill_of_srcly_leaves_no_test_process_and_no_copy(repo, tmp_path, cold):
     # #800: no process catches SIGKILL; the reaper beside srcly kills the tests and removes the copy.
-    (repo / "test_mod.py").write_text(SLOW)
+    # The shell ends at once, so its loop, in a session of its own, has no parent left for the reaper to follow.
+    orphan = ("    subprocess.run([sys.executable, '-c', 'import subprocess; subprocess.Popen([\\'/bin/sh\\', \\'-c\\', "
+              "\\'echo $$ >> $MARK.orphan; while :; do sleep 1; done\\'], start_new_session=True, stdout=-3)'])\n")
+    (repo / "test_mod.py").write_text("import subprocess\nimport sys\n" + SLOW.replace("def test_slow():\n",
+                                                                                   "def test_slow():\n" + orphan))
     tmp, mark = tmp_path / "t", tmp_path / "pid"
     tmp.mkdir()
     env = {**os.environ, "TMPDIR": str(tmp), "MARK": str(mark), "PYTHONPATH": str(Path(__file__).parents[1])}
@@ -659,6 +663,7 @@ def test_sigkill_of_srcly_leaves_no_test_process_and_no_copy(repo, tmp_path, col
         except ProcessLookupError:
             pass
         pytest.fail(f"after SIGKILL: test process alive or copy left: {list(tmp.glob('srcly-mutate-*'))}")
+    assert not _left([int(x) for x in Path(f"{mark}.orphan").read_text().split()]), "an orphan outlived the reaper"
     assert (repo / "mod.py").read_text() == MOD
 
 
@@ -1242,6 +1247,8 @@ def test_pytest_rootdir_that_does_not_hold_the_listed_tests(repo, capsys, cold):
     assert res["counts"] == {"killed": 7, "survived": 2, "timeout": 0, "not-a-kill": 0}
 
 
+# Every run of the test leaves a shell loop in the test's process group and one in its own session, both with no parent
+# once the test process ends; the control's run also hangs on a helper that still has one.
 HELPER = '''import os
 import subprocess
 import sys
@@ -1249,37 +1256,65 @@ import time
 
 import mod
 
+LOOP = ["/bin/sh", "-c", "while :; do sleep 1; done"]
+QUIET = {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
+
+
+def mark(*helpers):
+    with open(os.environ["MARK"], "a") as f:
+        f.write("".join(f"{h.pid} " for h in helpers))
+
 
 def test_slow():
+    mark(subprocess.Popen(LOOP, **QUIET), subprocess.Popen(LOOP, start_new_session=True, **QUIET))
+    if not os.path.exists(os.environ["MARK"] + ".other"):  # one process srcly did not start in its copy
+        other = subprocess.Popen(LOOP, cwd=os.path.dirname(os.environ["MARK"]), start_new_session=True, **QUIET)
+        with open(os.environ["MARK"] + ".other", "w") as f:
+            f.write(str(other.pid))
     try:
         mod.clamp(5, 0, 10)
     except RuntimeError:  # the control
-        helper = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], start_new_session=True)
-        with open(os.environ["MARK"], "w") as f:
-            f.write(str(helper.pid))
+        mark(subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], start_new_session=True))
         time.sleep(60)
     assert mod.clamp(5, 0, 10) == 5
 '''
 
 
-@pytest.mark.parametrize("cold", [True, False], ids=["cold", "warm"])
-def test_a_helper_that_leaves_the_process_group_dies_on_a_timeout(repo, tmp_path, capsys, monkeypatch, cold):
-    # #719: a test's helper in its own session outlived the timeout that killed the test's process group.
-    (repo / "test_mod.py").write_text(HELPER)
-    mark = tmp_path / "pid"
-    monkeypatch.setenv("MARK", str(mark))
-    code, res = _run(capsys, "mod.py:clamp", cold=cold, timeout=3.0)
-    assert code == command.NA_EXIT and res["rows"][0]["outcome"] == "timeout", res
-    pid = int(mark.read_text())
-    for _ in range(50):  # a killed orphan is reaped by init shortly after
+def _left(pids: list[int]) -> list[int]:
+    """The processes still alive after the time init takes to reap a killed orphan; they are killed here."""
+    def alive(pid: int) -> bool:
         try:
             os.kill(pid, 0)
         except ProcessLookupError:
+            return False
+        return True
+
+    for _ in range(50):
+        pids = [p for p in pids if alive(p)]
+        if not pids:
             break
         time.sleep(0.1)
-    else:
+    for pid in pids:
         os.kill(pid, signal.SIGKILL)
-        pytest.fail("the test's helper outlived the timeout")
+    return pids
+
+
+@pytest.mark.parametrize("cold", [True, False], ids=["cold", "warm"])
+def test_a_helper_that_leaves_the_process_group_dies_on_a_timeout(repo, tmp_path, capsys, monkeypatch, cold):
+    # #719: a test's helper in its own session outlived the timeout that killed the test's process group. A test
+    # process that ended by itself, passing or failing, left its children running for ever.
+    (repo / "test_mod.py").write_text(HELPER)
+    mark = tmp_path / "pid"
+    monkeypatch.setenv("MARK", str(mark))
+    try:
+        code, res = _run(capsys, "mod.py:clamp", cold=cold, timeout=3.0)
+    finally:
+        other = int(Path(f"{mark}.other").read_text())
+        spared = _left([other]) == [other]  # it lives through the wait; _left then kills it
+        left = _left([int(p) for p in mark.read_text().split()])
+    assert code == command.NA_EXIT and res["rows"][0]["outcome"] == "timeout", res
+    assert not left, "a test's child outlived srcly's run"
+    assert spared, "srcly killed a process outside its copy"
 
 
 # --- the warm pytest session ------------------------------------------------------------------------
