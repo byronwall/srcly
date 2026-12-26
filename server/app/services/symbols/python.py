@@ -30,6 +30,7 @@ class _Binding:
     file: str  # repo-relative id of the target module
     symbol: Optional[str]  # declared name in it; None for the module itself
     dotted: str = ""  # the module's dotted name, for deeper chains
+    starred_function: bool = False  # a function that a star re-export gives: what a call of it returns has no known class
 
 
 @dataclass
@@ -73,22 +74,22 @@ class PyProgram:
             except ValueError:
                 continue
 
-    def find_definer(self, file: Path, name: str, depth: int = 0) -> Tuple[Path, str]:
-        """Pass a name through package `__init__` re-exports, named or starred, to the module that defines it ("" = a submodule)."""
+    def find_definer(self, file: Path, name: str, depth: int = 0) -> Tuple[Path, str, bool]:
+        """Pass a name through package `__init__` re-exports to the module that defines it ("" = a submodule), and say if a star import led there."""
         info = self.infos.get(file)
         if info is None or depth > 10 or not info.is_package or name in self.defined.get(file, set()):
-            return file, name
+            return file, name, False
         src = info.imported_names.get(name)
         if src is None:
             found = self._sources(file, name, {})
-            return next(iter(found)) if len(found) == 1 else (file, name)
+            return (*next(iter(found)), True) if len(found) == 1 else (file, name, False)
         mod, orig = src
         sub = self.index.resolve(f"{mod}.{orig}")
         if sub is not None and sub != file:
-            return sub, ""
+            return sub, "", False
         target = self.index.resolve(mod)
         if target is None or target == file:
-            return file, name
+            return file, name, False
         return self.find_definer(target, orig, depth + 1)
 
     def _sources(self, file: Path, name: str, seen: Dict[Tuple[Path, str], Set[Tuple[Path, str]]]) -> Set[Tuple[Path, str]]:
@@ -153,12 +154,13 @@ class PyProgram:
         base = self.index.resolve(module)
         if base is None:
             return None
-        f, sym = self.find_definer(base, name)
+        f, sym, starred = self.find_definer(base, name)
         if f not in self.rel_of:
             return None
         if sym == "":
             return _Binding(self.rel_of[f], None, self.index.name_of.get(f, ""))
-        return _Binding(self.rel_of[f], sym, self.index.name_of.get(f, ""))
+        function = starred and any(d.name == sym and d.kind == "function" for d in self.infos[f].declarations)
+        return _Binding(self.rel_of[f], sym, self.index.name_of.get(f, ""), function)
 
     def bind_module(self, dotted: str) -> Optional[_Binding]:
         """`import a.b.c` binds `a`; `import a.b.c as x` binds x to a.b.c."""
@@ -347,7 +349,8 @@ class PyFileExtractor:
             self._emit_chain(sid, "", members, kind, n)
             return
         if type_name:
-            self._emit_chain(self.resolve_name(type_name), "typed", members, kind, n)
+            type_id, _t, made_by = self._lookup(type_name)
+            self._emit_chain(None if made_by is not None and made_by.starred_function else type_id, "typed", members, kind, n)
             return
         self._emit_chain(None, "local", members, kind, n)
 
@@ -835,12 +838,14 @@ class PyFileExtractor:
                 kind: SymbolKind = "method" if t.type == "function_definition" else "class"
                 m = self._add(mname, kind, stmt, sym.id, sym.exported)
                 scope.named[mname] = m.id
-        # A field's own assignment declares it before an unpacked one, whose right side is not the field's value.
+        # A field's own assignment declares it before an unpacked one.
         fields = [(assign.child_by_field_name("left") != attr.parent, assign, attr) for assign, attr in _self_assignments(body)]
         for unpacked, assign, attr in sorted(fields, key=lambda f: f[0]):
+            if unpacked and _text(attr) not in sym.members:
+                self.out.unpacked.append(f"{sym.id}.{_text(attr)}")
             f = self._add(_text(attr), "field", assign, sym.id, sym.exported)
             if unpacked:
-                continue
+                continue  # the right side is not the field's value
             if f.typed_as is None:
                 f.typed_as = self._declared_type(assign)
             f.declared_as = f.declared_as or self._annotated_class(assign)

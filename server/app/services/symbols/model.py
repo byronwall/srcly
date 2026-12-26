@@ -156,6 +156,8 @@ class FileSymbols:
     pending: List[PendingMember] = field(default_factory=list)
     # Classes: class id → the base class expressions as written, resolved later.
     bases: Dict[str, List[str]] = field(default_factory=dict)
+    # Python fields that only an unpacking declares (`self.a, self.b = f()`): dropped when a base class has the member.
+    unpacked: List[str] = field(default_factory=list)
     # Variables whose declared type names a symbol id already (resolved in-file).
     unresolved_members: int = 0
     # Routers declared in this file: symbol id → its prefix; and `A.include_router(B, prefix=…)`: (A id, B id, prefix).

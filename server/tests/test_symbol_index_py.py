@@ -45,6 +45,10 @@ def test_classes_methods_fields_and_self(tmp_path: Path):
                 "        self.low.bump()",
                 "        return self.high, self.rest",
                 "",
+                "class Special(Store):",
+                "    def reset(self):",
+                "        self.items, self.own = [], 1",
+                "",
                 "store = Store()",
                 "store.bump()",
             ]
@@ -81,6 +85,9 @@ def test_classes_methods_fields_and_self(tmp_path: Path):
     }
     assert s["app/store.py#Store.low"].kind == "field" and s["app/store.py#Store.low"].typed_as is None
     assert ("app/store.py#Store.split", "call", "app/store.py#Store.bump", "name") in r
+    # Where a base has the member, an unpacking writes the inherited one.
+    assert "app/store.py#Special.items" not in s
+    assert {(k, t.partition("#")[2]) for src, k, t, _r in r if src == "app/store.py#Special.reset"} == {("write", "Store.items"), ("write", "Special.own")}
     # Only one `total` symbol for the getter and setter; the decorator names no reference.
     assert sum(1 for sym in s.values() if sym.name == "total") == 1
 
@@ -152,7 +159,7 @@ def test_a_package_star_re_export_leads_to_the_one_module_that_defines_the_name(
     write(tmp_path, "pkg/root.py", "class Root:\n    def go(self): pass\n")
     # Root comes through two modules, one of which imports it back from the package: still one definition.
     write(tmp_path, "pkg/base.py", "from .root import Root\nclass Twice: pass\nclass _Hidden: pass\n")
-    write(tmp_path, "pkg/crud.py", "from . import Root\nclass Crud(Root): pass\n")
+    write(tmp_path, "pkg/crud.py", "from . import Root\nclass Crud(Root): pass\ndef make(): return Crud()\n")
     write(tmp_path, "pkg/twin.py", "class Twice: pass\n")
     write(tmp_path, "pkg/listed.py", "__all__ = ['_Shown']\nclass _Shown: pass\nclass Unlisted: pass\n")
     write(tmp_path, "pkg/computed.py", "__all__ = [n for n in dir()]\nclass Computed: pass\n")
@@ -168,6 +175,8 @@ def test_a_package_star_re_export_leads_to_the_one_module_that_defines_the_name(
             [
                 f"from pkg import {', '.join(names)}",
                 "from lib import Own",
+                "from pkg import make",
+                "def made():\n    x = make()\n    x.go()",
                 *[f"class Sub{n}({n}):\n    def run(self): self.go()" for n in [*names, "Own"]],
             ]
         ),
@@ -181,6 +190,8 @@ def test_a_package_star_re_export_leads_to_the_one_module_that_defines_the_name(
         ("use.py#Sub_Shown", "pkg/listed.py#_Shown"),
     }
     assert {s for s, k, t, how in r if t == "pkg/root.py#Root.go" and how == "exact"} == {"use.py#SubRoot.run", "use.py#SubCrud.run"}
+    # `x` is what make returns: `x.go()` is no use of make.
+    assert {(k, t, how) for s, k, t, how in r if s == "use.py#made"} == {("call", "pkg/crud.py#make", "exact"), ("call", "pkg/root.py#Root.go", "name")}
 
 
 def test_scoping_globals_decorators_and_name_only_members(tmp_path: Path):
