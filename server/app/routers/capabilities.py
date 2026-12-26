@@ -103,9 +103,10 @@ def _add_test_outlines(root: Path, result: Dict[str, Any]) -> None:
             if ref["role"] != "tests" or not ref.get("exists") or path.endswith(".py"):
                 continue
             if path not in seen:
+                data = summaries.read_bytes(root, path)  # a link out of the repository is not read
                 try:
-                    seen[path] = anchors.test_outline((root / path).read_text(encoding="utf-8"), path)
-                except (OSError, UnicodeDecodeError):
+                    seen[path] = None if data is None else anchors.test_outline(data.decode("utf-8"), path)
+                except UnicodeDecodeError:
                     seen[path] = None
             if seen[path] is not None:
                 ref["outline"] = seen[path]

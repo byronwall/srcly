@@ -1751,6 +1751,13 @@ def test_area_files_and_their_anchors_stay_in_the_repo(repo, tmp_path):
     assert any(d.get("file", "").endswith("leak.yaml") and "outside the repository" in d["message"] for d in r["diagnostics"])
     (ref,) = next(n for n in r["nodes"] if n["id"] == "ext")["refs"]
     assert ref["only"] == [{"name": "secretName", "resolved": None, "candidates": []}]
+    # The web map adds test outlines after the check, through the same reader.
+    from app.routers.capabilities import get_capabilities
+
+    (tmp_path / "ext.test.ts").write_text('it("PRIVATE title", () => 1);\n')
+    (repo / "src/ext.test.ts").symlink_to(tmp_path / "ext.test.ts")
+    _write(repo, {"docs/capabilities/ext.yaml": "ext:\n  title: Ext\n  promise: p\n  tests: [src/ext.test.ts]\n"})
+    assert "PRIVATE" not in json.dumps(get_capabilities(str(repo)))
 
 
 def test_a_guide_anchor_outside_the_repo_is_never_parsed(repo, tmp_path, monkeypatch):
