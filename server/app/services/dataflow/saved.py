@@ -10,7 +10,8 @@ scan (root and fingerprint), which run a tree was drawn from (``key``), and
 whether a file still has the bytes the run read (``started`` and ``digests``).
 The fingerprint covers the files git lists; ``declarations`` covers the rest of
 what the Program read, such as a package's ``.d.ts`` files (#1146) and the links
-that led to them (#1216).
+that led to them (#1216). ``code`` is srcly's own code: an engine edit in a checkout
+leaves the version, so the fingerprint, as it was.
 """
 
 from __future__ import annotations
@@ -65,6 +66,12 @@ def load(kind: str, root: Path, parse: Callable[[dict[str, Any]], T]) -> Optiona
     return value
 
 
+def code_stamp() -> str:
+    from app.services.cache import code_stamp
+
+    return code_stamp()
+
+
 def save(kind: str, root: Path, data: dict[str, Any]) -> None:
     target = cache_file(kind, root)
     try:
@@ -101,6 +108,8 @@ class Report:
     declarations: dict[str, Any] = field(default_factory=dict)
     """Absolute path → stamp (``inputs.stamp``) of each file the Program read beyond the project's own source, and of
     each link that led to one."""
+    code: str = field(default_factory=code_stamp)
+    """The stamp of srcly's code that ran the op (``cache.code_stamp``)."""
 
     KIND: ClassVar[str]
     OP: ClassVar[str]
@@ -113,9 +122,9 @@ class Report:
         raise NotImplementedError
 
     def holds(self) -> bool:
-        """Whether what the Program read beyond the project's own source is the same now. A saved result is used
-        for a scan only when it does."""
-        return inputs.unchanged(self.declarations)
+        """Whether srcly's code, and what the Program read beyond the project's own source, are the same now. A saved
+        result is used for a scan only when they are."""
+        return self.code == code_stamp() and inputs.unchanged(self.declarations)
 
     def packages_hold(self) -> bool:
         """``holds`` for the packages alone: a declaration file of the project itself is an edit to its source."""
@@ -150,6 +159,7 @@ class Report:
             "started": self.started,
             "digests": self.digests,
             "declarations": self.declarations,
+            "code": self.code,
             "result": self.result.model_dump(exclude_unset=True) if self.result else None,
         }
 
@@ -166,6 +176,7 @@ class Report:
             started=data.get("started", 0.0),
             digests=data.get("digests") or {},
             declarations=data.get("declarations") or {},
+            code=data.get("code", ""),
             result=cls.MODEL.model_validate(result) if result else None,
         )
 
@@ -278,7 +289,8 @@ def collect(
         if hit is not None and hit.fingerprint == fingerprint and hit.status == "ok" and hit.holds():
             return hit
     registry = registry or dataflow_engine.registry
-    started = time.time()
+    # Both taken before the run: an edit during it must miss next time.
+    started, code = time.time(), code_stamp()
     try:
         found = registry.probe(root)
         if not found.available:
@@ -290,7 +302,7 @@ def collect(
             report = cls(str(root), "ok", result=cls.MODEL.model_validate(raw))
     except EngineError as exc:
         report = cls(str(root), "na", f"{failed}: {exc.message}")
-    report.fingerprint, report.started = fingerprint, started
+    report.fingerprint, report.started, report.code = fingerprint, started, code
     # Taken after the run: a file written during it fails the viewer's mtime check instead.
     report.digests = file_digests(report)
     if report.status == "ok":

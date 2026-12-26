@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import copy
 
-from app.services import inputs
+from app.services import cache, inputs
 from app.services.dataflow import facts
 from app.services.dataflow.models import FileFactsResult
 
@@ -97,7 +97,7 @@ def test_marks_are_the_counted_findings():
     assert view["dataflow_relay_hops"] == [{"line": 8, "end_line": 8, "note": "dataflow context-relay: context-relay at 8"}]
 
 
-def test_snapshot_never_checked_older_source_and_the_marks_run(tmp_path):
+def test_snapshot_never_checked_older_source_and_the_marks_run(tmp_path, monkeypatch):
     from app.routers.files import _facts_markers
 
     # The client's check offer reads these two prefixes.
@@ -136,3 +136,7 @@ def test_snapshot_never_checked_older_source_and_the_marks_run(tmp_path):
     changed.result.findings = changed.result.findings[1:]
     facts.saved.save(facts.KIND, tmp_path, changed.as_dict())
     assert changed.key() != shown and _facts_markers(app, str(tmp_path), shown) == {}
+    # An edit to srcly's own code in a checkout, with the same version: the result is run again.
+    assert facts.snapshot(tmp_path, "fp").status == "ok"
+    monkeypatch.setattr(cache, "code_stamp", lambda: "an edited checkout")
+    assert facts.snapshot(tmp_path, "fp").status == "na"
