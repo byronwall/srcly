@@ -128,6 +128,7 @@ def test_a_page_holds_the_scan_scopes_wherever_the_read_is_cut(monkeypatch, tmp_
     scan = page_tree.compact_tree(json.loads(serialize_tree(tree)))
     assert scanned({k: page[k] for k in scan}) == scan
     assert "na_reasons" not in page["children"][0]["children"][0]["children"][0]["metrics"], "no scope gets an overlay"
+    assert len(page_tree._without_scopes(job.packed)[1]) == 2, "both files' scopes stay text while the values are laid over: that keeps the peak low"
     assert job.file_paths() == {first.path, empty.path, last.path}
 
 
