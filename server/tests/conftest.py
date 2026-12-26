@@ -3,6 +3,8 @@ import os
 import pytest
 
 from app.services import activity, cache
+from app.services.findings import runner
+from app.services.scan_workers import PoolOutcome
 
 
 @pytest.fixture(autouse=True)
@@ -31,3 +33,10 @@ def isolated_analysis_cache(tmp_path_factory, monkeypatch):
     yield
     cache.analysis_cache.clear_memory()
     activity.activity_cache.clear_memory()
+
+
+@pytest.fixture
+def in_process(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Run the findings tools here, not in workers, for a test that counts calls or patches what a tool reads."""
+    pool = lambda items, *, analyze_fn, **_: PoolOutcome([(i, analyze_fn(i)) for i in items])  # noqa: E731
+    monkeypatch.setattr(runner, "run_file_analyses", pool)

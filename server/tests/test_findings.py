@@ -24,7 +24,6 @@ from app.services.findings import builtin_ts, ruff, runner, typescript
 from app.services.findings.model import Finding
 from app.services.findings.runner import FindingsCache, collect, plan_tools, run_tools
 from app.services.findings.tools import ProcessOutput, Tool, ToolFailed, run_process
-from app.services.scan_workers import PoolOutcome
 
 PY_SOURCE = textwrap.dedent(
     """\
@@ -579,17 +578,20 @@ def test_a_result_keeps_the_reads_of_every_worker(plain_repo: Path, monkeypatch)
 
 @pytest.mark.skipif(sys.platform == "win32", reason="needs SIGINT")
 def test_ctrl_c_stops_a_scan_and_its_checkers_at_once(plain_repo: Path, tmp_path: Path) -> None:
-    """`srcly scan` waited about 20 s after Ctrl+C for the checkers, which run on a thread of their own (PR1222-F1)."""
+    """`srcly scan` waited about 20 s after Ctrl+C for the checkers and the data-flow engine, each on a thread of its own (PR1222-F1)."""
     script = tmp_path / "scan.py"
     script.write_text(textwrap.dedent(f"""
         import sys
+        import time
         from pathlib import Path
         sys.path.insert(0, {str(Path(__file__).parent)!r})
         from app import run
+        from app.services.dataflow import facts
         from app.services.findings import runner
         from test_findings import _StuckTool, _plain
         if __name__ == "__main__":
             runner.plan_tools = lambda root, **kw: [_plain(_StuckTool, root, "stuck")]
+            facts.collect = lambda *a, **kw: time.sleep(60)
             run.main(["scan", {str(plain_repo)!r}, "--out", "-"])
     """))
     proc = subprocess.Popen([sys.executable, str(script)], cwd=Path(__file__).parents[1], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
@@ -662,12 +664,6 @@ class _FailingTool(_CountingTool):
     def __init__(self, root: Path) -> None:
         super().__init__(root)
         self.id, self.fail = "fails", self.fail_all
-
-
-@pytest.fixture
-def in_process(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Run the tools here, not in workers, for a test that counts calls or patches what a tool reads."""
-    monkeypatch.setattr(runner, "run_file_analyses", lambda items, *, analyze_fn, **_: PoolOutcome([(i, analyze_fn(i)) for i in items]))
 
 
 def test_results_are_cached_by_fingerprint_and_a_failed_tool_is_not_run_again(plain_repo: Path, tmp_path: Path, in_process) -> None:
