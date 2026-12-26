@@ -23,7 +23,7 @@ from tree_sitter import Node
 
 from app.services.deps.common import ImportBinding
 from app.services.deps.typescript_deps import TsFileInfo, TsProgram, _string_value, _text, pattern_names
-from app.services.symbols.model import HTTP_METHODS, FileSymbols, HttpRequest, PendingMember, RefKind, Reference, Symbol, SymbolKind
+from app.services.symbols.model import BUILTIN_MEMBERS, HTTP_METHODS, FileSymbols, HttpRequest, PendingMember, RefKind, Reference, Symbol, SymbolKind
 
 # An anonymous function value: under `export default`, it is the declaration `default`.
 _FUNCTION_EXPRESSIONS = frozenset({"arrow_function", "function_expression", "function", "generator_function"})
@@ -33,6 +33,44 @@ def _wraps_function(value: Node) -> bool:
     """A call that takes a function expression: `memo(() => …)`, `forwardRef(function (…) {…})`."""
     args = value.child_by_field_name("arguments") if value.type == "call_expression" else None
     return args is not None and any(a.type in _FUNCTION_EXPRESSIONS for a in args.named_children)
+
+
+def _is_function(name: str, value: Optional[Node], at_top: bool) -> bool:
+    """Whether `const name = value` declares a function: a function expression, or a component in a wrapper,
+    `const Named = memo(forwardRef((p, ref) => <a />))`. A call that takes a function can also compute a value
+    (`rows = xs.map((x) => <Row />)`), so a wrapped one counts only at the top level, under a component's name,
+    when its function holds JSX and the call is not a built-in method."""
+    if value is None:
+        return False
+    if value.type in _FUNCTION_LIKE:
+        return True
+    if not at_top or not name[:1].isupper() or name.isupper():
+        return False
+    while value.type == "call_expression":
+        callee, args = value.child_by_field_name("function"), value.child_by_field_name("arguments")
+        if args is None or callee is None:
+            return False
+        if callee.type == "member_expression" and _text(callee.child_by_field_name("property")) in BUILTIN_MEMBERS:
+            return False
+        if _wraps_function(value):
+            return any(a.type in _FUNCTION_EXPRESSIONS and _holds_jsx(a) for a in args.named_children)
+        inner = next((a for a in args.named_children if a.type == "call_expression"), None)
+        if inner is None:
+            return False
+        value = inner
+    return False
+
+
+def _holds_jsx(node: Node) -> bool:
+    stack = [node]
+    while stack:
+        n = stack.pop()
+        if n.type in ("jsx_element", "jsx_self_closing_element"):
+            return True
+        stack.extend(n.named_children)
+    return False
+
+
 _FUNCTION_LIKE = {"function_declaration", "generator_function_declaration", "arrow_function", "function_expression", "function", "generator_function"}
 _CLASS_LIKE = {"class_declaration", "abstract_class_declaration"}
 _TYPE_DECLS: Dict[str, SymbolKind] = {"interface_declaration": "type", "type_alias_declaration": "type", "enum_declaration": "enum"}
@@ -329,9 +367,8 @@ class TsFileExtractor:
                     for name in pattern_names(name_node):
                         yield name, "variable", d
                     continue
-                value = d.child_by_field_name("value")
-                is_fn = value is not None and value.type in _FUNCTION_LIKE
-                yield _text(name_node), "function" if is_fn else "variable", d
+                name = _text(name_node)
+                yield name, "function" if _is_function(name, d.child_by_field_name("value"), True) else "variable", d
 
     def visit(self, n: Node) -> None:
         t = n.type
@@ -577,7 +614,7 @@ class TsFileExtractor:
             sym: Optional[Symbol] = None
             if name_node.type == "identifier":
                 name = _text(name_node)
-                is_fn = value is not None and value.type in _FUNCTION_LIKE
+                is_fn = _is_function(name, value, at_top)
                 if at_top or is_fn:
                     sym = self._declare(name, "function" if is_fn else "variable", d)
                     if not is_fn:
