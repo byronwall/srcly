@@ -1007,7 +1007,7 @@ def test_an_edit_to_a_file_the_eslint_config_imports_reruns_eslint(tmp_path: Pat
 
 
 @pytest.mark.parametrize("tool", ["eslint", "tsc", "casts"])
-def test_an_install_at_the_workspace_root_reruns_a_package_check(tmp_path: Path, tool: str) -> None:
+def test_an_install_at_the_workspace_root_reruns_a_package_check(tmp_path: Path, tool: str, in_process) -> None:
     """A workspace package has its own ``node_modules``, and the package manager's marker is only in the root's."""
     from app.services import cache
     from app.services.findings.copied_type_casts import CopiedTypeCastTool
