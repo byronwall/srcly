@@ -246,6 +246,88 @@ def _chained(loop, body, awaits, tainted: set[bytes]) -> bool:
     return any(_gates(a, body) & changed or _names(a) & fed for a in awaits) or any(_names(h) & changed for h in _header(loop))
 
 
+def _full(test) -> Optional[bytes]:
+    """The buffer ``test`` says is full: ``batch`` in ``batch.length >= SIZE``. ``> 0`` and ``>= 1`` hold on every pass."""
+    if test is None:
+        return None
+    if test.type == "parenthesized_expression":
+        return _full(test.named_children[0])
+    if test.type != "binary_expression":
+        return None
+    op = test.child_by_field_name("operator").text
+    left, right = test.child_by_field_name("left"), test.child_by_field_name("right")
+    if op == b"&&":
+        return _full(left) or _full(right)
+    if op in (b"<", b"<="):
+        left, right, op = right, left, b">" if op == b"<" else b">="
+    elif op in (b"===", b"==") and right.type == "member_expression":
+        left, right = right, left
+    if op not in (b">", b">=", b"===", b"==") or left.type != "member_expression":
+        return None
+    if left.child_by_field_name("property").text not in (b"length", b"size"):
+        return None
+    if right.type == "number" and (_number(right.text) or 0) < (1 if op == b">" else 2):
+        return None
+    return left.child_by_field_name("object").text
+
+
+def _empties(node, buffer: bytes) -> bool:
+    """``node`` empties ``buffer``: ``x.length = 0``, ``x = []``, ``x.clear()``, ``x.splice(0)``."""
+    for n in [node, *_walk(node)]:
+        if n.type == "assignment_expression":
+            left, right = n.child_by_field_name("left"), n.child_by_field_name("right")
+            if left.text == buffer and right.text == b"[]" or left.text == buffer + b".length" and right.text == b"0":
+                return True
+        elif n.type == "call_expression":
+            fn = n.child_by_field_name("function")
+            args = n.child_by_field_name("arguments").named_children
+            if fn.text == buffer + b".clear" or (
+                fn.text == buffer + b".splice" and args and args[0].text == b"0" and (len(args) == 1 or args[1].text != b"1")
+            ):
+                return True
+    return False
+
+
+def _named_function(root, name: bytes):
+    """The body of the function declared as ``name`` in this file."""
+    for n in _walk(root, frozenset()):
+        if n.type == "function_declaration" and n.child_by_field_name("name").text == name:
+            return n.child_by_field_name("body")
+        if n.type == "variable_declarator" and n.child_by_field_name("name").text == name:
+            value = n.child_by_field_name("value")
+            if value is not None and value.type in _FUNCTIONS:
+                return value.child_by_field_name("body")
+    return None
+
+
+def _flushes(body, awaits, root) -> bool:
+    """A loop that fills a buffer and awaits only to flush it when full: every await already takes a batch."""
+    inside = list(_walk(body))
+    declared = {n.child_by_field_name("name").text for n in inside if n.type == "variable_declarator"}
+    added = {
+        fn.child_by_field_name("object").text
+        for n in inside
+        if n.type == "call_expression" and (fn := n.child_by_field_name("function")).type == "member_expression"
+        and fn.child_by_field_name("property").text in (b"push", b"add")
+    }
+
+    def flush(a) -> bool:
+        cur = a
+        while cur.id != body.id:
+            parent = cur.parent
+            if parent.type == "if_statement" and cur.id == parent.child_by_field_name("consequence").id:
+                buffer = _full(parent.child_by_field_name("condition"))
+                if buffer in added and buffer not in declared:
+                    callee = _callee(a)
+                    called = _named_function(root, callee.text) if callee is not None and callee.type == "identifier" else None
+                    if _empties(cur, buffer) or called is not None and _empties(called, buffer):
+                        return True
+            cur = parent
+        return False
+
+    return all(flush(a) for a in awaits)
+
+
 def _pooled(loop, body) -> bool:
     """A worker of a pool: the loop takes items from a queue or counter outside its function, which ``Promise.all`` runs."""
     fn = loop.parent
@@ -458,7 +540,7 @@ def check_source(path: str, source: bytes, tool_id: str) -> list[Finding]:
         tainted = _derived(body, awaits)
         if any(_names(h) & tainted for h in _header(loop)) or _guarded_exit(body, tainted, awaits):
             continue
-        if _chained(loop, body, awaits, tainted) or _pooled(loop, body):
+        if _chained(loop, body, awaits, tainted) or _pooled(loop, body) or _flushes(body, awaits, root):
             continue
         calls = []
         for a in awaits:
