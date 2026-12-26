@@ -33,6 +33,10 @@ Entries, with no configuration:
   the rest, and metadata files such as ``icon`` and ``sitemap``), and
   ``middleware``, ``proxy`` and ``instrumentation`` at the package root or in
   ``src/``;
+- in a Nuxt package or layer (a ``nuxt.config.*`` file or ``nuxt`` in its
+  dependencies), the files Nuxt loads or auto-imports by folder
+  (``_nuxt_loads``), under the root, ``app/`` or the config's ``srcDir``; the
+  ``~/`` paths its config names, and the files a local module names;
 - files directly in a ``scripts`` or ``bin`` folder beside a ``package.json``
   (run by hand or by another program);
 - every ``*.config.*`` and ``.*rc.*`` file (``.eslintrc.cjs``), and each string in it, in a JSON file it
@@ -102,6 +106,14 @@ _NEXT_SPECIAL = frozenset({
 _NEXT_ROOT_FILES = frozenset({"middleware", "proxy", "instrumentation", "instrumentation-client"})
 _NEXT_CONFIG = re.compile(r"^next\.config\.[cm]?[jt]s$")
 _NEXT_DEPS = ("dependencies", "devDependencies", "peerDependencies")
+_NUXT_CONFIG = re.compile(r"^nuxt\.config\.[cm]?[jt]s$")
+_NUXT_SRC_DIR = re.compile(r"""\bsrcDir["']?\s*:\s*["'`]([^"'`]+)["'`]""")
+# `imports: { dirs: ["stores", "~/composables/**"] }`: more folders whose files Nuxt auto-imports.
+_NUXT_DIRS = re.compile(r"""\bdirs["']?\s*:\s*\[([^\]]*)\]""")
+_NUXT_ALIASED = re.compile(r"""["'`]((?:~~?|@@?)/[^"'`\s]+)["'`]""")
+# The files Nuxt finds beside `app.vue`.
+_NUXT_APP_FILES = frozenset({"app", "error", "app.config", "router.options"})
+_NUXT_SERVER_DIRS = frozenset({"api", "routes", "middleware", "plugins", "utils", "types", "tasks", "assets"})
 _RUN_DIRS = {"scripts", "bin"}
 _DATA_DIRS = {"examples", "fixtures", "__fixtures__"}
 _NEW_URL = re.compile(r"""new\s+URL\(\s*["'`]([^"'`]+)["'`]\s*,\s*import\.meta\.url""")
@@ -139,6 +151,13 @@ def _rel(path: Path, root: Path) -> str:
         return path.as_posix()
 
 
+def _text(path: Path) -> str:
+    try:
+        return path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+
+
 def _sample_data(rel: str) -> bool:
     dirs = rel.split("/")[:-1]
     return bool(_DATA_DIRS & set(dirs)) or dirs[:1] == ["docs"]
@@ -163,6 +182,8 @@ class Graph:
         self.vite_roots = _vite_roots(self)
         """Folders a Vite dev server or build serves: each package folder, and each ``root`` its configs or scripts name."""
         self._resolved: dict[tuple[Path, str], Optional[Path]] = {}
+        self.nuxt = _nuxt_projects(self)
+        """Each Nuxt project's folder → the folders that can hold its source."""
         self.has_components = any(f.suffix in REGION_SCANNERS for f in self.infos)
         self.edges: dict[Path, set[Path]] = {f: set() for f in self.infos}
         # (declaring file, the name it exports) -> files that import it. The public name, not the local
@@ -185,11 +206,18 @@ class Graph:
         return self._resolved[key]
 
     def _alias(self, spec: str, from_file: Path) -> Optional[Path]:
-        """The file an unresolved ``_ALIASES`` import names, in a project with component files: from the nearest package that has it."""
+        """The file an unresolved ``_ALIASES`` import names, in a project with component files or a Nuxt one: from the nearest package that has it."""
         head, _, tail = spec.partition("/")
-        if not self.has_components or not tail:
+        if not (self.has_components or self.nuxt) or not tail:
             return None
-        tries = (d / folder / tail for d in from_file.parents if d == self.root or d in self.resolver.packages for folder in _ALIASES.get(head, ()))
+        tries: list[Path] = []
+        for d in from_file.parents:
+            if d in self.nuxt and head == "#shared":
+                tries.append(d / "shared" / tail)
+            elif d in self.nuxt and head in ("~", "@"):
+                tries += [source / tail for source in self.nuxt[d]]
+            if d == self.root or d in self.resolver.packages:
+                tries += [d / folder / tail for folder in _ALIASES.get(head, ())]
         return next((hit for t in tries if (hit := self.resolver._try_module(t)) is not None), None)
 
     def definer(self, file: Path, name: str, seen: Optional[set] = None, depth: int = 0) -> Optional[tuple[Path, str]]:
@@ -510,6 +538,69 @@ def _next_app_entries(graph: Graph) -> set[Path]:
             out.add(f)
         elif f.stem in _NEXT_ROOT_FILES and f.parent in (project, project / "src"):
             out.add(f)
+    return out
+
+
+def _nuxt_projects(graph: Graph) -> dict[Path, list[Path]]:
+    """Each Nuxt project or layer (a ``nuxt.config.*`` file, or ``nuxt`` in the dependencies) → its source folders, a ``srcDir`` first."""
+    out = {f.parent: [f.parent / s for s in _NUXT_SRC_DIR.findall(_text(f))] for f in graph.infos if _NUXT_CONFIG.match(f.name)}
+    for pkg in graph.resolver.packages:
+        data = graph.resolver._package_json(pkg)
+        if any(isinstance(data.get(k), dict) and "nuxt" in data[k] for k in _NEXT_DEPS):
+            out.setdefault(pkg, [])
+    return {d: list(dict.fromkeys([*(Path(os.path.normpath(s)) for s in named), d / "app", d])) for d, named in out.items()}
+
+
+def _nuxt_loads(parts: tuple[str, ...], stem: str) -> bool:
+    """
+    Whether Nuxt loads or auto-imports the file at ``parts`` below a source folder, with no import. The folders are
+    Nuxt's documented ones (nuxt.com/docs/4.x/directory-structure).
+    """
+    if len(parts) == 1:
+        return stem in _NUXT_APP_FILES
+    top, below = parts[0], parts[1:]
+    if top in ("components", "layouts"):
+        return True
+    if top in ("middleware", "plugins", "modules"):
+        return len(below) == 1 or len(below) == 2 and stem == "index" or top == "modules" and below[1] == "runtime"
+    if top == "server":
+        return len(below) > 1 and below[0] in _NUXT_SERVER_DIRS
+    if top == "shared":
+        return len(below) == 2 and below[0] in ("utils", "types")
+    return top in ("composables", "utils") and len(below) == 1
+
+
+def _nuxt_entries(graph: Graph) -> set[Path]:
+    """Nuxt entries: the files it loads by folder, and those that its config and its local modules name."""
+    out: set[Path] = set()
+    scanned: dict[Path, set[Path]] = {d: set() for d in graph.nuxt}
+    """Folder → more folders whose files are auto-imported; a glob's folder with every folder below it."""
+    for f in graph.infos:
+        if not _NUXT_CONFIG.match(f.name):
+            continue
+        text = _text(f)
+        sources = graph.nuxt[f.parent]
+        for spec in _NUXT_ALIASED.findall(text):
+            out.update(hit for s in sources if (hit := graph.resolver._try_module(s / spec.split("/", 1)[1])) is not None)
+        for spec in (m for dirs in _NUXT_DIRS.findall(text) for m in re.findall(r"""["'`]([^"'`]+)["'`]""", dirs)):
+            folder, star, _ = re.sub(r"^(?:~~?|@@?|\.)/", "", spec).partition("*")
+            for s in sources:
+                scanned[f.parent].add(Path(os.path.normpath(s / folder)) / ("*" if star else ""))
+    for f in graph.infos if graph.nuxt else ():
+        project = next((d for d in f.parents if d in graph.resolver.packages or d in graph.nuxt), None)
+        if project not in graph.nuxt or is_test_path(_rel(f, graph.root)):
+            continue
+        if f.parent in scanned[project] or any(d / "*" in scanned[project] for d in f.parents):
+            out.add(f)
+        for source in graph.nuxt[project]:
+            if source not in f.parents:
+                continue
+            parts = f.relative_to(source).parts
+            if _nuxt_loads(parts, f.stem):
+                out.add(f)
+                if parts[0] == "modules":
+                    # `addPlugin(resolve("./extra/plugin"))`
+                    out |= _strings_to_files(_text(f), f.parent, graph)
     return out
 
 
@@ -996,6 +1087,7 @@ def find_entries(graph: Graph, extra_globs: Iterable[str] = ()) -> tuple[set[Pat
     prod |= _page_entries(graph)
     prod |= _static_pages(graph)
     prod |= _next_app_entries(graph)
+    prod |= _nuxt_entries(graph)
     # A manifest can sit above every source file (`extension/manifest.json` over `extension/src/`).
     folders = {d for f in graph.infos for d in f.parents if d == root or root in d.parents}
     for folder in folders:
