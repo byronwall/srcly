@@ -139,11 +139,10 @@ uvx srcly fix .
 uvx srcly fix . --write
 ```
 
-The `unreachable-file` rule can delete a file. Name that rule to run it, and inspect the diff before applying it:
+`fix` never deletes a file. A framework can load a file with no import, so srcly only lists unreachable files. Check each one before you delete it:
 
 ```bash
-uvx srcly fix . --rule unreachable-file
-uvx srcly fix . --rule unreachable-file --write
+uvx srcly findings . --rule unreachable-file
 ```
 
 `check` requires `--ratchet` and an existing size budget. Create that budget with `report`; the default report writes `.srcly/size_budget.json`:

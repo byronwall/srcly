@@ -53,10 +53,10 @@ def test_fixes_keep_tsc_passing(tmp_path: Path) -> None:
     assert (root / "src/lib/a.ts").read_text() == FILES["src/lib/a.ts"]
 
     fixes.run(root, apply=True)
-    # Deleting files needs its rule named.
-    assert (root / "src/lib/dead.ts").exists()
-    fixes.run(root, {"unreachable-file"}, apply=True)
-    assert not (root / "src/lib/dead.ts").exists()
+    # No rule deletes a file, named or not: `unreachable-file` is only listed, and `fix` says how.
+    for rules, write in [({"unreachable-file"}, False), ({"unreachable-file"}, True), ({"unreachable-file", "export-used-in-file-only"}, True)]:
+        assert "srcly only lists unreachable files" in fixes.run(root, rules, apply=write)
+    assert (root / "src/lib/dead.ts").read_text() == FILES["src/lib/dead.ts"]
 
     out = _tsc(root)
     assert out.returncode == 0, out.stdout
@@ -92,19 +92,6 @@ def test_fix_names_the_findings_it_cannot_fix(tmp_path: Path) -> None:
     assert "Would apply 0 fixes in 0 files." in again
     assert "src/state.ts:1 export-used-in-file-only `setA`" in again
 
-    # Only high confidence findings are fixed: a data file names `legacy.ts`, so it stays (explorEDA's data scripts).
-    (root / "sources.json").write_text('{"legacy": "src/legacy.ts"}\n', encoding="utf-8")
-    (root / "src/legacy.ts").write_text("export {};\n", encoding="utf-8")
-    (root / "src/old.ts").write_text("export {};\n", encoding="utf-8")
-    skip = "Skipped 1 fixes that are not high confidence (srcly fix acts only on high):\n"
-    assert skip in fixes.run(root, {"unreachable-file"}, verify=True)
-    out = fixes.run(root, {"unreachable-file"}, apply=True)
-    assert not (root / "src/old.ts").exists()
-    assert (root / "src/legacy.ts").exists()
-    assert (
-        "Skipped 1 fixes that are not high confidence (srcly fix acts only on high):\n"
-        "  unreachable-file: 1 low, such as src/legacy.ts:1: named by sources.json: it may be run or loaded by name"
-    ) in out
 
 @pytest.mark.skipif(not TSC.exists(), reason="needs client/node_modules (pnpm install in client/)")
 def test_verify_drops_the_fix_that_breaks_the_check(tmp_path: Path) -> None:
@@ -158,53 +145,21 @@ def test_verify_drops_the_fix_that_breaks_the_check(tmp_path: Path) -> None:
 
 
 @pytest.mark.skipif(not TSC.exists(), reason="needs client/node_modules (pnpm install in client/)")
-def test_verify_deletions_need_the_build_and_unchanged_files(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """A deletion only the build rejects is dropped; a build that cannot run verifies none; a save during verify stops the write."""
+def test_verify_writes_nothing_over_a_save_made_while_it_checks(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     root = tmp_path.resolve()
-
-    def write(build: str, check: str = f"{TSC} -p . --noEmit", main: str = "console.log(1);\n") -> None:
-        files = {
-            "package.json": json.dumps({"name": "app", "scripts": {"check-types": check, "build": build}}),
-            "tsconfig.json": '{"compilerOptions": {"strict": true}, "include": ["src"]}',
-            "index.html": '<script type="module" src="/src/main.ts"></script>\n',
-            "src/main.ts": main,
-            "src/extra.ts": "export const extra = 1;\n",
-            "src/dead.ts": "export const dead = 1;\n",
-        }
-        for rel, text in files.items():
-            (root / rel).parent.mkdir(parents=True, exist_ok=True)
-            (root / rel).write_text(text, encoding="utf-8")
-
-    # The build reads src/ex*a.ts the way a bundler reads a `?raw` import: no type check sees it.
-    write("test -f src/ex*a.ts")
-    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
-    subprocess.run(["git", "init", "-q"], cwd=root, check=True, env=env)
-    subprocess.run(["git", "add", "-A"], cwd=root, check=True, env=env)  # untracked files are low confidence
-    rule = {"unreachable-file"}
-    out = fixes.run(root, rule, verify=True)
-    assert "Verified 1 of 2 fixes with . check-types, . build" in out
-    assert "src/extra.ts:1 unreachable-file: . build: exit 1" in out
-    assert "a/src/dead.ts" in out and "a/src/extra.ts" not in out
-
-    # A type error the repo already has stops the build before the read: the deletions are unverified and left out.
-    write(f"{TSC} -p . --noEmit && test -f src/ex*a.ts", main="export const n: number = 'x';\n")
-    out = fixes.run(root, rule, verify=True)
-    assert "Unverified 2 fixes, not applied: . build fails on the unchanged copy, so it checks nothing" in out
-    assert "Would apply 0 fixes in 0 files." in out
-
-    # A save to a deletion target during a round (after the baseline): nothing is written and the new bytes stay.
-    dead = root / "src/dead.ts"
-    monkeypatch.setenv("SAVE_TO", str(dead))
+    check = f'if [ -f "$RAN" ]; then echo "// saved" >> "$SAVE_TO"; fi; touch "$RAN"; {TSC} -p . --noEmit'
+    _git_repo(root, {
+        **STALE,
+        "package.json": json.dumps({"name": "app", "scripts": {"check-types": check}}),
+        "tsconfig.json": '{"compilerOptions": {"strict": true}, "include": ["src"]}',
+    })
+    a = root / "src/a.ts"
+    monkeypatch.setenv("SAVE_TO", str(a))
     monkeypatch.setenv("RAN", str(root / ".git" / "ran"))
-    write("true", check=f"if [ -f \"$RAN\" ]; then echo saved >> \"$SAVE_TO\"; fi; touch \"$RAN\"; {TSC} -p . --noEmit")
-    dead.write_text("export const dead = 2;\n")
-    # Staged, so git can restore it (#717) and the fix deletes it. The save then shows in git status,
-    # so the status guard can stop the write before the bytes guard does: either one writes nothing.
-    subprocess.run(["git", "add", "src/dead.ts"], cwd=root, check=True, env=env)
+    # The save shows in git status, so the status guard can stop the write before the bytes guard does.
     with pytest.raises(SystemExit, match="srcly wrote no(thing| fix)"):
-        fixes.run(root, rule, apply=True, verify=True)
-    assert (root / "src/extra.ts").exists()
-    assert dead.read_text() == "export const dead = 2;\nsaved\n"
+        fixes.run(root, apply=True, verify=True)
+    assert a.read_text() == STALE["src/a.ts"] + "// saved\n"
 
 
 def _git_repo(root: Path, files: dict[str, str]) -> dict[str, str]:
@@ -219,9 +174,9 @@ def _git_repo(root: Path, files: dict[str, str]) -> dict[str, str]:
 
 STALE = {
     "package.json": '{"name": "app"}',
-    "src/main.ts": 'import { helper } from "./a";\nconsole.log(helper());\n',
+    "src/main.ts": 'import { helper } from "./a";\nimport { other } from "./b";\nconsole.log(helper(), other());\n',
     "src/a.ts": "export function inner() { return 1; }\nexport const helper = () => inner();\n",
-    "src/dead.ts": "export const dead = 1;\n",
+    "src/b.ts": "export function deep() { return 2; }\nexport const other = () => deep();\n",
 }
 
 
@@ -238,110 +193,54 @@ def _save_after(monkeypatch: pytest.MonkeyPatch, module, name: str, save) -> Non
 
 
 def test_write_keeps_a_save_made_after_the_check_read_the_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """#737: a save after the findings read a file (and git vouched for it) is never deleted or overwritten."""
+    """#737: a save after the findings read a file is never overwritten."""
     from app.services.findings import runner
 
     root = tmp_path.resolve()
     _git_repo(root, STALE)
-    dead, a = root / "src/dead.ts", root / "src/a.ts"
+    a = root / "src/a.ts"
     saved_a = "// a note\n" + STALE["src/a.ts"]
 
-    def save() -> None:
-        dead.write_text("export const dead = 2; // new work\n")
-        a.write_text(saved_a)
-
-    _save_after(monkeypatch, runner, "run_tools", save)
-    out = fixes.run(root, {"unreachable-file", "export-used-in-file-only"}, apply=True)
-    assert dead.read_text() == "export const dead = 2; // new work\n"
+    _save_after(monkeypatch, runner, "run_tools", lambda: a.write_text(saved_a))
+    out = fixes.run(root, apply=True)
     assert a.read_text() == saved_a
-    assert "Applied 0 fixes in 0 files." in out
-    assert "Skipped unreachable-file at src/dead.ts:1: the file changed after srcly read it" in out
+    assert "Applied 1 fixes in 1 files." in out
+    assert "Skipped export-used-in-file-only at src/a.ts:1: the file changed after srcly read it" in out
 
 
-def test_write_keeps_a_save_made_after_the_plan(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """#737: a save between the plan's read and the write stays; so does a file git stopped holding a copy of."""
+def test_write_is_all_or_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """#737, Break-it X2: a save of one file after the plan stops the whole run, so a set of fixes is never written in part."""
     root = tmp_path.resolve()
-    env = _git_repo(root, STALE)
-    dead, a = root / "src/dead.ts", root / "src/a.ts"
+    _git_repo(root, STALE)
+    a, b = root / "src/a.ts", root / "src/b.ts"
 
-    _save_after(monkeypatch, fixes, "plan", lambda: (dead.write_text("export const dead = 3;\n"), a.write_text("export const a = 3;\n")))
-    out = fixes.run(root, {"unreachable-file", "export-used-in-file-only"}, apply=True)
-    assert dead.read_text() == "export const dead = 3;\n"
+    _save_after(monkeypatch, fixes, "plan", lambda: a.write_text("export const a = 3;\n"))
+    out = fixes.run(root, apply=True)
     assert a.read_text() == "export const a = 3;\n"
-    assert "Applied 0 fixes: srcly writes all 2 files of a run or none" in out
-
-    # Same bytes, but git no longer holds them (`git rm --cached` after the check): `git restore` could not give them back.
-    monkeypatch.undo()
-    dead.write_text(STALE["src/dead.ts"])
-    subprocess.run(["git", "add", "-A"], cwd=root, check=True, env=env)
-    _save_after(monkeypatch, fixes, "plan", lambda: subprocess.run(["git", "rm", "-q", "--cached", "src/dead.ts"], cwd=root, check=True, env=env))
-    out = fixes.run(root, {"unreachable-file"}, apply=True)
-    assert dead.read_text() == STALE["src/dead.ts"]
-    assert "src/dead.ts: git holds no copy of these bytes" in out
-
-    # Break-it X5: a save while git checks the file is never counted as a delete.
-    monkeypatch.undo()
-    subprocess.run(["git", "add", "-A"], cwd=root, check=True, env=env)
-    real = fixes._git_backs
-
-    def saved(path: Path, data: bytes):
-        path.write_text("export const dead = 4;\n")
-        return real(path, data)
-
-    monkeypatch.setattr(fixes, "_git_backs", saved)
-    out = fixes.run(root, {"unreachable-file"}, apply=True)
-    assert dead.read_text() == "export const dead = 4;\n"
-    assert "Applied 0 fixes" in out and "src/dead.ts: the file changed after srcly read it" in out
+    assert b.read_text() == STALE["src/b.ts"]
+    assert "Applied 0 fixes: srcly writes all 2 files of a run or none, and 1 could not be written." in out
+    assert "Stopped by: src/a.ts: the file changed after srcly read it" in out
+    assert sorted(p.name for p in root.joinpath("src").iterdir()) == ["a.ts", "b.ts", "main.ts"]
 
     # A save while the file is moved aside makes a new file: srcly leaves it and keeps its own copy beside it.
     monkeypatch.undo()
-    dead.write_text(STALE["src/dead.ts"])
+    a.write_text(STALE["src/a.ts"])
     real_hold = fixes._hold
 
     def hold(path: Path, data: bytes, held: dict):
         why = real_hold(path, data, held)
-        path.write_text("export const dead = 5;\n")
+        if path == a:
+            path.write_text("export const a = 5;\n")
         return why
 
     monkeypatch.setattr(fixes, "_hold", hold)
-    out = fixes.run(root, {"unreachable-file"}, apply=True)
-    assert dead.read_text() == "export const dead = 5;\n"
-    kept = list(dead.parent.glob(".dead.ts.srcly-fix-*"))
-    assert [p.read_text() for p in kept] == [STALE["src/dead.ts"]]
-    assert f"src/dead.ts: a file was saved at its path while srcly held it: srcly left the save as it is and what it held in {kept[0].name}" in out
+    out = fixes.run(root, apply=True)
+    assert a.read_text() == "export const a = 5;\n"
+    assert b.read_text() == STALE["src/b.ts"]
+    kept = list(a.parent.glob(".a.ts.srcly-fix-*"))
+    assert [p.read_text() for p in kept] == [STALE["src/a.ts"]]
+    assert f"src/a.ts: a file was saved at its path while srcly held it: srcly left the save as it is and what it held in {kept[0].name}" in out
     assert "Applied 0 fixes" in out
-
-
-def test_write_is_all_or_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Break-it X2: a save of one file stops the whole run, so a set of fixes is never written in part."""
-    root = tmp_path.resolve()
-    _git_repo(root, STALE)
-    dead, a = root / "src/dead.ts", root / "src/a.ts"
-
-    _save_after(monkeypatch, fixes, "plan", lambda: a.write_text("export const a = 3;\n"))
-    out = fixes.run(root, {"unreachable-file", "export-used-in-file-only"}, apply=True)
-    assert a.read_text() == "export const a = 3;\n"
-    assert dead.read_text() == STALE["src/dead.ts"]
-    assert "Applied 0 fixes: srcly writes all 2 files of a run or none, and 1 could not be written." in out
-    assert "Stopped by: src/a.ts: the file changed after srcly read it" in out
-    assert sorted(p.name for p in root.joinpath("src").iterdir()) == ["a.ts", "dead.ts", "main.ts"]
-
-    # A save after the last check, as srcly links an edit back: the deletes do not go either.
-    monkeypatch.undo()
-    a.write_text(STALE["src/a.ts"])
-    real = fixes._put_back
-
-    def put_back(src: Path, path: Path) -> bool:
-        if path == a and not a.exists():
-            a.write_text("export const a = 4;\n")
-        return real(src, path)
-
-    monkeypatch.setattr(fixes, "_put_back", put_back)
-    out = fixes.run(root, {"unreachable-file", "export-used-in-file-only"}, apply=True)
-    assert a.read_text() == "export const a = 4;\n"
-    assert dead.read_text() == STALE["src/dead.ts"]
-    assert "Not written: src/dead.ts: left as it is: another file of this run was not written" in out
-    assert "Not written: src/a.ts: a file was saved at its path while srcly held it" in out
 
 
 def test_write_keeps_the_file_a_handle_writes_to(tmp_path: Path) -> None:
@@ -353,7 +252,7 @@ def test_write_keeps_the_file_a_handle_writes_to(tmp_path: Path) -> None:
     os.link(a, tmp_path / "a-link.ts")
     with open(a, "r+b") as handle:
         out = fixes.run(root, {"export-used-in-file-only"}, apply=True)
-        assert "Applied 1 fixes in 1 files." in out
+        assert "Applied 2 fixes in 2 files." in out
         assert a.read_text() == STALE["src/a.ts"].replace("export function inner", "function inner")
         handle.seek(0)
         handle.truncate()
@@ -413,17 +312,12 @@ def test_fix_keeps_the_declaration_build_passing(tmp_path: Path) -> None:
 def test_a_refused_write_puts_every_file_back(tmp_path: Path) -> None:
     """Break-it X12: a file srcly may move but not write (read-only, in a writable folder) stops the run, and every file stays."""
     root = tmp_path.resolve()
-    files = {
-        **STALE,
-        "src/main.ts": 'import { helper } from "./a";\nimport { other } from "./b";\nconsole.log(helper(), other());\n',
-        "src/b.ts": "export function deep() { return 2; }\nexport const other = () => deep();\n",
-    }
-    _git_repo(root, files)
+    _git_repo(root, STALE)
     (root / "src/b.ts").chmod(0o444)
     out = fixes.run(root, {"export-used-in-file-only"}, apply=True)
     assert "Applied 0 fixes: srcly writes all 2 files of a run or none, and 1 could not be written." in out
     assert "Stopped by: src/b.ts: could not write it: Permission denied" in out
-    assert {p.name: p.read_text() for p in (root / "src").iterdir()} == {Path(r).name: t for r, t in files.items() if r.startswith("src/")}
+    assert {p.name: p.read_text() for p in (root / "src").iterdir()} == {Path(r).name: t for r, t in STALE.items() if r.startswith("src/")}
 
 
 def test_a_write_that_fails_part_way_puts_every_file_back(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -446,47 +340,20 @@ def test_a_write_that_fails_part_way_puts_every_file_back(tmp_path: Path, monkey
     monkeypatch.setattr(Path, "write_bytes", full)
     for always in (False, True):
         calls.clear()
-        out = fixes.run(root, {"unreachable-file", "export-used-in-file-only"}, apply=True)
+        out = fixes.run(root, apply=True)
         assert "Applied 0 fixes" in out, out
         assert "src/a.ts: could not write it: No space left on device" in out, out
         names = sorted(p.name for p in root.joinpath("src").iterdir())
         if not always:
-            assert names == ["a.ts", "dead.ts", "main.ts"], names
+            assert names == ["a.ts", "b.ts", "main.ts"], names
             assert {p: (root / p).read_text() for p in STALE} == STALE
         else:
             # The old bytes could not be written back either: no file is left held aside, and srcly names where they are.
-            assert "dead.ts" in names and "main.ts" in names and not any(n.endswith(".held") for n in names), names
-            assert (root / "src/dead.ts").read_text() == STALE["src/dead.ts"]
+            assert "b.ts" in names and "main.ts" in names and not any(n.endswith(".held") for n in names), names
+            assert (root / "src/b.ts").read_text() == STALE["src/b.ts"]
             kept = next(line for line in out.splitlines() if "src/a.ts" in line)
             saved = Path(kept.split("its old bytes are in ")[1].rstrip("."))
             assert saved.read_text() == STALE["src/a.ts"], kept
-
-
-def test_a_delete_rechecks_git_and_the_bytes_with_the_file_held(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """#770: a staged, never-committed file unstaged after srcly's first git check, or written through a handle after
-    the last byte check, is not deleted."""
-    root = tmp_path.resolve()
-    env = _git_repo(root, STALE)
-    dead = root / "src/dead.ts"
-    unstage = lambda: subprocess.run(["git", "rm", "-q", "--cached", "src/dead.ts"], cwd=root, env=env, capture_output=True)  # noqa: E731
-    _save_after(monkeypatch, fixes, "_git_backs", unstage)
-    out = fixes.run(root, {"unreachable-file"}, apply=True)
-    assert dead.read_text() == STALE["src/dead.ts"], out
-    assert "Stopped by: src/dead.ts: git holds no copy of these bytes" in out, out
-
-    monkeypatch.undo()
-    subprocess.run(["git", "add", "src/dead.ts"], cwd=root, env=env, check=True)
-    real = fixes._put_back
-
-    def put_back(src: Path, path: Path) -> bool:  # an edit goes back after the last check; a handle writes the held delete
-        for held in root.joinpath("src").glob(".dead.ts.srcly-fix-*.held"):
-            held.write_text("export const saved = 1;\n")
-        return real(src, path)
-
-    monkeypatch.setattr(fixes, "_put_back", put_back)
-    out = fixes.run(root, {"unreachable-file", "export-used-in-file-only"}, apply=True)
-    assert dead.read_text() == "export const saved = 1;\n", out
-    assert "Not written: src/dead.ts: the file changed after srcly read it" in out, out
 
 
 def test_a_root_typed_in_another_case_is_spelled_as_on_disk(tmp_path: Path) -> None:
