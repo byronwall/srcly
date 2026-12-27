@@ -106,13 +106,13 @@ _NAMES_TSC = re.compile(r"\b(?:tsc|tsgo|vue-tsc)\b")
 _NAMES_CONFIG = re.compile(r"(?:[\w@.-]+/)*tsconfig[\w.-]*\.json")
 
 
-def unread_script_configs(root: Path, stop: Optional[Path], listed: list[Path]) -> list[tuple[Path, Path]]:
+def unread_script_configs(root: Path, stop: Optional[Path], listed: list[Path]) -> list[tuple[Path, Path, Path]]:
     """
-    (config, script file) for each tsconfig that a file run by a ``package.json`` script names beside tsc, and that
+    (config, script file, folder that the config includes) for each tsconfig that a file run by a ``package.json`` script names beside tsc, and that
     ``listed`` lacks. srcly does not read how the file calls tsc, so it says that the config did not run: else an error
     that only this config reports reads 0.
     """
-    out: dict[Path, Path] = {}
+    out: dict[Path, tuple[Path, Path, Path]] = {}
     for folder in dict.fromkeys([*(c.parent for c in listed), *(p.parent for p in find_within(root, frozenset({"package.json"})))]):
         for script in dict.fromkeys((folder / name).resolve() for c in _script_commands(folder) for name in _SCRIPT_FILE.findall(c)):
             try:
@@ -123,9 +123,21 @@ def unread_script_configs(root: Path, stop: Optional[Path], listed: list[Path]) 
                 config = (folder / name).resolve()
                 if config in listed or config in out or not config.is_file() or (stop is not None and stop.resolve() not in config.parents):
                     continue
-                if expand_solution(config) == [config] and not _checks_nothing_new(config, listed):
-                    out[config] = script
-    return list(out.items())
+                home = _included_folder(config)
+                here = home == root or root in home.parents or home in root.parents
+                if here and expand_solution(config) == [config] and not _checks_nothing_new(config, listed):
+                    out[config] = (config, script, home)
+    return list(out.values())
+
+
+def _included_folder(config: Path) -> Path:
+    """The folder that holds all that ``config`` itself names in ``include`` and ``files``; its own folder when it names nothing."""
+    try:
+        data = read_jsonc(config)
+        named = [*(data.get("include") or ()), *(data.get("files") or ())]
+        return Path(os.path.commonpath([(config.parent / re.split(r"[^/]*[*?]", n)[0]).resolve() for n in named]))
+    except (OSError, ValueError, TypeError):
+        return config.parent
 
 
 def _setting(config: Path, pick: Callable[[dict[str, Any]], Any], depth: int = 0) -> Any:
@@ -900,9 +912,6 @@ def _configured(root: Path, stop: Optional[Path]) -> list[tuple[str, Path, Optio
             )
             scheduled += not skip
             out.append((tool, config, binary, why, skip, newer))
-        for config, script in unread_script_configs(root, stop, configs) if tool == "tsc" else ():
-            why = f"{rel_label(script, stop or root)} names it, and srcly runs only the tsconfigs that a package.json script gives to tsc"
-            out.append((tool, config, None, why, why, False))
     return out
 
 
@@ -929,6 +938,10 @@ def plan(root: Path, stop: Optional[Path] = None) -> list[Tool]:
                 TscTool(root, config, binary, label_base, newer, home) if tool == "tsc"
                 else EslintTool(root, config, binary, label_base, home, nested)
             )
+    for config, script, folder in unread_script_configs(root, stop, [c for tool, c, *_ in configured if tool == "tsc"]):
+        name = rel_label(config, label_base)
+        why = f"{rel_label(script, label_base)} names it, and srcly runs only the tsconfigs that a package.json script gives to tsc"
+        out.append(SkippedTool(f"tsc:{name}", "tsc", f"tsc ({name})", root, tsc_extensions(config), why, home=folder if root in folder.parents else None))
     return out
 
 

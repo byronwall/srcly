@@ -372,10 +372,16 @@ def test_a_tsconfig_a_script_file_gives_to_tsc_is_named_as_not_run(tmp_path: Pat
     _write(root / "scripts" / "unused.mjs", 'run("tsc", ["-p", "tsconfig.unused.json"]);\n')  # no script runs it
     _write(root / "tsconfig.json", "{}")
     for name in ("types", "ci", "lint", "unused"):
-        _write(root / f"tsconfig.{name}.json", '{ "extends": "./tsconfig.json", "compilerOptions": { "declaration": true } }')
+        _write(root / f"tsconfig.{name}.json", '{ "extends": "./tsconfig.json", "compilerOptions": { "declaration": true }, "include": ["lib/*.ts", "lib/a"] }')
+    (root / "site").mkdir()
     _write(root / "tsconfig.out.json", '{ "extends": "./tsconfig.json", "compilerOptions": { "outDir": "dist" } }')  # output only
-    skipped = {t.id: t.reason for t in typescript.plan(root, root) if t.tool == "tsc" and "scripts/" in getattr(t, "reason", "")}
-    assert list(skipped) == ["tsc:tsconfig.types.json"] and "scripts/build.mjs names it" in skipped["tsc:tsconfig.types.json"]
+    def skipped(at: Path):
+        return [t for t in typescript.plan(at, root) if t.tool == "tsc" and "scripts/" in getattr(t, "reason", "")]
+    [tool] = skipped(root)
+    assert tool.id == "tsc:tsconfig.types.json" and tool.reason.startswith("scripts/build.mjs names it")
+    run = tool.new_run()
+    assert run.covers(str(root / "lib" / "a.ts")) and not run.covers(str(root / "site" / "a.ts"))  # what it includes
+    assert not skipped(root / "site")
 
 
 def test_a_skipped_tsc_that_checks_javascript_covers_it(tmp_path: Path) -> None:
