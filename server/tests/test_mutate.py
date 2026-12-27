@@ -1317,6 +1317,14 @@ def test_a_helper_that_leaves_the_process_group_dies_on_a_timeout(repo, tmp_path
     assert spared, "srcly killed a process outside its copy"
 
 
+def test_a_child_that_holds_the_output_does_not_hold_the_run(tmp_path):
+    runner = runners.Cold(tmp_path, ["/bin/sh", "-c", "sleep 30 & echo $! > pid"], [], tmp_path, dict(os.environ))
+    t = time.time()
+    assert runner.run(20.0)[0] == "survived"
+    assert time.time() - t < 10
+    assert not _left([int((tmp_path / "pid").read_text())])
+
+
 # --- the warm pytest session ------------------------------------------------------------------------
 
 SESSION_MOD = '''\

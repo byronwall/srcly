@@ -69,24 +69,25 @@ def _below(pids: set[int], rows: list[tuple[int, int, int]] | None = None) -> se
     return found - {os.getpid()}
 
 
-def left_group(pgid: int) -> set[int]:
+def left_group(pgid: int) -> set[int] | None:
     """
-    What is left of the group of a test process srcly has reaped, with its descendants. While a group holds a
+    What is left of the group of a test process srcly has reaped, with its descendants; None when the group is gone.
+    While a group holds a
     process, its id is not given to a new one. So a process with that id now means the group emptied and the id
     was reused: nothing in it is srcly's.
     """
     try:
         os.kill(pgid, 0)
-        return set()
+        return None
     except ProcessLookupError:
         pass
     except PermissionError:
-        return set()
+        return None
     try:
         os.killpg(pgid, 0)
     except (ProcessLookupError, PermissionError):
-        return set()
-    return tree(pgid)
+        return None
+    return tree(pgid)  # empty when `ps` does not run: the group is still signalled
 
 
 def _procs():
