@@ -320,6 +320,8 @@ class PyFileExtractor:
 
     def _chain(self, n: Node) -> Optional[List[Node]]:
         """`a.b.c` as [a, b, c] when rooted at an identifier (or `self`, `super()`); None otherwise."""
+        if n.type == "dotted_name":  # `case Status.OPEN:`
+            return n.named_children
         parts: List[Node] = []
         cur = n
         while cur.type == "attribute":
@@ -545,7 +547,7 @@ class PyFileExtractor:
             for c in n.named_children:
                 self.scope.locals.pop(_text(c), None)
             return
-        if t == "attribute":
+        if t == "attribute" or (t == "dotted_name" and n.named_child_count > 1):
             self._on_attribute(n, "read")
             return
         if t == "call":
