@@ -76,6 +76,8 @@ export function buildPrimaryProgram(args: AnalyzerArgs, reportProgress?: Analyze
   reportProgress?.({ step: "program", message: `Building TypeScript program for ${files.size} files`, completed: 0, total: files.size });
   // The Program names a linked package's files by their real paths only, so keep the path each import found them through.
   const links = new Map<string, string>();
+  // A package's types are the ones its `package.json` names, so that file is an input too.
+  const manifests = new Set<string>();
   const host: TypeScript.CompilerHost = ts.createCompilerHost(resolution.primary.options);
   const realpath = host.realpath;
   if (realpath) {
@@ -85,9 +87,17 @@ export function buildPrimaryProgram(args: AnalyzerArgs, reportProgress?: Analyze
       return real;
     };
   }
+  // TypeScript's own is not one: srcly's copy has another path or time after each install of srcly.
+  const lib = path.dirname(ts.getDefaultLibFilePath(resolution.primary.options));
+  const own = [path.join(lib, "package.json"), path.join(lib, "..", "package.json")];
+  const readFile = host.readFile;
+  host.readFile = (file) => {
+    if (path.basename(file) === "package.json" && !own.includes(path.normalize(file))) manifests.add(path.normalize(file));
+    return readFile(file);
+  };
   const program = ts.createProgram([...files], resolution.primary.options, host);
   reportProgress?.({ step: "program", message: `TypeScript program ready (${files.size} files)`, completed: files.size, total: files.size });
-  return { ts, modulePath, program, resolution, links };
+  return { ts, modulePath, program, resolution, links, manifests: [...manifests] };
 }
 
 /** The Program's root files: the given roots of a scoped Program, else each analyzed file the configs name. */

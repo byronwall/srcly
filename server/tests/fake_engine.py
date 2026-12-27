@@ -357,6 +357,7 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--tsconfig", default=None)
     parser.add_argument("--language", default="typescript")
     parser.add_argument("--python", default=None)
+    parser.add_argument("--install-markers", default="")
     parser.add_argument("--delay", action="append", default=[])
     parser.add_argument("--hang", action="append", default=[])
     parser.add_argument("--hold", action="append", default=[])
