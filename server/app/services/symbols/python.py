@@ -91,7 +91,7 @@ class PyProgram:
     def find_definer(self, file: Path, name: str, depth: int = 0) -> Tuple[Path, str]:
         """Pass a name through the modules that only import it, most often a package's `__init__`, to the one that defines it ("" = a submodule)."""
         info = self.infos.get(file)
-        if info is None or depth > 10 or not info.is_package or name in self.defined.get(file, set()):
+        if info is None or depth > 10 or name in self.defined.get(file, set()):
             return file, name
         src = info.imported_names.get(name)
         if src is None:

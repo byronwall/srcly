@@ -449,7 +449,7 @@ def test_a_file_with_no_module_name_uses_the_modules_it_imports(tmp_path: Path):
     write(tmp_path, "app/models.py", "from .enums import Status\n")
     write(tmp_path, "helper.py", "def beside(): pass\n")
     write(tmp_path, "my-scripts/helper.py", "def beside(): pass\n")
-    write(tmp_path, "my-scripts/run-it.py", "import app.enums, helper\nfrom app.enums import Status\ndef own(): pass\napp.enums.go()\nhelper.beside()\nStatus.open\nown()\n")
+    write(tmp_path, "my-scripts/run-it.py", "import app.enums, helper\nfrom app.models import Status\ndef own(): pass\napp.enums.go()\nhelper.beside()\nStatus.open\nown()\n")
     write(tmp_path, "main.py", "from helper import beside\nbeside()\n")
     r = refs(build_symbol_index(tmp_path, use_cache=False))
     script = "my-scripts/run-it.py"
