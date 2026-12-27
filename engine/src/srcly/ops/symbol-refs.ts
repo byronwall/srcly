@@ -53,6 +53,30 @@ export function symbolRefsOp(session: EngineSession, params: { files?: unknown; 
   const ownerOf = owners(tier1);
   const toSource = builtSources(tier1, root);
   let failed = 0;
+  // A TypeScript assertion on one name must not lose the whole answer. Many mean the checker is broken.
+  const guarded = <T>(node: TypeScript.Node, ask: () => T): T | undefined => {
+    try {
+      return ask();
+    } catch (error) {
+      if (++failed > MAX_FAILED) throw error;
+      const source = node.getSourceFile();
+      const { line, character } = source.getLineAndCharacterOfPosition(node.getStart(source));
+      console.error(`symbolRefs: ${rel(source.fileName)}:${line + 1}:${character + 1} not bound: ${String(error)}`);
+      return undefined;
+    }
+  };
+  // Every file of the program, also when only some are asked for: a write anywhere replaces the member.
+  const replaced = new Set<string>();
+  for (const primary of program.getSourceFiles()) {
+    if (!own(primary)) continue;
+    cancellation?.throwIfCancelled();
+    const routed = ownerOf(primary.fileName);
+    const visit = (node: TypeScript.Node) => {
+      guarded(node, () => replacedBy(ts, routed?.checker ?? primaryChecker, node).forEach((decl) => replaced.add(placeOf(decl))));
+      ts.forEachChild(node, visit);
+    };
+    visit(routed?.program.getSourceFile(primary.fileName) ?? primary);
+  }
   const files = sources.map((primary) => {
     cancellation?.throwIfCancelled();
     // A file whose own tsconfig resolves imports differently binds in that config's Program.
@@ -65,17 +89,6 @@ export function symbolRefsOp(session: EngineSession, params: { files?: unknown; 
       return { line: at.line + 1, column: at.character + 1 };
     };
     const unresolved = (node: TypeScript.Node): SymbolRef => ({ source: null, ...place(node), endColumn: place(node).column + node.getWidth(source), kind: "read", target: null, unbound: "unresolved" });
-    // A TypeScript assertion on one name must not lose the whole answer. Many mean the checker is broken.
-    const guarded = <T>(node: TypeScript.Node, ask: () => T): T | undefined => {
-      try {
-        return ask();
-      } catch (error) {
-        if (++failed > MAX_FAILED) throw error;
-        const { line, column } = place(node);
-        console.error(`symbolRefs: ${rel(source.fileName)}:${line}:${column} not bound: ${String(error)}`);
-        return undefined;
-      }
-    };
     const visit = (node: TypeScript.Node) => {
       guarded(node, () => {
         for (const [member, of] of standsFor(ts, checker, node)) {
@@ -93,7 +106,7 @@ export function symbolRefsOp(session: EngineSession, params: { files?: unknown; 
       // `super(…)` in a constructor constructs the base class: it binds to the class, as `new Base()` does.
       const superCall = node.kind === ts.SyntaxKind.SuperKeyword && ts.isCallExpression(node.parent) && node.parent.expression === node;
       if (ts.isIdentifier(node) || ts.isPrivateIdentifier(node) || keyed || superCall) {
-        const ref = guarded(node, () => bind(ts, checker, source, node as BoundNode, own, intern, toSource)) ?? unresolved(node);
+        const ref = guarded(node, () => bind(ts, checker, source, node as BoundNode, own, intern, toSource, replaced)) ?? unresolved(node);
         if (ref === "skip") return;
         if (ref !== "external") ref.source = enclosing(ts, node, source, intern);
         if (ref === "external") counts.external += 1;
@@ -295,6 +308,7 @@ function bind(
   own: (source: TypeScript.SourceFile) => boolean,
   intern: (decl: TypeScript.Declaration, home: TypeScript.SourceFile) => number,
   toSource: (bound: TypeScript.TypeChecker, symbol: TypeScript.Symbol, alias: TypeScript.Symbol | undefined) => TypeScript.Symbol | undefined,
+  replaced: Set<string>,
 ): SymbolRef | "external" | "skip" {
   const parent = node.parent;
   if (!parent || skipped(ts, node, parent)) return "skip";
@@ -329,9 +343,11 @@ function bind(
     if (sourceDecl) decl = sourceDecl;
   }
   // The receiver's own member stands alone when its declared type names none of the program's own: a library's type, `Record<string, F>`.
-  const held = heldMember(ts, checker, node, decl);
+  const held = heldMember(ts, checker, node, decl, replaced);
   const mine = held && own(held.getSourceFile()) ? held : undefined;
   decl ??= mine;
+  // A member that the program replaces may not be the one that runs: only the write names it.
+  const runs = mine && (kind === "write" || !replaced.has(placeOf(mine))) ? mine : undefined;
   if (!decl) {
     const receiver = (ts.isPropertyAccessExpression(parent) && parent.name === node) || (ts.isElementAccessExpression(parent) && parent.argumentExpression === node) ? parent.expression : null;
     const any = receiver ? (checker.getTypeAtLocation(receiver).flags & ts.TypeFlags.Any) !== 0 : false;
@@ -342,7 +358,7 @@ function bind(
   if (!all.length && mine) all.push(mine);
   if (!all.length) return "external";
   const [first, ...rest] = all.map((d) => intern(d, d.getSourceFile()));
-  return { ...ref, target: first, unbound: null, ...(rest.length ? { also: rest } : {}), ...(mine ? { own: intern(mine, mine.getSourceFile()) } : {}) };
+  return { ...ref, target: first, unbound: null, ...(rest.length ? { also: rest } : {}), ...(runs ? { own: intern(runs, runs.getSourceFile()) } : {}) };
 }
 
 /**
@@ -352,29 +368,49 @@ function bind(
  * holds; `super.run` is the base class's. A receiver that only its type names (a parameter, `this`, an
  * entry of a list) has no known member.
  */
-function heldMember(ts: Ts, checker: TypeScript.TypeChecker, node: BoundNode, bound: TypeScript.Declaration | undefined): TypeScript.Declaration | undefined {
+function heldMember(ts: Ts, checker: TypeScript.TypeChecker, node: BoundNode, bound: TypeScript.Declaration | undefined, replaced: Set<string>): TypeScript.Declaration | undefined {
   const parent = node.parent;
   if (!(ts.isPropertyAccessExpression(parent) && parent.name === node) && !(ts.isElementAccessExpression(parent) && parent.argumentExpression === node)) return undefined;
   if (parent.expression.kind === ts.SyntaxKind.SuperKeyword) return bound;
-  return memberOf(ts, checker, valueOf(ts, checker, parent.expression), (node as TypeScript.Identifier).text);
+  return memberOf(ts, checker, valueOf(ts, checker, parent.expression, replaced), (node as TypeScript.Identifier).text);
 }
 
 /** The object literal or `new` that an expression is known to be, through `const` names, imports, casts and literal properties. */
-function valueOf(ts: Ts, checker: TypeScript.TypeChecker, expr: TypeScript.Expression, depth = 0): TypeScript.Expression | undefined {
+function valueOf(ts: Ts, checker: TypeScript.TypeChecker, expr: TypeScript.Expression, replaced: Set<string>, depth = 0): TypeScript.Expression | undefined {
   while (ts.isParenthesizedExpression(expr) || ts.isAsExpression(expr) || ts.isSatisfiesExpression(expr) || ts.isNonNullExpression(expr)) expr = expr.expression;
   if (ts.isObjectLiteralExpression(expr) || ts.isNewExpression(expr)) return expr;
   if (depth > 8) return undefined;
   const held = (symbol: TypeScript.Symbol | undefined) => {
     const decl = (symbol && symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol)?.valueDeclaration;
     const fixed = decl && ts.isVariableDeclaration(decl) && ts.isIdentifier(decl.name) && ts.getCombinedNodeFlags(decl) & ts.NodeFlags.Const;
-    return fixed && decl.initializer ? valueOf(ts, checker, decl.initializer, depth + 1) : undefined;
+    return fixed && decl.initializer ? valueOf(ts, checker, decl.initializer, replaced, depth + 1) : undefined;
   };
   if (ts.isIdentifier(expr)) return held(checker.getSymbolAtLocation(expr));
   const name = ts.isPropertyAccessExpression(expr) ? expr.name.text : ts.isElementAccessExpression(expr) && ts.isStringLiteralLike(expr.argumentExpression) ? expr.argumentExpression.text : undefined;
   if (name === undefined) return undefined;
-  const member = memberOf(ts, checker, valueOf(ts, checker, (expr as TypeScript.PropertyAccessExpression).expression, depth + 1), name);
+  const member = memberOf(ts, checker, valueOf(ts, checker, (expr as TypeScript.PropertyAccessExpression).expression, replaced, depth + 1), name);
+  if (member && replaced.has(placeOf(member))) return undefined;
   if (member && ts.isShorthandPropertyAssignment(member)) return held(checker.getShorthandAssignmentValueSymbol(member));
-  return member && ts.isPropertyAssignment(member) ? valueOf(ts, checker, member.initializer, depth + 1) : undefined;
+  return member && ts.isPropertyAssignment(member) ? valueOf(ts, checker, member.initializer, replaced, depth + 1) : undefined;
+}
+
+/** A declaration's place, the same in every Program that reads its file. */
+const placeOf = (decl: TypeScript.Declaration) => `${decl.getSourceFile().fileName}:${decl.pos}`;
+
+/** The members of a known object that `X.run = …` or `Object.assign(X, { run })` replaces: X may then run another function. */
+function replacedBy(ts: Ts, checker: TypeScript.TypeChecker, node: TypeScript.Node): TypeScript.Declaration[] {
+  const known = (expr: TypeScript.Expression) => valueOf(ts, checker, expr, new Set());
+  const name = ts.isPropertyAccessExpression(node) ? node.name : ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression) ? node.argumentExpression : undefined;
+  if (name && kindOf(ts, name) === "write") {
+    const member = memberOf(ts, checker, known((node as TypeScript.PropertyAccessExpression).expression), name.text);
+    return member ? [member] : [];
+  }
+  if (!ts.isCallExpression(node) || node.arguments.length < 2 || !ts.isPropertyAccessExpression(node.expression) || node.expression.getText() !== "Object.assign") return [];
+  const value = known(node.arguments[0]);
+  if (!value) return [];
+  const given = node.arguments.slice(1).map((arg) => checker.getTypeAtLocation(arg)).flatMap((type) => (type.isUnion() ? type.types : [type]));
+  const gives = (key: string) => given.some((type) => type.flags & ts.TypeFlags.Any || checker.getPropertyOfType(type, key));
+  return checker.getPropertiesOfType(checker.getTypeAtLocation(value)).flatMap((p) => (gives(p.name) ? (memberOf(ts, checker, value, p.name) ?? []) : []));
 }
 
 /**
@@ -389,7 +425,6 @@ function standsFor(ts: Ts, checker: TypeScript.TypeChecker, node: TypeScript.Nod
   const members = (literal ? node.properties : (node as TypeScript.ClassLikeDeclaration).members).filter(
     (m) => m.name && !ts.isComputedPropertyName(m.name) && !ts.isPrivateIdentifier(m.name) && !(ts.getCombinedModifierFlags(m) & ts.ModifierFlags.Static) && (!literal || ts.isMethodDeclaration(m) || ts.isAccessor(m) || (ts.isPropertyAssignment(m) && ts.isFunctionLike(m.initializer))),
   );
-  if (!members.length) return [];
   const types = new Set<TypeScript.Type>();
   const above = (type: TypeScript.Type | undefined) => {
     if (!type || types.has(type)) return;
@@ -403,10 +438,21 @@ function standsFor(ts: Ts, checker: TypeScript.TypeChecker, node: TypeScript.Nod
   };
   if (literal) above(checker.getContextualType(node));
   else heritage(node);
-  return members.map((member) => {
+  const of = (name: string) => [...types].flatMap((type) => (type.isUnion() ? [] : (checker.getPropertyOfType(type, name) ?? [])));
+  const out = members.map((member): [TypeScript.Declaration, TypeScript.Symbol[]] => {
     const name = (member.name as TypeScript.Identifier).text;
-    return [member, [...types].flatMap((type) => (type.isUnion() ? [] : (checker.getPropertyOfType(type, name) ?? [])))];
+    return [member, of(name)];
   });
+  // `class Lazy extends Core implements Rel {}`: Core's own `get` is what runs for `Rel.get`.
+  if (!literal && node.heritageClauses?.length === 2) {
+    const made = checker.getTypeAtLocation(node);
+    const promised = node.heritageClauses[1].types.flatMap((base) => checker.getPropertiesOfType(checker.getTypeAtLocation(base)));
+    for (const { name } of promised) {
+      const member = checker.getPropertyOfType(made, name)?.valueDeclaration;
+      if (member && ts.isClassElement(member) && member.parent !== node) out.push([member, of(name)]);
+    }
+  }
+  return out;
 }
 
 /** An object's own member: a literal's property, or a member of the class that `new` makes, an inherited one included. */

@@ -203,10 +203,12 @@ def join(result: SymbolRefsResult, symbols: Dict[str, Symbol]) -> CheckerRefs:
                     out.references.append(Reference(source=source, target=target, kind=r.kind, line=r.line, column=r.column, end_column=r.endColumn))
                 elif r.kind in ("call", "instantiate"):
                     out.self_calls.append((source, r.line))
-    stands: Dict[Tuple[str, int, int], Tuple[Optional[str], Set[Tuple[str, int, int]]]] = {}
+    # A getter and its setter are one symbol, so one implementation; a member with no symbol is named by its position.
+    stands: Dict[object, Tuple[Optional[str], Set[Tuple[str, int, int]]]] = {}
     for impl in result.implementations:
         sid = targets[impl.member]
-        stands.setdefault(key(impl.member), (sid if files.declares(result.targets[impl.member], sid) else None, set()))[1].update(key(i) for i in impl.of)
+        sid = sid if files.declares(result.targets[impl.member], sid) else None
+        stands.setdefault(sid or key(impl.member), (sid, set()))[1].update(key(i) for i in impl.of)
     for sid, members in stands.values():
         for member in sorted(members):
             declared[member].implementations += 1

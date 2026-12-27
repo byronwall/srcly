@@ -36,3 +36,17 @@ export class Loud extends Alarm {
     super.run();
   }
 }
+class Core {
+  run() {}
+}
+export class Lazy extends Core implements Job {
+  name = "f";
+}
+const HOOKS: { open(): void; close(): void; keep(): void } = { open() {}, close() {}, keep() {} };
+export function install(open: () => void) {
+  Object.assign(HOOKS, { open });
+  HOOKS.close = open;
+  HOOKS.open();
+  HOOKS.close();
+  HOOKS.keep();
+}

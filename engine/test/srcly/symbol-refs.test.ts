@@ -90,6 +90,10 @@ describe("symbolRefs binds every identifier with the checker", () => {
       ['SORT.compare("a", "b");', 25, column(25, "compare")],
       // `super.run()` is the base class's, whatever overrides it.
       ["super.run();", 32, "32:3"],
+      // A member that the program replaces may run another function: only its type is known.
+      ["HOOKS.open();", 45, null],
+      ["HOOKS.close();", 45, null],
+      ["HOOKS.keep();", 45, column(45, "keep", 1)],
     ]);
     // Each function names every declared member that a call through a type can bind to, those of the types above included.
     const place = (i: number) => `${known.targets[i].name}:${known.targets[i].line}`;
@@ -102,6 +106,9 @@ describe("symbolRefs binds every identifier with the checker", () => {
       ["at:31", ["at:27"]],
       ["run:32", ["run:4"]],
       ["run:35", ["run:32", "run:4"]],
+      // A class that inherits what its interface asks for: the base's own member runs.
+      ["name:43", ["name:3"]],
+      ["run:40", ["run:4"]],
     ]);
   });
 
