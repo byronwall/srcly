@@ -273,6 +273,15 @@ class DepGraph(BaseModel):
     edges: List[DepGraphEdge]
 
 
+class SymbolThrough(BaseModel):
+    """A member of a type or base class that a symbol stands in for, and how many uses of it can reach the symbol."""
+
+    member: str
+    file: str
+    line: int
+    uses: int
+
+
 class SymbolGraphNode(BaseModel):
     """A declaration in the symbol reference graph, or a file's module-level code (`kind: module`)."""
 
@@ -295,6 +304,8 @@ class SymbolGraphNode(BaseModel):
     hop: int | None = None
     # `none`: nothing in the index references it; `tests`: only test files do. Absent otherwise (and for modules).
     refs: str | None = None
+    # The declared members (`T.run`) whose uses can reach it, when only a type names the receiver. No edges.
+    through: list[SymbolThrough] | None = None
 
 
 class SymbolGraphEdge(BaseModel):

@@ -69,6 +69,42 @@ describe("symbolRefs binds every identifier with the checker", () => {
     expect(at(39, "anon()")).toMatchObject({ kind: "call", to: { file: "src/anon.ts", name: "default", line: 1, column: 16 } });
   });
 
+  it("adds the member a known object runs to the one its declared type names, and none for a receiver known by type alone", () => {
+    const known = symbolRefsOp(createEngineSession({ root, source: ".", tsconfig: null, typescriptFrom: root }), { files: ["src/known.ts"] });
+    const text = fs.readFileSync(path.join(root, "src/known.ts"), "utf8").split("\n");
+    const calls = known.files[0].refs.filter((r) => r.kind === "call").map((r) => {
+      const own = r.own === undefined ? null : known.targets[r.own];
+      return [text[r.line - 1].trim(), known.targets[r.target!].line, own && `${own.line}:${own.column}`];
+    });
+    const column = (line: number, name: string, nth = 0) => `${line}:${text[line - 1].split(name).slice(0, nth + 1).join(name).length + 1}`;
+    expect(calls).toEqual([
+      ["JOB.run();", 4, column(7, "run")],
+      ['JOB["run"]();', 4, column(7, "run")],
+      ["JOB.next!.run();", 4, column(7, "run", 1)],
+      ["JOBS.first.run();", 4, column(8, "run")],
+      ["JOBS.again.run();", 4, column(7, "run")],
+      ["made.bump();", 9, "6:3"],
+      ["job.run();", 4, null],
+      ["later.run();", 4, null],
+      ["TABLE.run();", 24, column(24, "run")],
+      ['SORT.compare("a", "b");', 25, column(25, "compare")],
+      // `super.run()` is the base class's, whatever overrides it.
+      ["super.run();", 32, "32:3"],
+    ]);
+    // Each function names every declared member that a call through a type can bind to, those of the types above included.
+    const place = (i: number) => `${known.targets[i].name}:${known.targets[i].line}`;
+    expect(known.implementations.map((i) => [place(i.member), i.of.map(place)])).toEqual([
+      ["run:7", ["run:4"]],
+      ["run:7", ["run:4"]],
+      ["run:8", ["run:4"]],
+      ["run:10", ["run:4"]],
+      ["name:30", ["name:3"]],
+      ["at:31", ["at:27"]],
+      ["run:32", ["run:4"]],
+      ["run:35", ["run:32", "run:4"]],
+    ]);
+  });
+
   it("binds a forward reference to a block-local alias", () => {
     expect(at(20, "Local").to).toMatchObject({ file: "src/use.tsx", name: "Local", line: 23, meaning: "type", scope: "local" });
   });

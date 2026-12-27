@@ -40,6 +40,7 @@ export function symbolRefsOp(session: EngineSession, params: { files?: unknown; 
 
   const counts = { files: sources.length, bound: 0, unbound: 0, external: 0 };
   const targets: SymbolRefTarget[] = [];
+  const implementations: SymbolRefsResult["implementations"] = [];
   const indexOf = new Map<TypeScript.Node, number>();
   const intern = (decl: TypeScript.Declaration, home: TypeScript.SourceFile) => {
     let index = indexOf.get(decl);
@@ -59,7 +60,30 @@ export function symbolRefsOp(session: EngineSession, params: { files?: unknown; 
     const source: TypeScript.SourceFile = routed?.program.getSourceFile(primary.fileName) ?? primary;
     const checker: TypeScript.TypeChecker = routed?.checker ?? primaryChecker;
     const refs: SymbolRef[] = [];
+    const place = (node: TypeScript.Node) => {
+      const at = source.getLineAndCharacterOfPosition(node.getStart(source));
+      return { line: at.line + 1, column: at.character + 1 };
+    };
+    const unresolved = (node: TypeScript.Node): SymbolRef => ({ source: null, ...place(node), endColumn: place(node).column + node.getWidth(source), kind: "read", target: null, unbound: "unresolved" });
+    // A TypeScript assertion on one name must not lose the whole answer. Many mean the checker is broken.
+    const guarded = <T>(node: TypeScript.Node, ask: () => T): T | undefined => {
+      try {
+        return ask();
+      } catch (error) {
+        if (++failed > MAX_FAILED) throw error;
+        const { line, column } = place(node);
+        console.error(`symbolRefs: ${rel(source.fileName)}:${line}:${column} not bound: ${String(error)}`);
+        return undefined;
+      }
+    };
     const visit = (node: TypeScript.Node) => {
+      guarded(node, () => {
+        for (const [member, of] of standsFor(ts, checker, node)) {
+          // A workspace package's built `.d.ts` is followed to its source, as a reference to it is.
+          const known = of.flatMap((s) => (s.declarations?.[0]?.getSourceFile().isDeclarationFile ? toSource(checker, s, undefined) : s)?.declarations ?? []).filter((d) => d !== member && own(d.getSourceFile()));
+          if (known.length) implementations.push({ member: intern(member, source), of: [...new Set(known.map((d) => intern(d, d.getSourceFile())))] });
+        }
+      });
       // `x["run"]()` names a member as a string: the same reference as `x.run()`.
       // `T["limits"]` in a type names the member `limits` of T as well (#741).
       const keyed =
@@ -69,16 +93,7 @@ export function symbolRefsOp(session: EngineSession, params: { files?: unknown; 
       // `super(…)` in a constructor constructs the base class: it binds to the class, as `new Base()` does.
       const superCall = node.kind === ts.SyntaxKind.SuperKeyword && ts.isCallExpression(node.parent) && node.parent.expression === node;
       if (ts.isIdentifier(node) || ts.isPrivateIdentifier(node) || keyed || superCall) {
-        let ref: ReturnType<typeof bind>;
-        try {
-          ref = bind(ts, checker, source, node as BoundNode, own, intern, toSource);
-        } catch (error) {
-          // A TypeScript assertion on one name must not lose the whole answer. Many mean the checker is broken.
-          if (++failed > MAX_FAILED) throw error;
-          const at = source.getLineAndCharacterOfPosition(node.getStart(source));
-          console.error(`symbolRefs: ${rel(source.fileName)}:${at.line + 1}:${at.character + 1} not bound: ${String(error)}`);
-          ref = { source: null, line: at.line + 1, column: at.character + 1, endColumn: at.character + 1 + node.getWidth(source), kind: "read", target: null, unbound: "unresolved" };
-        }
+        const ref = guarded(node, () => bind(ts, checker, source, node as BoundNode, own, intern, toSource)) ?? unresolved(node);
         if (ref === "skip") return;
         if (ref !== "external") ref.source = enclosing(ts, node, source, intern);
         if (ref === "external") counts.external += 1;
@@ -104,6 +119,7 @@ export function symbolRefsOp(session: EngineSession, params: { files?: unknown; 
     nullProof: tier1.generation.nullProof,
     reason: null,
     targets,
+    implementations,
     files,
     counts,
   });
@@ -312,6 +328,10 @@ function bind(
     const sourceDecl = fromSource ? pick(ts, fromSource, position === "type") : undefined;
     if (sourceDecl) decl = sourceDecl;
   }
+  // The receiver's own member stands alone when its declared type names none of the program's own: a library's type, `Record<string, F>`.
+  const held = heldMember(ts, checker, node, decl);
+  const mine = held && own(held.getSourceFile()) ? held : undefined;
+  decl ??= mine;
   if (!decl) {
     const receiver = (ts.isPropertyAccessExpression(parent) && parent.name === node) || (ts.isElementAccessExpression(parent) && parent.argumentExpression === node) ? parent.expression : null;
     const any = receiver ? (checker.getTypeAtLocation(receiver).flags & ts.TypeFlags.Any) !== 0 : false;
@@ -319,9 +339,80 @@ function bind(
   }
   // A member of a union means each class's own member: every one is a target, the program's own only.
   const all = [decl, ...(symbol && !alias ? siblings(ts, symbol, decl) : [])].filter((d) => own(d.getSourceFile()));
+  if (!all.length && mine) all.push(mine);
   if (!all.length) return "external";
   const [first, ...rest] = all.map((d) => intern(d, d.getSourceFile()));
-  return { ...ref, target: first, unbound: null, ...(rest.length ? { also: rest } : {}) };
+  return { ...ref, target: first, unbound: null, ...(rest.length ? { also: rest } : {}), ...(mine ? { own: intern(mine, mine.getSourceFile()) } : {}) };
+}
+
+/**
+ * The member that a known object itself has, for a name that its declared type binds. In
+ * `const X: T = { run() {} }` the checker binds `X.run` to `T.run`, and the program runs X's own `run`.
+ * Known means a `const` that holds an object literal or a `new C()`, or a property that such a literal
+ * holds; `super.run` is the base class's. A receiver that only its type names (a parameter, `this`, an
+ * entry of a list) has no known member.
+ */
+function heldMember(ts: Ts, checker: TypeScript.TypeChecker, node: BoundNode, bound: TypeScript.Declaration | undefined): TypeScript.Declaration | undefined {
+  const parent = node.parent;
+  if (!(ts.isPropertyAccessExpression(parent) && parent.name === node) && !(ts.isElementAccessExpression(parent) && parent.argumentExpression === node)) return undefined;
+  if (parent.expression.kind === ts.SyntaxKind.SuperKeyword) return bound;
+  return memberOf(ts, checker, valueOf(ts, checker, parent.expression), (node as TypeScript.Identifier).text);
+}
+
+/** The object literal or `new` that an expression is known to be, through `const` names, imports, casts and literal properties. */
+function valueOf(ts: Ts, checker: TypeScript.TypeChecker, expr: TypeScript.Expression, depth = 0): TypeScript.Expression | undefined {
+  while (ts.isParenthesizedExpression(expr) || ts.isAsExpression(expr) || ts.isSatisfiesExpression(expr) || ts.isNonNullExpression(expr)) expr = expr.expression;
+  if (ts.isObjectLiteralExpression(expr) || ts.isNewExpression(expr)) return expr;
+  if (depth > 8) return undefined;
+  const held = (symbol: TypeScript.Symbol | undefined) => {
+    const decl = (symbol && symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol)?.valueDeclaration;
+    const fixed = decl && ts.isVariableDeclaration(decl) && ts.isIdentifier(decl.name) && ts.getCombinedNodeFlags(decl) & ts.NodeFlags.Const;
+    return fixed && decl.initializer ? valueOf(ts, checker, decl.initializer, depth + 1) : undefined;
+  };
+  if (ts.isIdentifier(expr)) return held(checker.getSymbolAtLocation(expr));
+  const name = ts.isPropertyAccessExpression(expr) ? expr.name.text : ts.isElementAccessExpression(expr) && ts.isStringLiteralLike(expr.argumentExpression) ? expr.argumentExpression.text : undefined;
+  if (name === undefined) return undefined;
+  const member = memberOf(ts, checker, valueOf(ts, checker, (expr as TypeScript.PropertyAccessExpression).expression, depth + 1), name);
+  if (member && ts.isShorthandPropertyAssignment(member)) return held(checker.getShorthandAssignmentValueSymbol(member));
+  return member && ts.isPropertyAssignment(member) ? valueOf(ts, checker, member.initializer, depth + 1) : undefined;
+}
+
+/**
+ * The members that a declaration stands in for: `T.run` for the `run` of an object literal where a `T` is
+ * expected, `I.run` or `Base.run` for the `run` of a class that implements I or extends Base, and the same
+ * member of every type above those. A call that binds to one of them can run the declaration.
+ */
+function standsFor(ts: Ts, checker: TypeScript.TypeChecker, node: TypeScript.Node): [TypeScript.Declaration, TypeScript.Symbol[]][] {
+  const literal = ts.isObjectLiteralExpression(node);
+  if (!literal && !(ts.isClassLike(node) && node.heritageClauses)) return [];
+  // A literal's data has no symbol in srcly's index: only what can run is reported.
+  const members = (literal ? node.properties : (node as TypeScript.ClassLikeDeclaration).members).filter(
+    (m) => m.name && !ts.isComputedPropertyName(m.name) && !ts.isPrivateIdentifier(m.name) && !(ts.getCombinedModifierFlags(m) & ts.ModifierFlags.Static) && (!literal || ts.isMethodDeclaration(m) || ts.isAccessor(m) || (ts.isPropertyAssignment(m) && ts.isFunctionLike(m.initializer))),
+  );
+  if (!members.length) return [];
+  const types = new Set<TypeScript.Type>();
+  const above = (type: TypeScript.Type | undefined) => {
+    if (!type || types.has(type)) return;
+    types.add(type);
+    if (type.isUnionOrIntersection()) type.types.forEach(above);
+    type.symbol?.declarations?.forEach(heritage);
+  };
+  const heritage = (decl: TypeScript.Node) => {
+    if (!ts.isClassLike(decl) && !ts.isInterfaceDeclaration(decl)) return;
+    for (const clause of decl.heritageClauses ?? []) for (const base of clause.types) above(checker.getTypeAtLocation(base));
+  };
+  if (literal) above(checker.getContextualType(node));
+  else heritage(node);
+  return members.map((member) => {
+    const name = (member.name as TypeScript.Identifier).text;
+    return [member, [...types].flatMap((type) => (type.isUnion() ? [] : (checker.getPropertyOfType(type, name) ?? [])))];
+  });
+}
+
+/** An object's own member: a literal's property, or a member of the class that `new` makes, an inherited one included. */
+function memberOf(ts: Ts, checker: TypeScript.TypeChecker, value: TypeScript.Expression | undefined, name: string): TypeScript.Declaration | undefined {
+  const decl = value && checker.getPropertyOfType(checker.getTypeAtLocation(value), name)?.valueDeclaration;
+  return decl && (ts.isObjectLiteralElementLike(decl) || ts.isClassElement(decl)) ? decl : undefined;
 }
 
 /** Identifiers that are syntax, not a use: import and export clauses, labels, a JSX closing tag. */

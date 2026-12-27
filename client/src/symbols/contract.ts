@@ -25,6 +25,8 @@ export interface SymbolNode {
   hop?: number;
   /** `none`: nothing in the index references it; `tests`: only test files do. Absent otherwise. */
   refs?: "none" | "tests";
+  /** The declared members (`T.run`) whose uses can reach it, when only a type names the receiver. No edges. */
+  through?: { member: string; file: string; line: number; uses: number }[];
 }
 
 export interface SymbolEdge {

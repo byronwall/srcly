@@ -14,7 +14,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple
 
-from app.models import SymbolGraph, SymbolGraphEdge, SymbolGraphNode, SymbolIndexInfo, SymbolPath, SymbolSearchHit, SymbolStats
+from app.models import SymbolGraph, SymbolGraphEdge, SymbolGraphNode, SymbolIndexInfo, SymbolPath, SymbolSearchHit, SymbolStats, SymbolThrough
 from app.services.cache import fingerprint, load_derived, save_derived
 from app.services.deps.common import SourceSignature, is_test_path, source_signature, walk_source_files
 from app.services.inputs import carry, note, recording, stamp, stamp_changed_since, unchanged
@@ -23,7 +23,7 @@ from app.services.dataflow.models import SymbolRefsResult as CheckerResult
 from app.services.symbols.checker import LASTING as LASTING_REASONS
 from app.services.symbols.checker import current_hash, join, still_missing
 from app.services.symbols.checker import query as query_checker
-from app.services.symbols.model import BUILTIN_MEMBERS, REF_KINDS, FileSymbols, PendingMember, RefKind, Reference, Symbol
+from app.services.symbols.model import BUILTIN_MEMBERS, REF_KINDS, DeclaredMember, FileSymbols, PendingMember, RefKind, Reference, Symbol
 
 # Lines kept per merged edge in a response.
 MAX_EDGE_LINES = 12
@@ -62,6 +62,9 @@ class SymbolIndex:
     checked_files: Set[str] = field(default_factory=set)
     # symbol id → the lines where it calls itself. Not in `references`: a self-call is no edge and no use by another symbol.
     self_calls: Dict[str, List[int]] = field(default_factory=dict)
+    # Checker mode: symbol id → the declared members it stands in for, with the uses that can reach it (`through_of`).
+    # Not in `references`: such a use names the type's member, and any implementation may run.
+    through: Dict[str, List[DeclaredMember]] = field(default_factory=dict)
     # Python: a method id → the first line where it calls ``super().__init__(...)``. Which
     # ``__init__`` that runs depends on the class being constructed, so flows resolve it.
     super_inits: Dict[str, int] = field(default_factory=dict)
@@ -255,11 +258,19 @@ class SymbolIndex:
             e.lines.sort()
         return SymbolGraph(root=str(self.root), focus=focus, nodes=nodes, edges=list(merged.values()), truncated=truncated or None, index=self.info())
 
+    def through_of(self, sid: str) -> List[Tuple[DeclaredMember, List[Reference]]]:
+        """The declared members a symbol stands in for, each with its uses outside the symbol itself."""
+        found = [(m, [r for r in m.references if r.source != sid]) for m in self.through.get(sid, [])]
+        return [(m, refs) for m, refs in found if refs]
+
     def refs_of(self, sym: Symbol) -> Optional[str]:
-        """`none` when nothing references a symbol, `tests` when only test files do; None otherwise, and for modules and test symbols."""
+        """
+        `none` when nothing references a symbol or a declared member it stands in for, `tests` when only
+        test files do; None otherwise, and for modules and test symbols.
+        """
         if sym.kind == "module" or self.is_test(sym):
             return None
-        sources = {self.references[i].source for i in self.inc.get(sym.id, [])}
+        sources = {self.references[i].source for i in self.inc.get(sym.id, [])} | {r.source for _, refs in self.through_of(sym.id) for r in refs}
         if not sources:
             return "none"
         if all(is_test_path(self.symbols[s].file) for s in sources if s in self.symbols):
@@ -337,6 +348,7 @@ class SymbolIndex:
             out_count=len({self.references[i].target for i in out_refs}),
             hop=hop,
             refs=self.refs_of(sym),
+            through=[SymbolThrough(member=m.name, file=m.file, line=m.line, uses=len(refs)) for m, refs in self.through_of(sym.id)] or None,
         )
 
     def search(self, query: str, limit: int = 30, include_tests: bool = True) -> List[SymbolSearchHit]:
@@ -537,6 +549,7 @@ def assemble(root: Path, parts: List[FileSymbols], checker: Optional[CheckerResu
         index.program_hash = bound.program_hash
         index.positions = dict(bound.positions)
         index.checked_files = set(bound.files)
+        index.through = bound.through
         index.outside_program = sum(1 for p in parts if Path(p.file).suffix in TS_EXTENSIONS)
     index.members_by_name = members_by_name
     index.self_calls = {sid: sorted(lines) for sid, lines in self_calls.items()}

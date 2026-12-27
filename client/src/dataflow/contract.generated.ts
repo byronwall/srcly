@@ -734,6 +734,10 @@ export type SymbolRefsResult = {
     meaning: "value" | "type";
     scope: "module" | "member" | "local";
   }[];
+  implementations: {
+    member: number;
+    of: number[];
+  }[];
   files: {
     file: string;
     refs: {
@@ -744,6 +748,7 @@ export type SymbolRefsResult = {
       source: number | null;
       target: number | null;
       also?: number[];
+      own?: number;
       clause?: true;
       unbound: "unresolved" | "any" | null;
     }[];
