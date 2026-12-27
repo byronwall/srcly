@@ -336,7 +336,11 @@ function fixedElement(e) {
 //   1. it leaves out every missing value `e` can have (`!== undefined` leaves null);
 //   2. it does not rest on another value that may be missing (`rows[0] === other[0]`);
 //   3. nothing that can change `e` runs between the part it returns and the read (`holdingCheck`, `staleCheck`).
-const sameText = (n, e) => n.kind === e.kind && n.getText() === e.getText();
+const rootOf = (e) => {
+  while (ts.isPropertyAccessExpression(e) || ts.isElementAccessExpression(e)) e = unwrap(e.expression);
+  return ts.isIdentifier(e) ? symbolOf(e) : null;
+};
+const sameText = (n, e) => n.kind === e.kind && n.getText() === e.getText() && rootOf(n) === rootOf(e);
 const isNothing = (n) => n.kind === ts.SyntaxKind.NullKeyword || (ts.isIdentifier(n) && n.text === "undefined");
 function readsThrough(n, e) {
   for (let c = n; ts.isPropertyAccessExpression(c) || ts.isElementAccessExpression(c) || ts.isCallExpression(c); ) {
@@ -354,14 +358,15 @@ function uncheckedType(e) {
   const prop = ts.isStringLiteralLike(e.argumentExpression) || ts.isNumericLiteral(e.argumentExpression) ? owner.getProperty(e.argumentExpression.text) : null;
   return prop ? checker.getTypeOfSymbol(prop) : (owner.getNumberIndexType() ?? owner.getStringIndexType() ?? checker.getTypeAtLocation(e));
 }
-function proves(cond, e, truth, depth = 0) {
+// With `trust`, an equality counts whatever its other side is, as TypeScript has it (`lostByTrust`).
+function proves(cond, e, truth, depth = 0, trust = false) {
   const c = unwrap(cond);
-  if (ts.isPrefixUnaryExpression(c) && c.operator === ts.SyntaxKind.ExclamationToken) return proves(c.operand, e, !truth, depth);
+  if (ts.isPrefixUnaryExpression(c) && c.operator === ts.SyntaxKind.ExclamationToken) return proves(c.operand, e, !truth, depth, trust);
   if (ts.isBinaryExpression(c)) {
     const K = ts.SyntaxKind;
     const op = c.operatorToken.kind;
     if (op === K.AmpersandAmpersandToken || op === K.BarBarToken) {
-      const left = proves(c.left, e, truth, depth), right = proves(c.right, e, truth, depth);
+      const left = proves(c.left, e, truth, depth, trust), right = proves(c.right, e, truth, depth, trust);
       // Both sides ran: the right one is the later proof. Otherwise only one side may have decided it: both must prove it.
       return truth === (op === K.AmpersandAmpersandToken) ? right ?? left : right && left;
     }
@@ -370,19 +375,20 @@ function proves(cond, e, truth, depth = 0) {
     if (!same && ![K.ExclamationEqualsToken, K.ExclamationEqualsEqualsToken].includes(op)) return null;
     const strict = [K.EqualsEqualsEqualsToken, K.ExclamationEqualsEqualsToken].includes(op);
     const [value, other] = isNothing(unwrap(c.left)) ? [unwrap(c.right), unwrap(c.left)] : [unwrap(c.left), unwrap(c.right)];
-    const through = readsThrough(value, e);
     if (isNothing(other)) {
+      const through = readsThrough(value, e);
       // `!== null` leaves `undefined`, which is what a lookup that misses gives.
       if (same === truth || (strict && other.kind === K.NullKeyword)) return null;
       if (through?.optional) return through.read;
       return sameText(value, e) && !(strict && mayHold(uncheckedType(e), MAYBE & ~(ts.TypeFlags.Undefined | ts.TypeFlags.Void))) ? value : null;
     }
-    if (same !== truth || maybeNull(checker.getTypeAtLocation(other))) return null;
-    if (ts.isTypeOfExpression(value)) return sameText(unwrap(value.expression), e) && ts.isStringLiteralLike(other) && !["undefined", "object"].includes(other.text) ? value : null;
-    if (through && !through.optional) return through.read;
-    return (through || sameText(value, e)) && depth <= BUDGET && !unproven(other, depth, true) ? through?.read ?? value : null;
+    return same === truth ? equals(value, other, e, strict, depth, trust) ?? equals(other, value, e, strict, depth, trust) : null;
   }
   if (sameText(c, e)) return truth ? c : null;
+  // `const same = item?.from === id; if (same) …`: TypeScript reads the check through the name when the value cannot change.
+  const named = ts.isIdentifier(c) ? symbolOf(c)?.valueDeclaration : null;
+  if (named && ts.isVariableDeclaration(named) && !named.type && named.initializer && ts.getCombinedNodeFlags(named) & ts.NodeFlags.Const)
+    return depth <= BUDGET && fixed(e) ? proves(named.initializer, e, truth, depth + 1, trust) : null;
   if (ts.isCallExpression(c) && truth) {
     const predicate = checker.getTypePredicateOfSignature?.(checker.getResolvedSignature(c));
     const arg = predicate?.type && !maybeNull(predicate.type) && c.arguments[predicate.parameterIndex];
@@ -390,6 +396,22 @@ function proves(cond, e, truth, depth = 0) {
   }
   const through = readsThrough(c, e);
   return through && (truth || !through.optional) ? through.read : null;
+}
+// What `value === other` says about `e`, which `value` is or reads through.
+function equals(value, other, e, strict, depth, trust) {
+  const through = readsThrough(value, e);
+  // A missing `e` gives `e?.x` undefined, which is never `=== null`.
+  const missing = strict && through ? MAYBE & ~ts.TypeFlags.Null : MAYBE;
+  if (!trust && mayHold(checker.getTypeAtLocation(other), missing)) return null;
+  if (ts.isTypeOfExpression(value)) return sameText(unwrap(value.expression), e) && ts.isStringLiteralLike(other) && !["undefined", "object"].includes(other.text) ? value : null;
+  if (through && !through.optional) return through.read;
+  if (!through && !sameText(value, e)) return null;
+  return trust || fixedElement(other) || (depth <= BUDGET && !unproven(other, depth, true)) ? through?.read ?? value : null;
+}
+// Nothing can write to the value after its first check: a name with no write, or a `readonly` property of one.
+function fixed(e) {
+  if (ts.isPropertyAccessExpression(e)) return !changeable(e) && fixed(unwrap(e.expression));
+  return e.kind === ts.SyntaxKind.ThisKeyword || (ts.isIdentifier(e) && !writesTo(symbolOf(e), e.getSourceFile()).length);
 }
 const leaves = (s) => {
   const last = ts.isBlock(s) ? s.statements[s.statements.length - 1] : s;
@@ -408,7 +430,7 @@ function writesText(node, e) {
   return false;
 }
 // The proof in the nearest condition of this function that must hold for control to be at `e`; null when there is none.
-function controllingCheck(e, depth = 0) {
+function controllingCheck(e, depth = 0, trust = false) {
   for (let n = e, p = e.parent; p && !ts.isFunctionLike(n); n = p, p = p.parent) {
     let cond = null, truth = true;
     if (ts.isIfStatement(p) && n !== p.expression) [cond, truth] = [p.expression, n === p.thenStatement];
@@ -417,18 +439,46 @@ function controllingCheck(e, depth = 0) {
     else if (ts.isBinaryExpression(p) && n === p.right && p.operatorToken.kind === ts.SyntaxKind.BarBarToken) [cond, truth] = [p.left, false];
     else if (ts.isWhileStatement(p) && n === p.statement) cond = p.expression;
     else if (ts.isForStatement(p) && (n === p.statement || n === p.incrementor)) cond = p.condition ?? null;
-    const proof = cond && proves(cond, e, truth, depth);
+    const proof = ts.isCaseClause(p) && n !== p.expression ? caseProof(p, e, depth, trust) : cond && proves(cond, e, truth, depth, trust);
     if (proof) return proof;
     if (!ts.isBlock(p) && !ts.isSourceFile(p) && !ts.isCaseOrDefaultClause(p)) continue;
     for (let i = p.statements.indexOf(n) - 1; i >= 0; i--) {
       const s = p.statements[i];
       if (writesText(s, e)) return null;
       if (!ts.isIfStatement(s)) continue;
-      const after = (leaves(s.thenStatement) && proves(s.expression, e, false, depth)) || (s.elseStatement && leaves(s.elseStatement) && proves(s.expression, e, true, depth));
+      const after = (leaves(s.thenStatement) && proves(s.expression, e, false, depth, trust)) || (s.elseStatement && leaves(s.elseStatement) && proves(s.expression, e, true, depth, trust));
       if (after) return after;
     }
   }
   return null;
+}
+// `case "a":` proves what `subject === "a"` does, when each case that falls through to it does too.
+function caseProof(clause, e, depth, trust) {
+  const clauses = clause.parent.clauses;
+  let proof = null;
+  for (let i = clauses.indexOf(clause); i >= 0; i--) {
+    const c = clauses[i];
+    if (c !== clause && c.statements.length && leaves(c.statements[c.statements.length - 1])) break;
+    const one = ts.isCaseClause(c) ? equals(unwrap(clause.parent.parent.expression), unwrap(c.expression), e, true, depth, trust) : null;
+    if (!one) return null;
+    proof ??= one;
+  }
+  return proof;
+}
+// Did `e` lose its null only by an equality that does not prove it? After `item?.from === ids[0]` the checker drops
+// the null of `item`, though both sides can be missing. `e.x` (no `?.`) throws on a missing `e`, so what it gives is there.
+function lostByTrust(e, depth) {
+  const p = e.parent;
+  if ((ts.isPropertyAccessExpression(p) || ts.isElementAccessExpression(p)) && p.expression === e && !OPTIONAL(p)) return false;
+  const declaredAs = declaredType(e);
+  if (!declaredAs || !maybeNull(declaredAs) || maybeNull(checker.getTypeAtLocation(e))) return false;
+  if (depth > BUDGET) return true;
+  const check = controllingCheck(e, depth, true);
+  if (!check || controllingCheck(e, depth)) return false;
+  // The check may name a value that was already known, by a check or a write that this walk does not see.
+  let first = check;
+  while (first && !sameText(first, e)) first = first.expression && unwrap(first.expression);
+  return !first || maybeNull(checker.getTypeAtLocation(first)) || lostByTrust(first, depth + 1);
 }
 // The project's calls by the symbol they call, test files left out: a test's `{} as Doc` says nothing about the app.
 let callsBySymbol = null;
@@ -512,6 +562,7 @@ function walk(e, depth, direct) {
   if (isCast(e) && !ts.isSatisfiesExpression?.(e)) return true;
   if (ts.isElementAccessExpression(e)) return true;
   if (checker.getTypeAtLocation(e).flags & ts.TypeFlags.Any) return true;
+  if ((ts.isIdentifier(e) || ts.isPropertyAccessExpression(e)) && lostByTrust(e, depth)) return true;
   // Checked after the `any` test: `await response.json()` is `any`, its operand is `Promise<any>`.
   if (ts.isAwaitExpression(e)) return unproven(e.expression, depth);
   if (ts.isPropertyAccessExpression(e)) {
