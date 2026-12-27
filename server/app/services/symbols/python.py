@@ -86,14 +86,21 @@ class PyProgram:
         if src is None:
             found = self._sources(file, name, {})
             return next(iter(found)) if len(found) == 1 else (file, name)
-        mod, orig = src
-        sub = self.index.resolve(f"{mod}.{orig}")
-        if sub is not None and sub != file:
-            return sub, ""
-        target = self.index.resolve(mod)
-        if target is None or target == file:
-            return file, name
-        return self.find_definer(target, orig, depth + 1)
+        return self.imported(*src, file, depth) or (file, name)
+
+    def imported(self, module: str, name: str, importer: Optional[Path] = None, depth: int = 0) -> Optional[Tuple[Path, str]]:
+        """
+        What `from module import name` gives ("" = a submodule). `from .jsonify import jsonify` in a package's
+        `__init__` makes the name the function: the submodule has it only when nothing in `__init__` binds it.
+        """
+        sub, base = self.index.resolve(f"{module}.{name}"), self.index.resolve(module)
+        if base is None or base == importer:
+            return (sub, "") if sub is not None else None
+        found = self.find_definer(base, name, depth + 1)
+        return found if sub is None or self._is_bound(found) else (sub, "")
+
+    def _is_bound(self, place: Tuple[Path, str]) -> bool:
+        return place[1] == "" or place[1] in self.defined.get(place[0], set())
 
     def _sources(self, file: Path, name: str, seen: Dict[Tuple[Path, str], Set[Tuple[Path, str]]]) -> Set[Tuple[Path, str]]:
         """
@@ -111,14 +118,14 @@ class PyProgram:
         if name in info.imported_names:
             mod, orig = info.imported_names[name]
             sub, target = self.index.resolve(f"{mod}.{orig}"), self.index.resolve(mod)
-            if sub is not None:
-                found.add((sub, ""))
+            again = (target, orig) in seen
+            through = self._sources(target, orig, seen) if target is not None else set()
+            if sub is not None:  # as in `imported`
+                found |= {p for p in through if self._is_bound(p)} or {(sub, "")}
             elif target is None:
                 found.add((Path(mod), orig))  # a library's
-            elif (target, orig) in seen:
-                found |= seen[target, orig]
             else:
-                found |= self._sources(target, orig, seen) or {(target, orig)}
+                found |= through or (set() if again else {(target, orig)})
             return found
         for imp in info.imports:
             if not imp.star:
@@ -151,19 +158,17 @@ class PyProgram:
 
     def bind_from(self, module: str, name: str) -> Optional[_Binding]:
         """`from module import name`."""
-        sub = self.index.resolve(f"{module}.{name}")
-        if sub is not None and sub in self.rel_of:
-            return _Binding(self.rel_of[sub], None, f"{module}.{name}")
-        base = self.index.resolve(module)
-        if base is None:
+        found = self.imported(module, name)
+        if found is None:
             # `from sqlalchemy import orm` is a module when a file has `from sqlalchemy.orm import Session`;
             # `from flask import session` can be an object of a class in the index.
             return _Binding(None, None, f"{module}.{name}") if f"{module}.{name}" in self.modules else None
-        f, sym = self.find_definer(base, name)
+        f, sym = found
         if f not in self.rel_of:
             return None
         if sym == "":
-            return _Binding(self.rel_of[f], None, self.index.name_of.get(f, ""))
+            dotted = f"{module}.{name}"
+            return _Binding(self.rel_of[f], None, dotted if self.index.resolve(dotted) == f else self.index.name_of.get(f, ""))
         return _Binding(self.rel_of[f], sym, self.index.name_of.get(f, ""))
 
     def bind_module(self, dotted: str) -> _Binding:
@@ -320,10 +325,17 @@ class PyFileExtractor:
     def _on_attribute(self, n: Node, kind: RefKind) -> None:
         chain = self._chain(n)
         if chain is None:
-            obj = n.child_by_field_name("object")
+            obj: Optional[Node] = n
+            called: List[str] = []
+            while obj is not None and obj.type == "attribute":
+                called.insert(0, _text(obj.child_by_field_name("attribute")))
+                obj = obj.child_by_field_name("object")
             if obj is not None:
                 self.visit(obj)
-            self._member(None, _text(n.child_by_field_name("attribute")), kind, n, "expression")
+            made = _called_name(obj)
+            receiver = self._named(made) if made else None
+            for i, name in enumerate(called):
+                self._member(receiver, name, kind if i == len(called) - 1 else "read", n, "expression", tuple(called[:i]))
             return
         head, members = chain[0], chain[1:]
         if head.type == "call":  # super().x
@@ -346,6 +358,9 @@ class PyFileExtractor:
             return
         if type_name:
             mixed = next(name in s.mixed for s in reversed(self.scopes) if name in s.locals)
+            if "." in type_name:  # `x = service.make()`: when make does not say what it returns, a member of x is a guess
+                self._emit_chain(None if mixed else self._named(type_name), "expression", members, kind, n)
+                return
             self._emit_chain(self.resolve_name(type_name), "mixed" if mixed else "typed", members, kind, n)
             return
         self._emit_chain(None, "local", members, kind, n)
@@ -359,6 +374,9 @@ class PyFileExtractor:
             dotted = ".".join([module.dotted, *names[:i]])
             hit = self.program.index.resolve(dotted)
             if hit is not None and hit in self.program.rel_of:
+                found = self.program.bind_from(dotted.rpartition(".")[0], names[i - 1])
+                if found is not None and found.symbol is not None:
+                    continue  # the package binds the submodule's name to something else
                 module, names = _Binding(self.program.rel_of[hit], None, dotted), names[i:]
                 break
         found = self.program.bind_from(module.dotted, names[0]) if module.file is not None and names else None
@@ -418,32 +436,25 @@ class PyFileExtractor:
                             sym.typed_as = self._declared_type(a)
 
     def _declared_type(self, assignment: Node) -> Optional[str]:
-        """`x: Store = …` or `x = Store()`: the class a variable holds, as a symbol id."""
+        """`x: Store = …`, `x = Store()` or `x = make()`: the class a variable holds, or the function that made it, as a symbol id."""
         type_node = assignment.child_by_field_name("type")
-        name = _type_name(type_node)
-        if name is None:
-            right = assignment.child_by_field_name("right")
-            if right is not None and right.type == "call":
-                fn = right.child_by_field_name("function")
-                if fn is not None and fn.type == "identifier":
-                    name = _text(fn)
-        return self.resolve_name(name) if name else None
+        name = _type_name(type_node) or _called_name(assignment.child_by_field_name("right"))
+        return self._named(name) if name else None
+
+    def _named(self, dotted: str) -> Optional[str]:
+        """The symbol that a name leads to, as an id: `Item`, `models.Item`, `Item.parse`."""
+        head, *rest = dotted.split(".")
+        sid, _type, binding = self._lookup(head)
+        if rest and binding is not None and binding.symbol is None:
+            sid, rest = self._in_module(binding, rest)
+            return f"{sid}#{'.'.join(rest)}" if sid is not None and rest else sid
+        return ".".join([sid, *rest]) if sid is not None else None
 
     def _annotated_class(self, type_node: Optional[Node]) -> Optional[str]:
         """The class an annotation names, as a symbol id; `Optional[Item]`, `Item | None` and `models.Item` name Item."""
         node = _without_none(type_node)
-        name = _type_name(node)
-        if name is not None or node is None:
-            return self.resolve_name(name) if name else None
-        chain = self._chain(node.named_children[0] if node.type == "type" else node)
-        if chain is None or len(chain) < 2 or chain[0].type != "identifier":
-            return None
-        head, *between, last = (_text(c) for c in chain)
-        module = self._lookup(head)[2]
-        if module is None or module.symbol is not None:
-            return None
-        found = self.program.bind_from(".".join([module.dotted, *between]), last)
-        return self._binding_id(found) if found is not None else None
+        name = _type_name(node) or _dotted_name(node.named_children[0] if node is not None and node.type == "type" else node)
+        return self._named(name) if name else None
 
     def _bind_import(self, stmt: Node, scope: _Scope) -> None:
         if stmt.type == "import_statement":
@@ -651,18 +662,8 @@ class PyFileExtractor:
 
     def _router_id(self, node: Node) -> Optional[str]:
         """A router named bare (`router`) or through a module (`items.router`), as a symbol id."""
-        if node.type == "identifier":
-            return self.resolve_name(_text(node))
-        if node.type == "attribute":
-            chain = self._chain(node)
-            if chain and len(chain) == 2 and chain[0].type == "identifier":
-                sid, _t, binding = self._lookup(_text(chain[0]))
-                if binding is not None and binding.symbol is None:
-                    file_id, names = self._in_module(binding, [_text(chain[1])])
-                    return f"{file_id}#{names[0]}" if file_id is not None and names else None
-                if sid is not None:
-                    return f"{sid}.{_text(chain[1])}"
-        return None
+        name = _dotted_name(node)
+        return self._named(name) if name else None
 
     def _note_route(self, inner: Node) -> bool:
         """`@router.get("/items/{id}")`, `@app.route("/x", methods=["POST"])`: the decorated function is a handler."""
@@ -903,7 +904,7 @@ class PyFileExtractor:
                 for target in _assignment_targets(left):
                     if right is not None and right.type == "none" and _text(target) in scope.locals:
                         continue  # `x = None` before `x = make()`: there is nothing to call a member of
-                    held = _type_name(node.child_by_field_name("type")) or _call_class_name(right)
+                    held = _type_name(node.child_by_field_name("type")) or _called_name(right)
                     bind(_text(target), held, whole=target == left and t == "assignment")
             elif t in ("for_statement", "for_in_clause"):
                 left = node.child_by_field_name("left")
@@ -1080,12 +1081,18 @@ def _without_none(type_node: Optional[Node]) -> Optional[Node]:
     return type_node
 
 
-def _call_class_name(right: Optional[Node]) -> Optional[str]:
-    if right is not None and right.type == "call":
-        fn = right.child_by_field_name("function")
-        if fn is not None and fn.type == "identifier":
-            return _text(fn)
-    return None
+def _dotted_name(node: Optional[Node]) -> Optional[str]:
+    """`a` or `a.b.c`; None for any other expression."""
+    names: List[str] = []
+    while node is not None and node.type == "attribute":
+        names.append(_text(node.child_by_field_name("attribute")))
+        node = node.child_by_field_name("object")
+    return ".".join([_text(node), *reversed(names)]) if node is not None and node.type == "identifier" else None
+
+
+def _called_name(value: Optional[Node]) -> Optional[str]:
+    """What a call calls: `make()` → "make", `service.make()` → "service.make"; None for anything else."""
+    return _dotted_name(value.child_by_field_name("function")) if value is not None and value.type == "call" else None
 
 
 def _decorator_name(d: Node) -> str:
