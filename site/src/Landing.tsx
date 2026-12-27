@@ -161,7 +161,7 @@ export function Landing(props: { base: string }) {
           <Workflow title="Clean up exports nobody uses">
             <li>Run <code>uvx srcly fix .</code> to print a diff of the safe fixes.</li>
             <li>Add <code>--write</code> to apply them.</li>
-            <li>Deleting unreachable files needs <code>--rule unreachable-file</code>. Reachability follows imports from the entries Srcly finds, plus any you add in <code>srcly.toml</code>.</li>
+            <li>Srcly lists unreachable files and never deletes them. A framework can load a file with no import. Reachability follows imports from the entries Srcly finds, plus any you add in <code>srcly.toml</code>.</li>
           </Workflow>
         </div>
       </Scope>

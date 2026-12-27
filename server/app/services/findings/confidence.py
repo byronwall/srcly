@@ -18,7 +18,7 @@ not see. On explorEDA this demoted 43 of 51 live hits and 0 of 10 dead files
   path, ``"./prepare/shared"``): the files run together;
 - git holds no copy of its bytes: it is untracked, or its index entry
   differs from the file (edits only on disk, or ``git add -N``, which lists the
-  path with no bytes). ``git restore`` could not give a deleted copy back;
+  path with no bytes). ``git restore`` could not give the file back if you delete it;
 - a ``.git`` exists but git cannot read the index (a corrupt index, or an owner
   git refuses): srcly cannot check what git holds, so no hit is ``high``;
 - a scan outside git (no ``.git`` at or above the root) reads every file, so
@@ -425,7 +425,7 @@ def _tier_unreachable(
             more = f" and {len(live) - 1} more" if len(live) > 1 else ""
             why[r] = f"named by {live[0]}{more}: it may be run or loaded by name"
         elif r in unrestorable:
-            # New work: `fix` would delete it with no copy in git to restore.
+            # New work: there is no copy in git to restore it from.
             why[r] = "git holds no copy of its bytes (untracked, unstaged edits or git add -N): git cannot restore it"
         elif os.path.basename(r) in {t.rstrip(".-") for t in _FILE_TOKEN.findall(text(r) or "")}:
             # A usage line (`pnpm tsx apps/data-samples/yield_gap.ts`) in its own header: a script run by hand.
