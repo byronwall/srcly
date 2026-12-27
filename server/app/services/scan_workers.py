@@ -41,7 +41,9 @@ KeyboardInterrupt traceback; the child installs SIG_IGN and then unblocks.
 
 from __future__ import annotations
 
+import atexit
 import multiprocessing
+import multiprocessing.util  # noqa: F401 - its exit handler is registered before ours, so ours runs first
 import os
 import selectors
 import signal
@@ -407,6 +409,7 @@ def run_in_child(fn: Callable[[Any], Any], arg: Any, *, timeout_seconds: float) 
 
 _active_lock = threading.Lock()
 _active_tokens: set[CancelToken] = set()
+_exiting = False
 
 
 @contextmanager
@@ -414,6 +417,8 @@ def track_scan(token: CancelToken) -> Iterator[CancelToken]:
     """Register ``token`` so ``cancel_all_scans`` can reach it while the scan runs."""
     with _active_lock:
         _active_tokens.add(token)
+        if _exiting:
+            token.cancel()
     try:
         yield token
     finally:
@@ -428,3 +433,20 @@ def cancel_all_scans() -> int:
     for token in tokens:
         token.cancel()
     return len(tokens)
+
+
+def _end_scans_at_exit() -> None:
+    """
+    End every scan before ``multiprocessing`` stops its processes. A scan still running on a daemon thread took the
+    stop of its worker for a crash and started another. That worker held the resource tracker's pipe open, and the
+    interpreter waited for the tracker for ever.
+    """
+    global _exiting
+    _exiting = True
+    cancel_all_scans()
+    deadline = time.monotonic() + 5
+    while _active_tokens and time.monotonic() < deadline:
+        time.sleep(0.05)  # each scan's thread kills its workers on its way out
+
+
+atexit.register(_end_scans_at_exit)

@@ -1,19 +1,17 @@
 """``srcly fix``: apply the safe fixes that findings carry.
 
-A fix is byte-offset text edits into one file, or the deletion of the file.
+A fix is byte-offset text edits into one file. No fix deletes a file: a
+framework can load a file with no import, so ``unreachable-file`` is only listed.
 Edits are applied from the end of the file backwards; a fix whose edits
-overlap an earlier fix in the same file is skipped and reported. Deleting a
-file happens only when the caller asks for its rule by name.
+overlap an earlier fix in the same file is skipped and reported.
 
 Only ``high`` confidence findings are fixed: the rule and a second check
 agree (``confidence.py``). The rest are counted and left, with why.
 
 A fix applies only to the bytes its rule read (``fix["sha256"]``), and the
 write changes a file only while it still holds the bytes the plan read: a
-save at any point after the findings read a file is never overwritten or
-deleted. The fixes of a run go together, so ``--write`` writes all of them
-or, when one file cannot be written, none. A delete also needs git to hold a copy of the exact bytes it deletes
-(``confidence.py`` checked an earlier read).
+save at any point after the findings read a file is never overwritten. The fixes of a run go together, so ``--write`` writes all of them
+or, when one file cannot be written, none.
 """
 
 from __future__ import annotations
@@ -21,7 +19,6 @@ from __future__ import annotations
 import difflib
 import hashlib
 import os
-import subprocess
 import tempfile
 from collections import Counter
 from dataclasses import dataclass, field
@@ -33,8 +30,11 @@ from app.services.findings.model import Finding
 
 # Rules whose findings can carry an edit. A finding of one with no edit needs a manual change.
 EDIT_RULES = frozenset({"export-used-in-file-only", "solid-returned-cleanup"})
-DELETE_RULES = frozenset({"unreachable-file"})
-"""Rules whose fix deletes a file: only applied when named with ``--rule``."""
+LISTED_ONLY = "unreachable-file"
+LISTED_ONLY_NOTE = (
+    "srcly only lists unreachable files, because a framework can load a file with no import: "
+    "run `srcly findings --rule unreachable-file` to list them."
+)
 
 
 def fix_tools(root: Path):
@@ -52,12 +52,9 @@ class FixPlan:
     changed: dict[str, bytes] = field(default_factory=dict)
     """Path → new content."""
     original: dict[str, bytes] = field(default_factory=dict)
-    """Path → the bytes the plan read: each changed file, and each deleted one."""
-    deleted: list[str] = field(default_factory=list)
+    """Path → the bytes the plan read, for each changed file."""
     applied: list[Finding] = field(default_factory=list)
     skipped: list[tuple[Finding, str]] = field(default_factory=list)
-    held: list[Finding] = field(default_factory=list)
-    """Delete fixes left out because their rule was not named."""
     unsure: list[Finding] = field(default_factory=list)
     """Fixes left out because their finding is not ``high`` confidence."""
 
@@ -71,27 +68,9 @@ def plan(findings: Iterable[Finding], rules: Optional[set[str]] = None) -> FixPl
         if f.confidence != "high":
             out.unsure.append(f)
             continue
-        if f.fix.get("delete"):
-            if not rules or f.rule not in rules or f.rule not in DELETE_RULES:
-                out.held.append(f)
-                continue
-            try:
-                data = Path(f.path).read_bytes()
-            except OSError as exc:
-                out.skipped.append((f, f"could not read: {exc}"))
-                continue
-            if not _read_by(f, data):
-                out.skipped.append((f, CHANGED))
-                continue
-            out.original[f.path] = data
-            out.deleted.append(f.path)
-            out.applied.append(f)
-            continue
         by_file.setdefault(f.path, []).append(f)
 
     for path, fs in sorted(by_file.items()):
-        if path in out.deleted:
-            continue
         try:
             data = Path(path).read_bytes()
         except OSError as exc:
@@ -134,9 +113,6 @@ def diff(fix_plan: FixPlan, root: Path) -> str:
     for path, new in sorted(fix_plan.changed.items()):
         old = fix_plan.original[path].decode("utf-8", "replace").splitlines(keepends=True)
         chunks.extend(difflib.unified_diff(old, new.decode("utf-8", "replace").splitlines(keepends=True), f"a/{rel(path)}", f"b/{rel(path)}"))
-    for path in sorted(fix_plan.deleted):
-        old = fix_plan.original[path].decode("utf-8", "replace").splitlines(keepends=True)
-        chunks.extend(difflib.unified_diff(old, [], f"a/{rel(path)}", "/dev/null"))
     return "".join(c if c.endswith("\n") else c + "\n" for c in chunks)
 
 
@@ -163,21 +139,15 @@ def write(fix_plan: FixPlan) -> tuple[bool, dict[str, str]]:
     was open before srcly ran still lands in the file at the path.
     """
     old, new = fix_plan.original, fix_plan.changed
-    paths = [*new, *fix_plan.deleted]
-    # The slow check first, on the plan's bytes, while every file is at its path: the hold then checks for these bytes.
-    left = {p: why for p in fix_plan.deleted if (why := _git_backs(Path(p), old[p]))}
+    left: dict[str, str] = {}
     held: dict[str, Path] = {}  # path → its name while srcly holds it
     put: list[str] = []  # edits whose held file srcly wrote, whole or cut short
     wrote = False
     p = ""
     try:
-        for p in paths if not left else ():
+        for p in new:
             if why := _hold(Path(p), old[p], held):
                 left[p] = why
-        if left:
-            return False, left
-        # git again, with every file held: an unstage since the first check must not let a delete go (#770).
-        left.update((p, why) for p in fix_plan.deleted if (why := _git_backs(Path(p), old[p])))
         if left:
             return False, left
         for p in new:
@@ -186,20 +156,13 @@ def write(fix_plan: FixPlan) -> tuple[bool, dict[str, str]]:
                 return False, left
             put.append(p)
             held[p].write_bytes(new[p])
-        # The last check, with nothing visible changed yet: no save by name, and each delete still holds its bytes.
-        left.update((p, CHANGED) for p in paths if os.path.lexists(p) or p not in new and held[p].read_bytes() != old[p])
+        # The last check, with nothing visible changed yet: no save by name.
+        left.update((p, CHANGED) for p in new if os.path.lexists(p))
         if left:
             return False, left
         wrote = True
         for p in new:
             if _put_back(held[p], Path(p)):
-                del held[p]
-        if not any(p in held for p in new):  # a file is deleted only when every edit landed
-            for p in fix_plan.deleted:
-                if held[p].read_bytes() != old[p]:  # a write through a handle since the last check: keep it
-                    left[p] = CHANGED
-                    continue
-                os.remove(held[p])
                 del held[p]
     except OSError as exc:
         left[p] = f"could not write it: {exc.strerror or exc}"
@@ -222,8 +185,6 @@ def write(fix_plan: FixPlan) -> tuple[bool, dict[str, str]]:
             if not back:
                 # Nothing is lost: the save is at the path, and what srcly held is beside it.
                 left[q] = f"a file was saved at its path while srcly held it: srcly left the save as it is and what it held in {aside.name}"
-            elif wrote:
-                left.setdefault(q, "left as it is: another file of this run was not written")
     return wrote, left
 
 
@@ -270,34 +231,6 @@ def _put_back(src: Path, path: Path) -> bool:
     return True
 
 
-def _git_backs(path: Path, data: bytes) -> Optional[str]:
-    """
-    None when git can give ``data`` back at ``path`` byte for byte, or no ``.git`` is at or above it (a hit
-    outside git can be ``high``); else why not. Checked on the bytes about to be deleted, not on an earlier read.
-    """
-    repo = next((d for d in path.parents if os.path.lexists(d / ".git")), None)
-    if repo is None:
-        return None
-    rel = path.relative_to(repo).as_posix()
-    try:
-        env = {**os.environ, "GIT_LITERAL_PATHSPECS": "1"}
-        index = subprocess.run(["git", "ls-files", "-s", "-z", "--", rel], cwd=repo, env=env, capture_output=True, timeout=60)
-        # --path applies the path's clean filters (autocrlf, LFS), as `git add` would.
-        blob = subprocess.run(["git", "hash-object", f"--path={rel}", "--stdin"], cwd=repo, input=data, capture_output=True, timeout=60)
-    except (OSError, subprocess.SubprocessError) as exc:
-        return f"git could not check it: {exc}"
-    if index.returncode or blob.returncode:
-        return "git cannot read the index: srcly cannot check that git can restore it"
-    held = {
-        name: meta.split()
-        for name, _, meta in (e.partition(b"\t")[::-1] for e in index.stdout.split(b"\0") if e)
-    }
-    mode, sha, stage = (held.get(rel.encode()) or [b"", b"", b""])[:3]
-    if mode not in (b"100644", b"100755") or stage != b"0" or sha != blob.stdout.strip():
-        return "git holds no copy of these bytes: `git restore` could not give them back"
-    return None
-
-
 def on_disk(path: Path) -> Path:
     """``path`` with every name spelled as on disk (``CLIENT`` is ``client`` on a case-insensitive volume)."""
     from app.services.findings.reachability import _as_on_disk
@@ -309,6 +242,8 @@ def run(root: Path, rules: Optional[set[str]] = None, apply: bool = False, verif
     """Plan the fixes for ``root``, verify them when ``verify``, write them when ``apply``, and return what to print."""
     from app.services.findings.runner import run_tools
 
+    if rules == {LISTED_ONLY}:
+        return LISTED_ONLY_NOTE
     # The reachability filter spells paths as on disk; `CLIENT` on macOS is `client` there, and `relative_to` needs one spelling.
     root = on_disk(root.resolve())
     result = run_tools(root, fix_tools(root))
@@ -319,7 +254,7 @@ def run(root: Path, rules: Optional[set[str]] = None, apply: bool = False, verif
         checked, fix_plan = verified_plan(root, fix_plan, rules)
     lines = [diff(fix_plan, root)] if not apply else []
     wrote, left = write(fix_plan) if apply else (False, {})
-    files = len(fix_plan.changed) + len(fix_plan.deleted)
+    files = len(fix_plan.changed)
     rel = lambda p: Path(p).relative_to(root).as_posix()  # noqa: E731
     if apply and not wrote:
         lines.append(f"Applied 0 fixes: srcly writes all {files} files of a run or none, and {len(left)} could not be written. Run `srcly fix` again.")
@@ -334,7 +269,7 @@ def run(root: Path, rules: Optional[set[str]] = None, apply: bool = False, verif
         lines.append(f"Skipped {f.rule} at {Path(f.path).relative_to(root).as_posix()}:{f.line}: {why}")
     # A finding of a rule that has fixes, with no fix of its own: say so, or the count reads as complete.
     manual = [f for f in result.findings if f.fix is None and f.rule in EDIT_RULES and (not rules or f.rule in rules)]
-    if off := [r for r in srcly_config.load(root).off if r in EDIT_RULES | DELETE_RULES and (not rules or r in rules)]:
+    if off := [r for r in srcly_config.load(root).off if r in EDIT_RULES and (not rules or r in rules)]:
         lines.append(f"Off in srcly.toml, so not fixed: {', '.join(off)}.")
     if manual:
         lines.append(f"{len(manual)} findings of these rules have no safe automatic fix; edit them by hand:")
@@ -345,11 +280,8 @@ def run(root: Path, rules: Optional[set[str]] = None, apply: bool = False, verif
         for (rule, tier), n in sorted(groups.items()):
             first = next(f for f in fix_plan.unsure if (f.rule, f.confidence) == (rule, tier))
             lines.append(f"  {rule}: {n} {tier}, such as {Path(first.path).relative_to(root).as_posix()}:{first.line}: {first.why or 'no second check for this rule yet'}")
-    if fix_plan.held:
-        lines.append(
-            f"{len(fix_plan.held)} unreachable files can be deleted: check them, then run "
-            "`srcly fix --rule unreachable-file --write`."
-        )
+    if rules and LISTED_ONLY in rules:
+        lines.append(LISTED_ONLY_NOTE)
     if checked is not None:
         lines += verify_lines(checked, root)
     lines.extend(f"Not checked: {reason}" for reason in failed)
@@ -357,7 +289,7 @@ def run(root: Path, rules: Optional[set[str]] = None, apply: bool = False, verif
         lines.append("Run again with --write to apply.")
     if wrote and fix_plan.applied:
         lines.append(
-            "Run `srcly findings --refresh` again: a removed export or file can leave more dead code behind it. "
+            "Run `srcly findings --refresh` again: a removed export can leave more dead code behind it. "
             "srcly does not reformat; run the project's formatter on the changed files."
         )
     return "\n".join(line for line in lines if line)
@@ -369,9 +301,9 @@ def verified_plan(root: Path, fix_plan: FixPlan, rules: Optional[set[str]]):
 
     outcome = verify.run(root, fix_plan.applied, lambda fs: plan(fs, rules))
     kept = plan(outcome.kept, rules)
-    kept.skipped, kept.held, kept.unsure = fix_plan.skipped, fix_plan.held, fix_plan.unsure
+    kept.skipped, kept.unsure = fix_plan.skipped, fix_plan.unsure
     # What --write writes must be what was verified: every file still holds the bytes verification started from.
-    for path in [*kept.changed, *kept.deleted]:
+    for path in kept.changed:
         try:
             now = Path(path).read_bytes()
         except OSError:

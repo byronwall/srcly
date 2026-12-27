@@ -40,8 +40,7 @@ Entries, with no configuration:
   module names (``langDir``, ``storesDirs``, ``imports.dirs``), and the ``i18n/``
   folder of ``@nuxtjs/i18n``. A Nuxt module can load any folder with no trace in
   the project (``server/mcp/`` for ``@nuxtjs/mcp-toolkit``), so an unreachable
-  file of a Nuxt package is listed at ``medium`` with no fix: ``srcly fix``
-  never deletes it;
+  file of a Nuxt package is listed at ``medium``;
 - files directly in a ``scripts`` or ``bin`` folder beside a ``package.json``
   (run by hand or by another program);
 - every ``*.config.*`` and ``.*rc.*`` file (``.eslintrc.cjs``), and each string in it, in a JSON file it
@@ -1405,7 +1404,8 @@ def _as_on_disk(path: Path, top: Path) -> Path:
     return out
 
 
-def analyze(root: Path, files: Optional[list[Path]] = None, tool_id: str = "srcly-reach", deadline: float = float("inf")) -> Optional[list[Finding]]:
+def analyze(root: Path, files: Optional[list[Path]] = None, tool_id: str = "srcly-reach", deadline: float = float("inf"),
+            nuxt: Optional[set[str]] = None) -> Optional[list[Finding]]:
     """
     Findings for ``root``, or ``None`` when it has no production entry to walk from. A scan of a folder inside a Git
     repository lists what the scan of the repository lists there: the entries, importers and tests outside the folder
@@ -1416,7 +1416,7 @@ def analyze(root: Path, files: Optional[list[Path]] = None, tool_id: str = "srcl
 
     repo = find_repo_root(root)
     if repo != root and root.is_dir():
-        found = analyze(repo, None, tool_id, deadline)
+        found = analyze(repo, None, tool_id, deadline, nuxt)
         if found is None:
             return None
         # The repo scan spells each path as on disk; on a case-insensitive volume the folder can be typed `SRC`.
@@ -1450,9 +1450,10 @@ def analyze(root: Path, files: Optional[list[Path]] = None, tool_id: str = "srcl
 
     for f, info in sorted(graph.infos.items()):
         if f not in from_any:
-            # No fix in a Nuxt project: a module can load the file by its folder, with nothing in the project that says so.
-            fix = None if _nuxt_project(f, graph) else {"title": f"delete {_rel(f, root)}", "delete": True, "sha256": info.digest}
-            add(f, 1, 1, 1, "unreachable-file", "No entry imports this file, directly or through other files", fix)
+            # No fix: a framework can load a file with no import.
+            add(f, 1, 1, 1, "unreachable-file", "No entry imports this file, directly or through other files")
+            if nuxt is not None and _nuxt_project(f, graph):
+                nuxt.add(str(f))
             continue
         if f in entries or f in graph.whole:
             continue
@@ -1536,11 +1537,12 @@ class ReachabilityTool(Tool):
     def check(self):
         deadline = time.monotonic() + self.timeout
         files = [Path(f) for f in self._files] if self._files is not None else walk_source_files(self.root, TS_EXTENSIONS)
-        findings = analyze(self.root, files, self.id, deadline)
+        nuxt: set[str] = set()
+        findings = analyze(self.root, files, self.id, deadline, nuxt)
         if findings is None:
             return [], []
         confidence.tier_reach(findings, self.root)
         for f in findings:
-            if f.rule == "unreachable-file" and f.fix is None and f.confidence == "high":
+            if f.rule == "unreachable-file" and f.path in nuxt and f.confidence == "high":
                 f.confidence, f.why = "medium", "a Nuxt module can load a file by its folder"
         return findings, [str(f) for f in files]

@@ -73,7 +73,7 @@ uvx srcly rules                          # every rule; `srcly rules off <rule>` 
 uvx srcly fix .                           # diff of the safe fixes; --write applies them
 ```
 
-Each finding has a confidence tier (`high`, `medium` or `low`). `fix` touches only `high` findings, and `--write` checks each fix with the package's own type check first.
+Each finding has a confidence tier (`high`, `medium` or `low`). `fix` never deletes a file, touches only `high` findings, and `--write` checks each fix with the package's own type check first.
 
 ## Mutation testing
 

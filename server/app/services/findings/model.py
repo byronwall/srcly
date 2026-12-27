@@ -42,8 +42,7 @@ class Finding:
     """The ``ToolRun.id`` that reported it."""
     fix: Optional[dict[str, Any]] = None
     """A safe mechanical fix for ``srcly fix``: ``{"title", "edits": [{"start",
-    "end", "text"}]}`` with byte offsets into the file, or ``{"title",
-    "delete": True}`` to delete the file. Both carry ``"sha256"``, the hash of the bytes the
+    "end", "text"}], "sha256"}`` with byte offsets into the file and the hash of the bytes the
     rule read: ``srcly fix`` applies the fix to those bytes only."""
     confidence: Confidence = "medium"
     """``high``: the rule and a second, independent check agree; ``srcly fix``

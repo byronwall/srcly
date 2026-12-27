@@ -7,6 +7,9 @@ import { nestedConfigs, type TsconfigInfo } from "../../project/tsconfig";
 import { EngineError } from "../protocol";
 import { checkGeneration, requireTypescript, type EngineSession, type TsTier1 } from "../session";
 
+/** Names whose binding may throw before the op fails. */
+const MAX_FAILED = 20;
+
 type Ts = typeof TypeScript;
 type Kind = SymbolRef["kind"];
 
@@ -48,6 +51,7 @@ export function symbolRefsOp(session: EngineSession, params: { files?: unknown; 
   };
   const ownerOf = owners(tier1);
   const toSource = builtSources(tier1, root);
+  let failed = 0;
   const files = sources.map((primary) => {
     cancellation?.throwIfCancelled();
     // A file whose own tsconfig resolves imports differently binds in that config's Program.
@@ -65,7 +69,16 @@ export function symbolRefsOp(session: EngineSession, params: { files?: unknown; 
       // `super(…)` in a constructor constructs the base class: it binds to the class, as `new Base()` does.
       const superCall = node.kind === ts.SyntaxKind.SuperKeyword && ts.isCallExpression(node.parent) && node.parent.expression === node;
       if (ts.isIdentifier(node) || ts.isPrivateIdentifier(node) || keyed || superCall) {
-        const ref = bind(ts, checker, source, node as BoundNode, own, intern, toSource);
+        let ref: ReturnType<typeof bind>;
+        try {
+          ref = bind(ts, checker, source, node as BoundNode, own, intern, toSource);
+        } catch (error) {
+          // A TypeScript assertion on one name must not lose the whole answer. Many mean the checker is broken.
+          if (++failed > MAX_FAILED) throw error;
+          const at = source.getLineAndCharacterOfPosition(node.getStart(source));
+          console.error(`symbolRefs: ${rel(source.fileName)}:${at.line + 1}:${at.character + 1} not bound: ${String(error)}`);
+          ref = { source: null, line: at.line + 1, column: at.character + 1, endColumn: at.character + 1 + node.getWidth(source), kind: "read", target: null, unbound: "unresolved" };
+        }
         if (ref === "skip") return;
         if (ref !== "external") ref.source = enclosing(ts, node, source, intern);
         if (ref === "external") counts.external += 1;
@@ -236,7 +249,9 @@ function builtSources(tier1: TsTier1, root: string) {
   };
   return (bound: TypeScript.TypeChecker, symbol: TypeScript.Symbol, alias: TypeScript.Symbol | undefined): TypeScript.Symbol | undefined => {
     const hops: TypeScript.Declaration[] = [];
-    for (let at: TypeScript.Symbol | undefined = alias; at && at.flags & ts.SymbolFlags.Alias; ) {
+    // `const { default: x } = await import("cjs")` names an alias TypeScript made up, with no declaration
+    // to step through: `getImmediateAliasedSymbol` asserts on it.
+    for (let at: TypeScript.Symbol | undefined = alias; at && at.flags & ts.SymbolFlags.Alias && at.declarations?.length; ) {
       const next = bound.getImmediateAliasedSymbol(at);
       if (next?.declarations?.[0]) hops.push(next.declarations[0]);
       at = next;

@@ -545,7 +545,7 @@ def _headless_parser() -> argparse.ArgumentParser:
         "--rule",
         action="append",
         default=None,
-        help="Only this rule's fixes. May be repeated. unreachable-file (deletes files) runs only when named.",
+        help="Only this rule's fixes. May be repeated. unreachable-file has no fix: srcly lists those files and never deletes one.",
     )
     fix_parser.add_argument("--write", action="store_true", help="Apply the fixes. Without it, print the diff.")
     fix_parser.add_argument(
@@ -553,7 +553,7 @@ def _headless_parser() -> argparse.ArgumentParser:
         action=argparse.BooleanOptionalAction,
         default=None,
         help="Apply the fixes in a scratch copy first, run each changed package's type-check script (its build when "
-        "it publishes declarations or deletes a file, and its dependents' type checks), and keep only the fixes that "
+        "it publishes declarations, and its dependents' type checks), and keep only the fixes that "
         "add no error. On by default with --write; --no-verify writes every fix unchecked.",
     )
 

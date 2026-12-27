@@ -495,7 +495,7 @@ def test_git_state_sets_the_unreachable_tier_and_the_cache_key(tmp_path: Path) -
     def tiers() -> tuple[str, dict[str, str]]:
         tool = ReachabilityTool(app)
         got = {Path(f.path).relative_to(app).as_posix(): f.confidence for f in run(tool)[1]}
-        # What `fix` acts on: every high file, deleted in a copy, comes back byte for byte from `git restore`.
+        # What `high` promises: every high file, deleted in a copy, comes back byte for byte from `git restore`.
         copy = tmp_path / f"restore-{len(list(tmp_path.glob('restore-*')))}"
         shutil.copytree(app, copy, symlinks=True)
         for rel in (r for r, tier in got.items() if tier == "high"):
@@ -745,14 +745,14 @@ def test_a_nuxt_project_keeps_what_its_modules_load_by_folder(tmp_path: Path) ->
     _write(root / "config" / "i18n.ts", 'export const i18n = { langDir: "./../app/words", old: { langDir: "lang/" }, locales: [{ file: "fr.ts" }] };\n')
     _write(root / "local" / "module.ts", 'export default defineNuxtModule({ setup() { addImportsDir(resolve("./scan")); } });\n')
     _write(root / "modules" / "scan.ts", 'export default defineNuxtModule({ setup() { addImportsDir(resolve("../extra/scan")); } });\n')
-    # Another package keeps the same folders checked, and its dead files can be deleted.
+    # Another package keeps the same folders checked.
     _write(root / "other" / "package.json", '{"name": "other"}')
     _write(root / "other" / "stores" / "dead.ts", "export default 1;\n")
 
     found = {Path(f.path).relative_to(root).as_posix(): f for f in run(ReachabilityTool(root))[1] if f.rule == "unreachable-file"}
     assert sorted(found) == sorted([*dead, "other/stores/dead.ts"])
-    # A module can load any folder (@nuxtjs/mcp-toolkit: `server/mcp/`), so `srcly fix` deletes no file of a Nuxt project.
-    assert {name: (f.confidence, f.fix is None) for name, f in found.items()} == {**dict.fromkeys(dead, ("medium", True)), "other/stores/dead.ts": ("high", False)}
+    # A module can load any folder (@nuxtjs/mcp-toolkit: `server/mcp/`), so no Nuxt file is `high`. No finding has a fix.
+    assert {name: (f.confidence, f.fix is None) for name, f in found.items()} == {**dict.fromkeys(dead, ("medium", True)), "other/stores/dead.ts": ("high", True)}
     # A scan of a folder inside the project, with no repository around it, still knows the project.
     _write(root / "app" / "routes" / "index.ts", "export default 1;\n")
     below = [f for f in run(ReachabilityTool(root / "app"))[1] if f.rule == "unreachable-file"]
@@ -857,7 +857,7 @@ def test_a_worker_started_in_another_folder_and_a_rebuilt_ignored_page_are_follo
 
 
 def test_a_file_only_a_component_file_imports_is_used(tmp_path: Path) -> None:
-    """#1237: the finding deletes the file, so every way an Astro, Svelte or Vue file loads a module counts."""
+    """#1237: a reader deletes on this finding, so every way an Astro, Svelte or Vue file loads a module counts."""
     root = tmp_path.resolve()
     _write(root / "package.json", '{"name": "app"}')
     # Vue: the script can follow the template, an attribute can hold code, and a `lang="tsx"` script is read as text.

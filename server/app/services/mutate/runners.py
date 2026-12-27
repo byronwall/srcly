@@ -28,13 +28,14 @@ import shlex
 import shutil
 import signal
 import subprocess
+import tempfile
 import threading
 import time
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Callable
 
-from app.services.mutate.reaper import tree
+from app.services.mutate.reaper import kill_strays, left_group, tree
 
 HERE = Path(__file__).resolve().parent
 PLUGIN = HERE / "pytest_plugin"  # srcly_ran: the test files pytest selected
@@ -165,9 +166,21 @@ def _env(cwd: Path, base: dict[str, str]) -> dict[str, str]:
 # Set by the run's lifecycle: told each test process group srcly starts (True) and kills (False), so the reaper can kill
 # what is left when srcly itself is killed (#800).
 on_group: Callable[[int, bool], None] | None = None
+# The run's scratch folder, set by its lifecycle. Each copy of the checkout is a folder in it.
+scratch: Path | None = None
 
 
-def _started(p: subprocess.Popen) -> subprocess.Popen:
+def _sweep(cwd: Path) -> None:
+    """
+    Kill what a test in ``cwd``'s copy left behind that its process group does not hold (``reaper.strays``). One copy,
+    not the whole scratch folder: a test that runs beside this one, in another copy, keeps its own daemons.
+    """
+    if scratch is not None and cwd.is_relative_to(scratch) and cwd != scratch:
+        kill_strays(str(scratch / cwd.relative_to(scratch).parts[0]), os.getpid())
+
+
+def _started(p: subprocess.Popen, cwd: Path) -> subprocess.Popen:
+    p.srcly_cwd = cwd
     if on_group is not None:
         on_group(p.pid, True)
     return p
@@ -176,31 +189,31 @@ def _started(p: subprocess.Popen) -> subprocess.Popen:
 def _kill(p: subprocess.Popen | None) -> None:
     """
     SIGTERM the process group and every descendant that left it (``reaper.tree``), then SIGKILL them. The pytest fork
-    server also kills its child's own group on SIGTERM.
+    server also kills its child's own group on SIGTERM. A test process that has ended can leave processes in its group
+    (``reaper.left_group``) and, orphaned in other groups, in its copy (``reaper.strays``): they die too.
     """
     if p is None:
         return
-    if p.poll() is not None:
-        if on_group is not None:
-            on_group(p.pid, False)
-        return
-    extra = tree(p.pid) - {p.pid}
-    for sig, wait in ((signal.SIGTERM, 2), (signal.SIGKILL, None)):
-        try:
-            os.killpg(p.pid, sig)
-        except (ProcessLookupError, PermissionError):
-            pass
-        for pid in extra:
+    ended = p.poll() is not None
+    extra = left_group(p.pid) if ended else tree(p.pid) - {p.pid}
+    if extra is not None:
+        for sig, wait in ((signal.SIGTERM, 2), (signal.SIGKILL, None)):
             try:
-                os.kill(pid, sig)
+                os.killpg(p.pid, sig)
             except (ProcessLookupError, PermissionError):
                 pass
-        if wait:
-            try:
-                p.wait(timeout=wait)
-            except subprocess.TimeoutExpired:
-                pass
-    p.wait()
+            for pid in extra:
+                try:
+                    os.kill(pid, sig)
+                except (ProcessLookupError, PermissionError):
+                    pass
+            if wait:
+                try:
+                    p.wait(timeout=wait)
+                except subprocess.TimeoutExpired:
+                    pass
+        p.wait()
+    _sweep(p.srcly_cwd)
     if on_group is not None:
         on_group(p.pid, False)
 
@@ -687,22 +700,25 @@ class Cold:
         if self.kind == "bun":
             self.junit.unlink(missing_ok=True)
             full += ["--reporter=junit", f"--reporter-outfile={self.junit}"]
-        try:
-            self.proc = _started(subprocess.Popen(
-                full, cwd=self.cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
-                text=True, errors="replace",
-                env=_env(self.cwd, {**self.env, **extra}),
-                start_new_session=True,
-            ))
-        except OSError as e:
-            return "not-a-kill", f"the command did not start: {e}", 0
-        try:
-            out, _ = self.proc.communicate(timeout=timeout)
-        except subprocess.TimeoutExpired:
-            _kill(self.proc)
-            return "timeout", f"ran past {timeout:.0f} s", 0
-        finally:
-            _kill(self.proc)
+        # The output goes to a file, not a pipe: a child that keeps the pipe open would hold the run until its timeout,
+        # though the test process had ended.
+        with tempfile.TemporaryFile("w+", errors="replace") as log:
+            try:
+                self.proc = _started(subprocess.Popen(
+                    full, cwd=self.cwd, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                    env=_env(self.cwd, {**self.env, **extra}),
+                    start_new_session=True,
+                ), self.cwd)
+            except OSError as e:
+                return "not-a-kill", f"the command did not start: {e}", 0
+            try:
+                self.proc.wait(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                return "timeout", f"ran past {timeout:.0f} s", 0
+            finally:
+                _kill(self.proc)
+            log.seek(0)
+            out = log.read()
         code = self.proc.returncode
         self.last_output = out
         if self.kind == "vitest":
@@ -750,7 +766,7 @@ class _Worker:
         self.proc = _started(subprocess.Popen(
             self.argv, cwd=self.cwd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             text=True, errors="replace", env=_env(self.cwd, self.env), start_new_session=True,
-        ))
+        ), self.cwd)
         self.q: queue.Queue = queue.Queue()
         self.err: collections.deque[str] = collections.deque(maxlen=40)
         threading.Thread(target=self._pump, args=(self.proc, self.q), daemon=True).start()
@@ -920,6 +936,7 @@ class WarmVitest:
 
     def _ask(self, timeout: float) -> dict | None:
         answer = self.worker.ask({"files": [str(t) for t in self.targets]}, timeout)
+        _sweep(self.worker.cwd)
         if answer is not None and (answer.get("report") or {}).get("missing"):
             missing = answer["report"]["missing"]
             raise WarmError(f"the warm run did not report {len(missing)} test file(s) the baseline ran, such as "
@@ -1109,6 +1126,8 @@ class WarmSession:
             self.worker.close()
             why = " ".join(str(e).split())
             return [got.get(j["id"]) or {"error": why} for j in jobs]
+        # No sweep here: the unmutated checks of these kills must see what the mutants' jobs saw (a helper one left
+        # running fails both, and the mutant then runs cold). Cold runs and the run's end stop such a helper.
         return [got[j["id"]] for j in jobs]
 
     def run(self, timeout: float) -> tuple[str, str, int]:
