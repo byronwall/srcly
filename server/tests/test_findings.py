@@ -361,8 +361,8 @@ def test_a_tsconfig_a_script_gives_to_tsc_is_checked_too(tmp_path: Path) -> None
         "tsconfig.more.json", "tsconfig.apart.json"]
 
 
-def test_a_tsconfig_a_script_file_gives_to_tsc_is_named_as_not_run(tmp_path: Path) -> None:
-    """Srcly does not read how the file calls tsc, so an error that only this config reports is not a clean 0."""
+def test_a_tsconfig_a_script_file_gives_to_tsc_is_checked_too(tmp_path: Path) -> None:
+    """An error that only a build script's config reports is not a clean 0."""
     root = tmp_path.resolve()
     _write(root / "package.json", json.dumps({"scripts": {
         "build": "rm -rf dist && node --enable-source-maps ./scripts/build.mjs", "lint": "node scripts/lint.mjs", "check": "tsc -p tsconfig.ci.json"}}))
@@ -372,16 +372,9 @@ def test_a_tsconfig_a_script_file_gives_to_tsc_is_named_as_not_run(tmp_path: Pat
     _write(root / "scripts" / "unused.mjs", 'run("tsc", ["-p", "tsconfig.unused.json"]);\n')  # no script runs it
     _write(root / "tsconfig.json", "{}")
     for name in ("types", "ci", "lint", "unused"):
-        _write(root / f"tsconfig.{name}.json", '{ "extends": "./tsconfig.json", "compilerOptions": { "declaration": true }, "include": ["lib/*.ts", "lib/a"] }')
-    (root / "site").mkdir()
+        _write(root / f"tsconfig.{name}.json", '{ "extends": "./tsconfig.json", "compilerOptions": { "declaration": true } }')
     _write(root / "tsconfig.out.json", '{ "extends": "./tsconfig.json", "compilerOptions": { "outDir": "dist" } }')  # output only
-    def skipped(at: Path):
-        return [t for t in typescript.plan(at, root) if t.tool == "tsc" and "scripts/" in getattr(t, "reason", "")]
-    [tool] = skipped(root)
-    assert tool.id == "tsc:tsconfig.types.json" and tool.reason.startswith("scripts/build.mjs names it")
-    run = tool.new_run()
-    assert run.covers(str(root / "lib" / "a.ts")) and not run.covers(str(root / "site" / "a.ts"))  # what it includes
-    assert not skipped(root / "site")
+    assert [t.id for t in typescript.plan(root, root)] == ["tsc:tsconfig.json", "tsc:tsconfig.ci.json", "tsc:tsconfig.types.json"]
 
 
 def test_a_skipped_tsc_that_checks_javascript_covers_it(tmp_path: Path) -> None:
