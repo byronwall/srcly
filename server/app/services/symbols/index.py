@@ -840,15 +840,16 @@ def _on_thread(call: Callable[[], Any]) -> Future:
     return out
 
 
-def build_symbol_index(root: Path, use_cache: bool = True, binder: str = "tree-sitter", registry=None) -> SymbolIndex:
+def build_symbol_index(root: Path, use_cache: bool = True, binder: str = "tree-sitter", registry=None, again: bool = False) -> SymbolIndex:
     """
     The index of a root. ``binder="checker"`` binds TypeScript references with the data-flow
     engine when it can, and falls back to tree-sitter with the reason; ``"tree-sitter"`` never
     starts the engine. ``registry`` is the engine registry to use (the server's by default).
+    ``again`` is the one rebuild after a file changed during the build.
     """
     root = root.resolve()
     files, sig = inputs(root, binder)
-    refresh = False
+    refresh = again
     if use_cache:
         with _lock:
             hit = _cache.get((root, binder))
@@ -860,7 +861,7 @@ def build_symbol_index(root: Path, use_cache: bool = True, binder: str = "tree-s
         # A source or config changed since the cached index: rebuild the engine's Program too.
         # Its own hash covers only the files it holds, so a new file that changes where an
         # import resolves, or an extended config, would not mark it stale.
-        refresh = hit is not None and not fresh
+        refresh = again or (hit is not None and not fresh)
         # A new process (a CLI command) gets the index saved by an earlier one, with no engine.
         root_fingerprint = fingerprint(root)
         stored = load_derived("symbols", root, (binder, sig), root_fingerprint)
@@ -904,6 +905,10 @@ def build_symbol_index(root: Path, use_cache: bool = True, binder: str = "tree-s
             stamp_changed_since(started)
     if asked is not None:
         checked, reason = asked.result()
+        # The checker's references join tree-sitter's symbols by position: a file edited between the
+        # two reads loses some. Read both once more; after a second edit, answer with what was read.
+        if checked is not None and not again and source_signature(files) != sig[0]:
+            return build_symbol_index(root, use_cache, binder, registry, again=True)
     index = assemble(root, parts, checked)
     if index.binder != "checker":
         index.binder_reason = reason if binder == "checker" else "asked"
