@@ -90,7 +90,14 @@ class Lifecycle:
 
             runners.on_group = track
             self.own("reaper", done)  # closed last: the folder and the tests go first
-        self.own("scratch", lambda: shutil.rmtree(path, ignore_errors=True))
+        runners.scratch = path
+
+        def remove() -> None:
+            runners.scratch = None
+            reaper_file.kill_strays(str(path), os.getpid())  # before the folder goes: it is how they are known
+            shutil.rmtree(path, ignore_errors=True)
+
+        self.own("scratch", remove)
         return path
 
     def close(self) -> None:
@@ -205,6 +212,7 @@ def sweep() -> None:
         except (OSError, ValueError):
             continue
         if not _alive(pid):
+            reaper_file.kill_strays(str(folder.resolve()), pid)
             shutil.rmtree(folder, ignore_errors=True)
 
 

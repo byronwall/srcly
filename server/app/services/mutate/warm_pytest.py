@@ -455,7 +455,19 @@ def _launch(session, job):
     running[pid] = (job, time.monotonic() + float(job.get("timeout") or 600))
 
 
+def _end_group(pid):
+    """Kill what a reaped child left in its group (``reaper.left_group``'s rule: no process has the group's id now)."""
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        try:
+            os.killpg(pid, signal.SIGKILL)  # a test's helpers, and pool workers that `os._exit` never joined
+        except OSError:
+            pass
+
+
 def _reap(pid, status):
+    _end_group(pid)
     job, _ = running.pop(pid)
     path = os.path.join(DIR, f"{job['id']}.json")
     try:
