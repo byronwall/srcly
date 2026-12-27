@@ -59,7 +59,7 @@ def test_classes_methods_fields_and_self(tmp_path: Path):
     assert s["app/store.py#Store.bump"].kind == "method" and s["app/store.py#Store.bump"].container == "app/store.py#Store"
     assert s["app/store.py#Store.count"].kind == "field"
     assert s["app/store.py#Store.items"].kind == "field" and s["app/store.py#Store.items"].line == 7
-    assert s["app/store.py#store"].typed_as == "app/store.py#Store"
+    assert s["app/store.py#store"].typed_as == "app/store.py#Store.()"
     assert s["app/store.py#Store"].bases == ["app/store.py#Base"]
     r = refs(idx)
     assert ("app/store.py#Store", "extends", "app/store.py#Base", "exact") in r
@@ -211,7 +211,7 @@ def test_a_package_star_re_export_leads_to_the_one_module_that_defines_the_name(
     }
     assert {s for s, k, t, how in r if t == "pkg/root.py#Root.go" and how == "exact"} == {"use.py#SubRoot.run", "use.py#SubCrud.run"}
     # `x` is what make returns, which make does not say: `x.go()` is no use of make, and Root.go is a guess.
-    assert {(k, t, how) for s, k, t, how in r if s == "use.py#made"} == {("call", "pkg/crud.py#make", "exact")}
+    assert {(k, t, how) for s, k, t, how in r if s == "use.py#made"} == {("call", "pkg/crud.py#make", "exact"), ("call", "pkg/root.py#Root.go", "name")}
 
 
 def test_a_call_on_a_functions_result_uses_the_class_its_return_annotation_names(tmp_path: Path):
@@ -221,7 +221,7 @@ def test_a_call_on_a_functions_result_uses_the_class_its_return_annotation_names
     write(tmp_path, "far.py", "class Far:\n    def drop(self): pass\n")
     bodies = {
         "once": "x = make()",
-        "maybe": "x = None\n    if a: x = make()",
+        "maybe": "x = None\n    if a: x = make()\n    if x: x = None",
         "unpacked": "x, y = make()",
         "added": "x = a\n    x += make()",
         "looped": "for x in a: pass\n    x = make()",
@@ -260,7 +260,9 @@ def test_a_call_on_a_functions_result_uses_the_class_its_return_annotation_names
         typed = {(s, k) for s, k, t, how in r if t == f"pkg/makers.py#Store.{member}" and how == "typed"}
         assert typed == {(f"use.py#{name}", "call") for name in ("once", "maybe", "cached")}
     assert ("use.py#quoted", "type", "far.py#Far", "exact") in r
-    assert {(k, t, how) for s, k, t, how in r if s in {f"use.py#{name}" for name in bodies} and not t.endswith((".save", ".mate", ".join"))} == {
+    # Where the class is known, it has no `drop`; else the one `drop` of the index stays a guess.
+    assert {s for s, _k, t, how in r if t == "far.py#Far.drop" and how == "name"} == {f"use.py#{name}" for name in bodies if name not in ("once", "maybe", "cached")}
+    assert {(k, t, how) for s, k, t, how in r if s in {f"use.py#{name}" for name in bodies} and not t.endswith((".save", ".mate", ".join", ".drop"))} == {
         ("call", t, "exact") for t in ("pkg/makers.py#make", "use.py#unsaid", "use.py#later", "use.py#changed", "use.py#overloaded", "use.py#kept")
     }
 
@@ -322,6 +324,191 @@ def test_a_call_and_a_module_variable_have_the_class_that_the_function_returns(t
         "use.py#local": {"use.py#own_variable"},
     }.items():
         assert {s for s, _k, t, how in r if t == variable and how == "exact"} == users
+
+
+def test_the_class_that_an_expression_holds_comes_from_annotations_along_its_path(tmp_path: Path):
+    write(
+        tmp_path,
+        "m.py",
+        """
+import functools
+from typing import Annotated, Optional, Self
+class Item:
+    def use(self): pass
+    @classmethod
+    def parse(cls) -> "Item": pass
+    @staticmethod
+    def blank() -> "Item | None": pass
+    @classmethod
+    def same(cls) -> Self: pass
+class Special(Item):
+    def extra(self): pass
+class Other:
+    def use(self): pass
+class Repo:
+    late: "Item"
+    class Kind:
+        def use(self): pass
+    def get(self) -> Item: pass
+    async def fetch(self) -> Optional[Item]: pass
+    @property
+    def first(self) -> Item: pass
+    @first.setter
+    def first(self, value): pass
+    @functools.cached_property
+    def last(self) -> Item: pass
+    @property
+    def me(self) -> "Self | None": pass
+    @changed
+    def odd(self) -> Item: pass
+def make() -> Item: pass
+async def make_later() -> Item: pass
+later: "Later | None" = None
+class Later:
+    def use(self): pass
+""",
+    )
+    # What `x` is, in a method of a class with these fields, and the class whose `use` runs (None: not known).
+    cases = {
+        "a: m.Item": ("a", "Item"),
+        "b: Optional[m.Item]": ("b", "Item"),
+        "c: 'm.Item | None' = None": ("c", "Item"),
+        "d: Annotated[m.Item, 1]": ("d", "Item"),
+        "e: list[m.Item]": ("e", None),
+        "f: m.Item | m.Other": ("f", None),
+        "ag: m.Item[int]": ("ag", "Item"),
+        "g": ("m.later", "Later"),
+        "h": ("m.Item.parse()", "Item"),
+        "i": ("m.Special.blank()", "Item"),
+        "j": ("await m.make_later()", "Item"),
+        "k": ("m.make_later()", None),
+        "l": ("await m.make()", None),
+        "n: m.Repo": ("await n.fetch()", "Item"),
+        "o: m.Repo": ("o.fetch()", None),
+        "p: m.Repo": ("p.get()", "Item"),
+        "q: m.Repo": ("q.first", "Item"),
+        "r: m.Repo": ("r.last", "Item"),
+        "s: m.Repo": ("s.me.late", "Item"),
+        "t: m.Repo": ("t.odd()", None),
+        "u: m.Repo": ("u.get", None),
+        "v": ("m.Repo.Kind()", "Repo.Kind"),
+        "w": ("self.made", "Item"),
+        "y": ("self.given", "Item"),
+        "z": ("self.waited", "Item"),
+        "aa": ("self.two", None),
+        "ab": ("self.half", None),
+        "ac": ("self.said", "Item"),
+        "ad": ("self.twin().given", "Item"),
+        "ae": ("self()", None),
+        "af: m.Item": ("af()", None),
+    }
+    methods = []
+    for i, (param, (value, _cls)) in enumerate(cases.items()):
+        methods += [f"    async def direct{i}(self, {param}): ({value}).use()", f"    async def local{i}(self, {param}):", f"        one = {value}", "        two = one", "        two.use()"]
+    write(
+        tmp_path,
+        "use.py",
+        "\n".join(
+            [
+                "import m",
+                "from typing import Annotated, Optional",
+                "from m import Other as given",
+                "class C:",
+                "    async def __init__(self, given: m.Item, other):",
+                "        self.made = None",
+                "        self.made = m.make()",
+                "        self.given = given",
+                "        self.waited = await m.make_later()",
+                "        self.two = m.make()",
+                "        self.two = m.Other()",
+                "        self.half, b = m.make()",
+                "        self.said: m.Item = other()",
+                "        self.said = other",
+                "    def twin(self) -> 'C': pass",
+                *methods,
+                "def loops():",
+                "    x = m.make()",
+                "    x = x.next",
+                "    x.use()",
+                "def typed_twice():",
+                "    x: m.Item | None = None",
+                "    x = m.unknown()",
+                "    x.use()",
+                "def one_class(a):",
+                "    x = m.Item.parse()",
+                "    if a: x = m.make()",
+                "    x.use()",
+                "def two_classes(a):",
+                "    x = m.Item.parse()",
+                "    if a: x = m.Repo.Kind()",
+                "    x.use()",
+                "def on_the_subclass(): m.Special.same().extra()",
+            ]
+        ),
+    )
+    write(tmp_path, "match.py", "import m\nfrom m import Repo\ndef f(a):\n    match a:\n        case m.Repo.first | Repo.last: pass\n")
+    r = refs(build_symbol_index(tmp_path, use_cache=False))
+    assert {t for s, _k, t, _how in r if s == "match.py#f"} == {"m.py", "m.py#Repo", "m.py#Repo.first", "m.py#Repo.last"}
+    used = {s.partition("#")[2]: t.partition("#")[2].removesuffix(".use") for s, _k, t, how in r if t.endswith(".use")}
+    wanted = {f"C.{way}{i}": cls for i, (_value, cls) in enumerate(cases.values()) for way in ("direct", "local") if cls is not None}
+    assert used == wanted | {"typed_twice": "Item", "one_class": "Item", "two_classes": "Repo.Kind"}
+    assert ("use.py#on_the_subclass", "call", "m.py#Special.extra", "typed") in r
+
+
+def test_a_member_is_not_guessed_by_name_on_a_library_class_or_into_a_file_that_nothing_can_import(tmp_path: Path):
+    write(tmp_path, "worker.py", "class Worker:\n    def halt(self): pass\n    def rest(self): pass\n")
+    write(tmp_path, "migrations/0002_flag.py", "class Migration:\n    atomic = False\nclass Own:\n    def near(self): pass\ndef own(x): x.near()\n")
+    # With no pytest settings in the index, `import fakes` leads nowhere, but it is no library.
+    write(tmp_path, "checks/fakes.py", "class Fake:\n    def answer(self): pass\n")
+    write(tmp_path, "checks/test_it.py", "from fakes import Fake\ndef fake() -> Fake: pass\ndef test_it(): fake().answer()\n")
+    write(
+        tmp_path,
+        "use.py",
+        """
+import subprocess
+from subprocess import Popen
+from typing import Any
+from django.db import transaction
+def start() -> Popen | None: pass
+def start_dotted() -> subprocess.Popen: pass
+def anything() -> Any: pass
+def unknown(): pass
+def same[T](x: T) -> T: pass
+def type_parameter(a): same(a).halt()
+def library(): start().halt()
+def library_local():
+    x = start_dotted()
+    x.halt()
+def guess(): anything().halt()
+def guess_local():
+    x = unknown()
+    x.rest()
+def flag(): transaction.atomic()
+""",
+    )
+    r = refs(build_symbol_index(tmp_path, use_cache=False))
+    assert {(s, t) for s, _k, t, how in r if how == "name"} == {
+        ("use.py#guess", "worker.py#Worker.halt"),
+        ("use.py#type_parameter", "worker.py#Worker.halt"),
+        ("checks/test_it.py#test_it", "checks/fakes.py#Fake.answer"),
+        ("use.py#guess_local", "worker.py#Worker.rest"),
+        ("migrations/0002_flag.py#own", "migrations/0002_flag.py#Own.near"),
+    }
+
+
+def test_a_file_with_no_module_name_uses_the_modules_it_imports(tmp_path: Path):
+    write(tmp_path, "pyproject.toml", "")
+    write(tmp_path, "app/__init__.py", "")
+    write(tmp_path, "app/enums.py", "class Status:\n    open = 1\ndef go(): pass\n")
+    write(tmp_path, "app/models.py", "from .enums import Status\n")
+    write(tmp_path, "helper.py", "def beside(): pass\n")
+    write(tmp_path, "my-scripts/helper.py", "def beside(): pass\n")
+    write(tmp_path, "my-scripts/run-it.py", "import app.enums, helper\nfrom app.models import Status\ndef own(): pass\napp.enums.go()\nhelper.beside()\nStatus.open\nown()\n")
+    write(tmp_path, "main.py", "from helper import beside\nbeside()\n")
+    r = refs(build_symbol_index(tmp_path, use_cache=False))
+    script = "my-scripts/run-it.py"
+    assert {(k, t) for s, k, t, how in r if s == script} == {("call", "app/enums.py#go"), ("call", "my-scripts/helper.py#beside"), ("read", "app/enums.py#Status.open"), ("call", f"{script}#own")}
+    assert {t for s, _k, t, _how in r if s == "main.py"} == {"helper.py#beside"}
 
 
 def test_a_package_name_is_the_submodule_only_when_its_init_does_not_bind_it(tmp_path: Path):

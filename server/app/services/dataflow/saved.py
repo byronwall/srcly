@@ -9,8 +9,9 @@ tier-1 results (``facts.py`` and ``state.py``): which saved run belongs to a
 scan (root and fingerprint), which run a tree was drawn from (``key``), and
 whether a file still has the bytes the run read (``started`` and ``digests``).
 The fingerprint covers the files git lists; ``declarations`` covers the rest of
-what the Program read, such as a package's ``.d.ts`` files (#1146) and the links
-that led to them (#1216). ``code`` is srcly's own code: an engine edit in a checkout
+what the Program read, such as a package's ``.d.ts`` files (#1146), the links
+that led to them (#1216), its ``package.json``, the install markers of
+``node_modules`` and a tsconfig that the project's own extends. ``code`` is srcly's own code: an engine edit in a checkout
 leaves the version, so the fingerprint, as it was.
 """
 
@@ -37,7 +38,7 @@ RUNNING = "Calculating: the data-flow check is running"
 DECLARATION = "Declaration files hold no code to check"
 
 # Bump when a saved ``Report`` records something new about what its run read: an older one is a miss.
-FORMAT = 2
+FORMAT = 3
 
 # Saved file → (its mtime, the parsed result): the app reads it on every tree request.
 _memo: dict[Path, tuple[float, Any]] = {}
@@ -106,8 +107,8 @@ class Report:
     digests: dict[str, str] = field(default_factory=dict)
     """Absolute path → digest of each file the op read, taken when it finished: the code viewer marks a file only while its bytes match."""
     declarations: dict[str, Any] = field(default_factory=dict)
-    """Absolute path → stamp (``inputs.stamp``) of each file the Program read beyond the project's own source, and of
-    each link that led to one."""
+    """Absolute path → stamp (``inputs.stamp``) of each path the Program's answers rest on beyond the project's own
+    source (the engine's ``otherInputs``)."""
     code: str = field(default_factory=code_stamp)
     """The stamp of srcly's code that ran the op (``cache.code_stamp``)."""
 
@@ -196,7 +197,7 @@ def file_digests(report: Report) -> dict[str, str]:
 
 def declaration_stamps(engines: Any, root: Path, started: float) -> dict[str, Any]:
     """
-    The stamps of the other files the live engine's Program read, and of the links to them. One written
+    The stamps of the other paths the live engine's Program rests on (its ``otherInputs``). One written
     after ``started`` gets a stamp that never matches, so the next run reads it;
     so does every one when the Program is already older than its files.
     """

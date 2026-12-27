@@ -4,7 +4,7 @@ import path from "node:path";
 import { afterAll, describe, expect, it, vi } from "vitest";
 import type * as ReportBuilder from "../../src/analysis/report-builder";
 import { createEngineSession, requireTypescript } from "../../src/srcly/session";
-import { linksOf } from "../../src/srcly/fingerprint";
+import { linksOf, otherInputs } from "../../src/srcly/fingerprint";
 import { routesOp } from "../../src/srcly/ops/routes";
 import { statusOp } from "../../src/srcly/ops/status";
 import { ENGINE_PACKAGE_DIR } from "../../src/srcly/typescript-choice";
@@ -191,9 +191,39 @@ describe("the Program hash follows what the build reads", () => {
     write("src/app.ts", 'import { size } from "dep";\nexport const app = size;\n');
     engine.refresh();
     const { generation, inputs } = engine.tier1();
-    expect(statusOp({ generation: 1, programHash: generation.programHash, inputs }, null, true).declarations).toEqual([path.join(root, "node_modules/dep/index.d.ts")]);
+    expect(statusOp({ generation: 1, programHash: generation.programHash, inputs }, null, true).declarations).toEqual(
+      ["node_modules/dep/index.d.ts", "node_modules/dep/package.json", "tsconfig.json", "tsconfig.base.json"].map((file) => path.join(root, file)),
+    );
     write("node_modules/dep/index.d.ts", "export declare const size: number | null;\n");
     expect(engine.currentHash()).not.toBe(generation.programHash);
+  }, 60_000);
+
+  it("changes when a package names other types", () => {
+    const { engine, write } = built();
+    write("node_modules/dep/package.json", JSON.stringify({ name: "dep", types: "index.d.ts" }));
+    write("node_modules/dep/index.d.ts", "export declare const size: number;\n");
+    write("node_modules/dep/other.d.ts", "export declare const size: number | null;\n");
+    write("src/app.ts", 'import { size } from "dep";\nexport const app = size;\n');
+    engine.refresh();
+    const { programHash } = engine.tier1().generation;
+    write("node_modules/dep/package.json", JSON.stringify({ name: "dep", types: "other.d.ts" }));
+    expect(engine.currentHash()).not.toBe(programHash);
+  }, 60_000);
+
+  it("changes when an install adds a package that was missing, at the config or at the workspace root", () => {
+    const { root, write } = built();
+    write("app/tsconfig.json", JSON.stringify({ extends: "../tsconfig.base.json", include: ["src"] }));
+    write("app/src/app.ts", 'import { size } from "late";\nexport const app = size;\n');
+    const engine = createEngineSession({ root: path.join(root, "app"), source: path.join(root, "app/src"), tsconfig: null, typescriptFrom: ENGINE_PACKAGE_DIR, installMarkers: [".modules.yaml"] });
+    for (const marker of ["app/node_modules/.modules.yaml", "node_modules/.modules.yaml"]) {
+      engine.refresh();
+      const { generation, inputs } = engine.tier1();
+      expect(engine.currentHash()).toBe(generation.programHash);
+      // The extended config is outside the root, so a scan of the root does not see it.
+      expect(otherInputs(inputs)).toEqual(expect.arrayContaining([path.join(root, marker), path.join(root, "tsconfig.base.json")]));
+      write(marker, "layoutVersion: 5\n");
+      expect(engine.currentHash()).not.toBe(generation.programHash);
+    }
   }, 60_000);
 
   it("changes when a package link leads to another folder, and lists the link (#1216)", () => {
