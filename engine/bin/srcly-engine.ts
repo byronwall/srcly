@@ -88,6 +88,7 @@ function serviceFor(): AnalysisService {
       typescriptFrom: choice.from,
       language: options.language,
       python: options.python,
+      installMarkers: options.installMarkers,
     };
     service = createAnalysisService(engineArgs(config), config);
   }
@@ -225,6 +226,7 @@ function parseCommandLine(argv: string[]) {
   let tsconfig: string | null = null;
   let language: string | null = null;
   let python: string | null = null;
+  let installMarkers: string[] = [];
   for (let index = 0; index < argv.length; index += 1) {
     const value = argv[index + 1];
     if (argv[index] === "--root" && value) root = value;
@@ -232,11 +234,12 @@ function parseCommandLine(argv: string[]) {
     else if (argv[index] === "--tsconfig" && value) tsconfig = value;
     else if (argv[index] === "--language" && value) language = value;
     else if (argv[index] === "--python" && value) python = value;
+    else if (argv[index] === "--install-markers" && value) installMarkers = value.split(",");
     else continue;
     index += 1;
   }
   if (!root || (language && language !== "typescript" && language !== "python")) {
-    process.stderr.write("usage: srcly-engine --root <dir> [--source <dir>] [--tsconfig <file>] [--language typescript|python] [--python <interpreter>]\n");
+    process.stderr.write("usage: srcly-engine --root <dir> [--source <dir>] [--tsconfig <file>] [--language typescript|python] [--python <interpreter>] [--install-markers <name,...>]\n");
     process.exit(2);
   }
   const absoluteRoot = path.resolve(root);
@@ -247,6 +250,7 @@ function parseCommandLine(argv: string[]) {
     tsconfig: tsconfig ? path.resolve(absoluteRoot, tsconfig) : null,
     language: (language ?? detectLanguage(absoluteRoot)) as "typescript" | "python",
     python,
+    installMarkers,
   };
 }
 

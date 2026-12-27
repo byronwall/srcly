@@ -35,6 +35,8 @@ export type EngineConfig = {
   language?: "typescript" | "python";
   /** The interpreter that runs the Python helper (`python3` when unset). */
   python?: string | null;
+  /** The files a package manager rewrites in `node_modules` on each install (the server's `INSTALL_MARKERS`). */
+  installMarkers?: string[];
   /** Build the Program from these files and their imports only (T12); absent means every file the tsconfigs name. */
   rootFiles?: string[];
 };
@@ -161,9 +163,10 @@ export function createEngineSession(config: EngineConfig, progress?: AnalyzerPro
         return route ? alignDefaultExportEvidence(ts, checker, file, route) : null;
       })
       .filter((route): route is RouteRecord => route !== null);
+    const tsconfigs = args.tsconfigs ?? (args.tsconfig ? [args.tsconfig] : []);
     const inputs: ProgramInputs = {
       files: sourceFiles.map((file) => path.normalize(file.fileName)),
-      tsconfigs: args.tsconfigs ?? (args.tsconfig ? [args.tsconfig] : []),
+      tsconfigs,
       typescript: ts.version,
       project,
       // Its dependencies' too: a rebuilt or linked package changes types here with no edit in the project (#1146).
@@ -172,6 +175,9 @@ export function createEngineSession(config: EngineConfig, progress?: AnalyzerPro
         .filter((file) => (file.isDeclarationFile || !isWithin(file.fileName, root)) && !program.isSourceFileDefaultLibrary(file))
         .map((file) => path.normalize(file.fileName)),
       links: linksOf(analyzer.links),
+      manifests: analyzer.manifests,
+      markers: markersOf(config.installMarkers ?? [], [root, ...tsconfigs.map((file) => path.dirname(file))]),
+      configs: analyzer.resolution.reads,
     };
     const generation: Generation = {
       id: nextGeneration,
@@ -287,6 +293,18 @@ function refuseUnanalyzable(args: AnalyzerArgs) {
   } catch (error) {
     throw new EngineError("no-tsconfig", error instanceof Error ? error.message : String(error));
   }
+}
+
+/** Each install marker in every `node_modules` that Node searches from `folders`, missing ones too: an install creates it. */
+function markersOf(names: string[], folders: string[]): string[] {
+  const searched = new Set<string>();
+  for (let folder of folders) {
+    while (!searched.has(folder)) {
+      searched.add(folder);
+      folder = path.dirname(folder);
+    }
+  }
+  return [...searched].flatMap((folder) => names.map((name) => path.join(folder, "node_modules", name)));
 }
 
 function isWithin(file: string, root: string) {

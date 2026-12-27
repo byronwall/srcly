@@ -22,6 +22,10 @@ export type ProjectArgs = Pick<AnalyzerArgs, "root" | "source" | "tsconfig" | "t
  * source outside the root. `links` holds each link an import went through to
  * such a file (`node_modules/dep`) and the folder it led to: the Program names
  * the file by its real path, which stays the same when the link moves (#1216).
+ * `manifests` are the `package.json` files that say where a package's types
+ * are, and `markers` the files an install rewrites: a package that was missing
+ * leaves no other trace. `configs` are the tsconfigs and what they extend; the
+ * hash reads their options through `project`.
  */
 export type ProgramInputs = {
   files: string[];
@@ -30,7 +34,16 @@ export type ProgramInputs = {
   project?: ProjectArgs;
   declarations?: string[];
   links?: [link: string, target: string][];
+  manifests?: string[];
+  markers?: string[];
+  configs?: string[];
 };
+
+/** Every path beside the Program's own source files that can change its answers: what a result kept past this process has to check. */
+export function otherInputs(inputs: ProgramInputs): string[] {
+  const { declarations = [], links = [], manifests = [], markers = [], configs = [] } = inputs;
+  return [...declarations, ...links.map(([link]) => link), ...manifests, ...markers, ...configs];
+}
 
 /** The build's arguments as they were before it resolved its configs: the build writes the resolved ones back onto `args`. */
 export function projectArgs(args: AnalyzerArgs): ProjectArgs {
@@ -50,7 +63,7 @@ export function projectArgs(args: AnalyzerArgs): ProjectArgs {
  * first `.tsx`, an edit to an extended config or a config discovery now finds
  * changes the hash; a file the configs exclude, such as a test, does not. The
  * `.d.ts` files the Program read, a package's included, count by their stat too,
- * and each link by the folder it leads to. `built` takes the folder the build
+ * its `package.json` and the install markers too, and each link by the folder it leads to. `built` takes the folder the build
  * went to, so a link that moved during the build leaves a hash that is stale.
  *
  * A Python root has no such step here, so each folder of its build is listed
@@ -59,7 +72,7 @@ export function projectArgs(args: AnalyzerArgs): ProjectArgs {
 export function hashProgramInputs(inputs: ProgramInputs, built = false): string {
   const hash = createHash("sha256");
   hash.update(`engine:${ENGINE_VERSION}\0typescript:${inputs.typescript}\0`);
-  for (const file of [...inputs.files, ...(inputs.declarations ?? [])].sort()) {
+  for (const file of [...inputs.files, ...(inputs.declarations ?? []), ...(inputs.manifests ?? []), ...(inputs.markers ?? [])].sort()) {
     hash.update(`${file}\0${statKey(file)}\0`);
   }
   for (const [link, target] of inputs.links ?? []) {

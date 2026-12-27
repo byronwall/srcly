@@ -65,7 +65,10 @@ function scanDownForTsconfigs(root: string) {
 // Parse one tsconfig and summarize what the analyzer needs: how many source
 // files it governs, its (extends-resolved) compiler options, whether it is a
 // reference-only "solution" file, and any parse error.
-function inspectTsconfig(ts: typeof TypeScript, file: string): TsconfigInfo {
+// `reads` gets every file the parse reads or looks for: the config and each one it extends.
+function inspectTsconfig(ts: typeof TypeScript, file: string, reads = new Set<string>()): TsconfigInfo {
+  reads.add(path.resolve(file));
+  const host = { ...ts.sys, readFile: (read: string) => (reads.add(path.resolve(read)), ts.sys.readFile(read)) };
   if (!fs.existsSync(file)) {
     return { file, exists: false, error: "file does not exist", options: {}, fileNames: [], references: [], strictNullChecks: false, isSolution: false };
   }
@@ -83,7 +86,7 @@ function inspectTsconfig(ts: typeof TypeScript, file: string): TsconfigInfo {
   }
   const parsed = ts.parseJsonConfigFileContent(
     configFile.config,
-    ts.sys,
+    host,
     path.dirname(file),
     undefined,
     file,
@@ -140,7 +143,7 @@ function inferProject(ts: typeof TypeScript, args: AnalyzerArgs) {
     target: ts.ScriptTarget.ESNext, module: ts.ModuleKind.ESNext, moduleResolution: ts.ModuleResolutionKind.Bundler ?? ts.ModuleResolutionKind.NodeNext, jsx: ts.JsxEmit.Preserve,
   };
   const primary: TsconfigInfo = { file: "", exists: false, error: null, options, fileNames, references: [], strictNullChecks: false, isSolution: false };
-  return { primary, configs: [primary], attempts: [] as ConfigAttempt[], warnings: [] as string[] };
+  return { primary, configs: [primary], reads: [] as string[], attempts: [] as ConfigAttempt[], warnings: [] as string[] };
 }
 
 // Authoritative, type-aware resolution of the tsconfig(s) that govern this run.
@@ -200,11 +203,12 @@ export function resolveProjectConfigs(ts: typeof TypeScript, args: AnalyzerArgs)
   const queue = [...new Set(seeds)];
   const visited = new Set();
   const valid = new Map();
+  const reads = new Set<string>();
   while (queue.length > 0) {
     const file = queue.shift()!;
     if (visited.has(file)) continue;
     visited.add(file);
-    const info = inspectTsconfig(ts, file);
+    const info = inspectTsconfig(ts, file, reads);
     if (!info.exists) {
       note(file, "not found");
       continue;
@@ -244,6 +248,7 @@ export function resolveProjectConfigs(ts: typeof TypeScript, args: AnalyzerArgs)
   return {
     primary,
     configs,
+    reads: [...reads],
     attempts,
     warnings: looseConfigs.map(
       (info) =>

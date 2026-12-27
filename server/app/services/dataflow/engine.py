@@ -117,12 +117,15 @@ class EngineProcess:
     # ---- lifecycle -------------------------------------------------------
 
     def start(self) -> None:
+        from app.services.findings.typescript import INSTALL_MARKERS
+
         argv = [*self.launch.argv, "--root", str(self.root), "--source", str(self.source)]
         if self.tsconfig:
             argv += ["--tsconfig", self.tsconfig]
         argv += ["--language", self.language]
         if self.python:
             argv += ["--python", self.python]
+        argv += ["--install-markers", ",".join(INSTALL_MARKERS)]
         env = {**os.environ, **(self._env or {}), "NO_COLOR": "1", "FORCE_COLOR": "0"}
         self._proc = subprocess.Popen(
             argv,
