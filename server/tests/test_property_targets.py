@@ -175,3 +175,18 @@ def test_explain_reads_the_saved_result_for_a_property_line(monkeypatch, project
     # An edit of srcly's own code, with the same version, makes the saved targets old.
     monkeypatch.setattr(property_targets.cache, "code_stamp", lambda: "edited")
     assert scopes._property(project, "app/sorting.ts", "compareKeys", tests) is None
+
+
+@needs_engine
+def test_an_edit_after_the_early_request_asks_again(monkeypatch, project):
+    """``findings`` asks while the other checks run: a file edited meanwhile is read again, at its new lines."""
+    monkeypatch.setenv("SRCLY_ENGINE_DEV", "1")
+    tool = property_targets.PropertyTargetTool(project, registry=EngineRegistry())
+    tool.start()
+    tool.asked.result()
+    sorting = project / "app" / "sorting.ts"
+    line = next(i for i, text in enumerate(sorting.read_text().splitlines(), 1) if re.search(r"(?:function|const) compareKeys\b", text))
+    sorting.write_text("\n" * 5 + sorting.read_text())
+    tool_run, found = run(tool)
+    assert tool_run.ok, tool_run.reason
+    assert [f.line for f in found if "compareKeys" in f.message] == [line + 5]
