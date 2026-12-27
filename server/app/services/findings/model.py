@@ -138,7 +138,8 @@ class ToolRun:
     ``{"files": [absolute] | None, "on": [rule] | None, "off": {rule: why}, "partial": {rule: why},
     "unknown": {rule: why}, "why": str}``: a file takes the first scope that lists it, else the scope whose
     ``files`` is ``None``. In its scope a rule is unknown when ``unknown`` names it, off when ``off`` names it or
-    ``on`` is a list without it (``why`` says why), partial when ``partial`` names it, else measured. ``None``:
+    ``on`` is a list without it (``why`` says why), partial when ``partial`` gives a reason for it (its ``"*"`` is for
+    the rules it does not name), else measured. ``None``:
     the run did not say, so no rule of it reads as measured (fail closed)."""
 
     @property
@@ -172,8 +173,9 @@ class ToolRun:
             return "off", s["off"][rule]
         if s.get("on") is not None and rule not in s["on"]:
             return "off", s.get("why") or f"{rule} is off for this file in {self.label}"
-        if rule in (s.get("partial") or {}):
-            return "partial", s["partial"][rule]
+        partial = s.get("partial") or {}
+        if why := partial.get(rule, partial.get("*")):
+            return "partial", why
         return "measured", ""
 
     def scope_index(self, path: str) -> Optional[int]:

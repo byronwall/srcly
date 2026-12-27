@@ -361,6 +361,23 @@ def test_a_tsconfig_a_script_gives_to_tsc_is_checked_too(tmp_path: Path) -> None
         "tsconfig.more.json", "tsconfig.apart.json"]
 
 
+def test_a_tsconfig_a_script_file_gives_to_tsc_is_named_as_not_run(tmp_path: Path) -> None:
+    """Srcly does not read how the file calls tsc, so an error that only this config reports is not a clean 0."""
+    root = tmp_path.resolve()
+    _write(root / "package.json", json.dumps({"scripts": {
+        "build": "rm -rf dist && node --enable-source-maps ./scripts/build.mjs", "lint": "node scripts/lint.mjs", "check": "tsc -p tsconfig.ci.json"}}))
+    names = ("types", "out", "ci", "gone")
+    _write(root / "scripts" / "build.mjs", "".join(f'run("tsc", [\n  "-p", "tsconfig.{n}.json"]);\n' for n in names))
+    _write(root / "scripts" / "lint.mjs", 'lint({ project: "tsconfig.lint.json" });\n')  # no tsc here
+    _write(root / "scripts" / "unused.mjs", 'run("tsc", ["-p", "tsconfig.unused.json"]);\n')  # no script runs it
+    _write(root / "tsconfig.json", "{}")
+    for name in ("types", "ci", "lint", "unused"):
+        _write(root / f"tsconfig.{name}.json", '{ "extends": "./tsconfig.json", "compilerOptions": { "declaration": true } }')
+    _write(root / "tsconfig.out.json", '{ "extends": "./tsconfig.json", "compilerOptions": { "outDir": "dist" } }')  # output only
+    skipped = {t.id: t.reason for t in typescript.plan(root, root) if t.tool == "tsc" and "scripts/" in getattr(t, "reason", "")}
+    assert list(skipped) == ["tsc:tsconfig.types.json"] and "scripts/build.mjs names it" in skipped["tsc:tsconfig.types.json"]
+
+
 def test_a_skipped_tsc_that_checks_javascript_covers_it(tmp_path: Path) -> None:
     """#1106: with checkJs, a .js file that tsc did not check is not complete because ESLint read it."""
     root = tmp_path.resolve()

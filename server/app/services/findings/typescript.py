@@ -79,15 +79,18 @@ _TSC_COMMAND = re.compile(r"(?:^|[\s/])(?:tsc|tsgo|vue-tsc)(?=\s)([^&|;]*)")
 _TSC_PROJECT = re.compile(r"""(?:^|\s)(?:-p|--project|-b|--build)(?:\s+|=)(["']?)([^\s"'-][^\s"']*)\1""")
 
 
-def script_configs(folder: Path) -> list[Path]:
-    """The tsconfigs that the scripts of ``folder``'s ``package.json`` give to tsc by name."""
+def _script_commands(folder: Path) -> list[str]:
     try:
         scripts = json.loads((folder / "package.json").read_text(encoding="utf-8")).get("scripts")
-        commands = [c for c in scripts.values() if isinstance(c, str)]
+        return [c for c in scripts.values() if isinstance(c, str)]
     except (OSError, ValueError, AttributeError):
         return []
+
+
+def script_configs(folder: Path) -> list[Path]:
+    """The tsconfigs that the scripts of ``folder``'s ``package.json`` give to tsc by name."""
     out: list[Path] = []
-    for command in commands:
+    for command in _script_commands(folder):
         for args in _TSC_COMMAND.findall(command):
             for _, named in _TSC_PROJECT.findall(args):
                 target = (folder / named).resolve()
@@ -95,6 +98,34 @@ def script_configs(folder: Path) -> list[Path]:
                 if target.is_file() and target not in out:
                     out.append(target)
     return out
+
+
+# A file that a package.json script runs (`node scripts/build.mjs`), and the names in it that say it gives tsc a config.
+_SCRIPT_FILE = re.compile(r"""(?:^|[\s"'])((?:[\w@.-]+/)*[\w@.-]+\.(?:[cm]?[jt]s|sh))(?=$|[\s"';&|)])""")
+_NAMES_TSC = re.compile(r"\b(?:tsc|tsgo|vue-tsc)\b")
+_NAMES_CONFIG = re.compile(r"(?:[\w@.-]+/)*tsconfig[\w.-]*\.json")
+
+
+def unread_script_configs(root: Path, stop: Optional[Path], listed: list[Path]) -> list[tuple[Path, Path]]:
+    """
+    (config, script file) for each tsconfig that a file run by a ``package.json`` script names beside tsc, and that
+    ``listed`` lacks. srcly does not read how the file calls tsc, so it says that the config did not run: else an error
+    that only this config reports reads 0.
+    """
+    out: dict[Path, Path] = {}
+    for folder in dict.fromkeys([*(c.parent for c in listed), *(p.parent for p in find_within(root, frozenset({"package.json"})))]):
+        for script in dict.fromkeys((folder / name).resolve() for c in _script_commands(folder) for name in _SCRIPT_FILE.findall(c)):
+            try:
+                text = script.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            for name in _NAMES_CONFIG.findall(text) if _NAMES_TSC.search(text) else ():
+                config = (folder / name).resolve()
+                if config in listed or config in out or not config.is_file() or (stop is not None and stop.resolve() not in config.parents):
+                    continue
+                if expand_solution(config) == [config] and not _checks_nothing_new(config, listed):
+                    out[config] = script
+    return list(out.items())
 
 
 def _setting(config: Path, pick: Callable[[dict[str, Any]], Any], depth: int = 0) -> Any:
@@ -397,6 +428,18 @@ def leading_pragma(path: str) -> Optional[str]:
     return None
 
 
+# As TypeScript reads them (its ``commentDirectiveRegEx``), in a JSX comment too.
+_HIDES_ERRORS = re.compile(r"(?://|/\*|^[ \t]*\*)[/* \t]*@ts-(?:expect-error|ignore)\b", re.M)
+
+
+def _hiding_comments(path: str) -> int:
+    """How many comments in the file hide the type errors of the line after them."""
+    try:
+        return len(_HIDES_ERRORS.findall(Path(path).read_text(encoding="utf-8", errors="replace")))
+    except OSError:
+        return 0
+
+
 def _library(binary: Path) -> Optional[Path]:
     """The ``typescript.js`` behind a ``tsc`` binary; None for a checker with no JS API (``tsgo``)."""
     # npm links ``.bin/tsc`` to ``typescript/bin/tsc``; pnpm writes a shell script there instead.
@@ -444,6 +487,7 @@ def tsc_scopes(config: Path, binary: Path, name: str, listed: list[str]) -> Opti
             partial[code] = f"Only {have} is on in {name}: unused {lack} are not reported"
     scopes: list[dict] = []
     nocheck, js, dts = [], [], []
+    hiding: dict[int, list[str]] = {}
     for f in listed:
         pragma = leading_pragma(f)
         if pragma == "nocheck":
@@ -452,6 +496,8 @@ def tsc_scopes(config: Path, binary: Path, name: str, listed: list[str]) -> Opti
             js.append(f)
         elif f.endswith((".d.ts", ".d.mts", ".d.cts")) and opts.get("skipLibCheck"):
             dts.append(f)
+        elif n := _hiding_comments(f):
+            hiding.setdefault(n, []).append(f)
     for files, why in (
         (nocheck, "The file starts with // @ts-nocheck: tsc checks only its syntax"),
         (js, f"checkJs is off in {name}: tsc checks only the syntax of JavaScript"),
@@ -460,6 +506,10 @@ def tsc_scopes(config: Path, binary: Path, name: str, listed: list[str]) -> Opti
         if files:
             scopes.append({"files": files, "on": [*SYNTAX_CODES, *SYNTAX_PARTLY], "why": why,
                            "partial": {c: f"{why}, and its type checker reports {c} too" for c in SYNTAX_PARTLY}})
+    for n, files in hiding.items():
+        # Such a comment hides no parser error, and TS2578 is about the comment itself: their counts stand.
+        why = f"{n} @ts-expect-error or @ts-ignore comment{'s hide' if n > 1 else ' hides'} type errors in this file, and tsc does not say which"
+        scopes.append({"files": files, "on": None, "off": off, "partial": {**dict.fromkeys((*SYNTAX_CODES, "TS2578"), ""), **partial, "*": why}})
     scopes.append({"files": None, "on": None, "off": off, "partial": partial})
     return scopes
 
@@ -850,6 +900,9 @@ def _configured(root: Path, stop: Optional[Path]) -> list[tuple[str, Path, Optio
             )
             scheduled += not skip
             out.append((tool, config, binary, why, skip, newer))
+        for config, script in unread_script_configs(root, stop, configs) if tool == "tsc" else ():
+            why = f"{rel_label(script, stop or root)} names it, and srcly runs only the tsconfigs that a package.json script gives to tsc"
+            out.append((tool, config, None, why, why, False))
     return out
 
 
