@@ -332,14 +332,15 @@ def test_a_package_name_is_the_submodule_only_when_its_init_does_not_bind_it(tmp
     write(tmp_path, "pkg/gone.py", "import sys\n")
     write(tmp_path, "top.py", "from pkg import *\n")
     write(tmp_path, "over/__init__.py", "from top import *\n")
-    write(tmp_path, "starred.py", "from over import same, plain\ndef f():\n    same()\n    plain.plain()\n")
+    write(tmp_path, "space/leaf.py", "def go(): pass\n")  # a folder with no `__init__`
+    write(tmp_path, "starred.py", "from over import same, plain\nfrom space import leaf\ndef f():\n    same()\n    plain.plain()\n    leaf.go()\n")
     names = ("same", "starred", "inner")
     write(tmp_path, "direct.py", "from pkg import same, starred, inner, plain, unbound, gone\ndef f():\n    same()\n    starred()\n    inner()\n    plain.plain()\n    unbound.unbound()\n    gone.sys\n    return gone\n")
     write(tmp_path, "dotted.py", "import pkg\nfrom pkg.same import same as own\ndef f():\n    own()\n    pkg.starred()\n    pkg.deep.inner()\n    pkg.plain.plain()\n    pkg.unbound.unbound()\n")
     r = refs(build_symbol_index(tmp_path, use_cache=False))
     called = {f"pkg/{'deep/' if n == 'inner' else ''}{n}.py#{n}" for n in (*names, "plain", "unbound")}
     assert {t for s, k, t, _how in r if s == "dotted.py#f"} == called
-    assert {t for s, k, t, _how in r if s == "starred.py#f"} == {"pkg/same.py#same", "pkg/plain.py#plain"}
+    assert {t for s, k, t, _how in r if s == "starred.py#f"} == {"pkg/same.py#same", "pkg/plain.py#plain", "space/leaf.py#go"}
     assert {t for s, k, t, _how in r if s == "direct.py#f"} == called | {"pkg/gone.py"}
 
 
