@@ -14,6 +14,7 @@ re-exports to the module that defines it.
 
 from __future__ import annotations
 
+from copy import copy
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, Iterator, List, Optional, Set, Tuple
@@ -54,14 +55,14 @@ class PyProgram:
 
     def __init__(self, root: Path, files: List[Path]):
         self.root = root
+        self.files = files
         self.index = PyModuleIndex(root, files)
+        self.scripts: Dict[Path, "PyProgram"] = {}
         self.infos: Dict[Path, PyFileInfo] = {}
         for f in files:
-            mod = self.index.name_of.get(f)
-            if mod is None:
-                continue
             try:
-                self.infos[f] = parse_py_file(f, mod)
+                # A path with no dotted name (`my-scripts/run.py`): nothing can import it, but it can import.
+                self.infos[f] = parse_py_file(f, self.index.name_of.get(f, ""))
             except Exception as e:  # pragma: no cover
                 import sys
 
@@ -76,6 +77,15 @@ class PyProgram:
                 self.rel_of[f] = f.relative_to(root).as_posix()
             except ValueError:
                 continue
+
+    def seen_by(self, file: Path) -> "PyProgram":
+        """The program as a file imports from it: a script with no module name also finds the modules beside it."""
+        if file in self.index.name_of:
+            return self
+        if file.parent not in self.scripts:
+            own = self.scripts[file.parent] = copy(self)
+            own.index = self.index.beside(file.parent, self.files)
+        return self.scripts[file.parent]
 
     def find_definer(self, file: Path, name: str, depth: int = 0) -> Tuple[Path, str]:
         """Pass a name through package `__init__` re-exports to the module that defines it ("" = a submodule)."""
@@ -1112,5 +1122,5 @@ def extract_py(root: Path, files: List[Path]) -> Tuple[List[FileSymbols], PyProg
         rel = program.rel_of.get(f)
         if rel is None:
             continue
-        out.append(PyFileExtractor(program, f, rel, info).run())
+        out.append(PyFileExtractor(program.seen_by(f), f, rel, info).run())
     return out, program

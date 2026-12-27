@@ -324,6 +324,21 @@ def test_a_call_and_a_module_variable_have_the_class_that_the_function_returns(t
         assert {s for s, _k, t, how in r if t == variable and how == "exact"} == users
 
 
+def test_a_file_with_no_module_name_uses_the_modules_it_imports(tmp_path: Path):
+    write(tmp_path, "pyproject.toml", "")
+    write(tmp_path, "app/__init__.py", "")
+    write(tmp_path, "app/enums.py", "class Status:\n    open = 1\ndef go(): pass\n")
+    write(tmp_path, "app/models.py", "from .enums import Status\n")
+    write(tmp_path, "helper.py", "def beside(): pass\n")
+    write(tmp_path, "my-scripts/helper.py", "def beside(): pass\n")
+    write(tmp_path, "my-scripts/run-it.py", "import app.enums, helper\nfrom app.enums import Status\ndef own(): pass\napp.enums.go()\nhelper.beside()\nStatus.open\nown()\n")
+    write(tmp_path, "main.py", "from helper import beside\nbeside()\n")
+    r = refs(build_symbol_index(tmp_path, use_cache=False))
+    script = "my-scripts/run-it.py"
+    assert {(k, t) for s, k, t, how in r if s == script} == {("call", "app/enums.py#go"), ("call", "my-scripts/helper.py#beside"), ("read", "app/enums.py#Status.open"), ("call", f"{script}#own")}
+    assert {t for s, _k, t, _how in r if s == "main.py"} == {"helper.py#beside"}
+
+
 def test_a_package_name_is_the_submodule_only_when_its_init_does_not_bind_it(tmp_path: Path):
     write(tmp_path, "pkg/__init__.py", "from .same import same\nfrom . import plain\nfrom .starred import *\nfrom .deep import inner\nfrom .gone import gone\n")
     write(tmp_path, "pkg/deep/__init__.py", "from .inner import inner\n")
