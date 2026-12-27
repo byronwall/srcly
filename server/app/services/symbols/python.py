@@ -913,6 +913,7 @@ class PyFileExtractor:
         """Names assigned anywhere in a function body outside nested defs and classes."""
 
         annotated: Set[str] = set()
+        empty: Set[str] = set()
 
         def bind(name: str, held: Optional[str], whole: bool = True) -> None:
             if name in annotated:
@@ -936,7 +937,9 @@ class PyFileExtractor:
                         annotated.add(name)
                         scope.mixed.discard(name)
                         scope.locals[name] = said
-                    elif right is None or right.type != "none" or name not in scope.locals:  # after `x = None` there is nothing to call a member of
+                    elif right is not None and right.type == "none":
+                        empty.add(name)  # there is nothing to call a member of
+                    else:
                         bind(name, _path(right), whole=target == left and t == "assignment")
             elif t in ("for_statement", "for_in_clause"):
                 left = node.child_by_field_name("left")
@@ -952,6 +955,8 @@ class PyFileExtractor:
             elif t in ("import_statement", "import_from_statement"):
                 continue
             stack.extend(node.named_children)
+        for name in empty:
+            scope.locals.setdefault(name, None)
 
 
 def _string_text(node: Optional[Node]) -> Optional[str]:

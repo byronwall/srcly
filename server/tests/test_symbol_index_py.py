@@ -221,7 +221,7 @@ def test_a_call_on_a_functions_result_uses_the_class_its_return_annotation_names
     write(tmp_path, "far.py", "class Far:\n    def drop(self): pass\n")
     bodies = {
         "once": "x = make()",
-        "maybe": "x = None\n    if a: x = make()",
+        "maybe": "x = None\n    if a: x = make()\n    if x: x = None",
         "unpacked": "x, y = make()",
         "added": "x = a\n    x += make()",
         "looped": "for x in a: pass\n    x = make()",
@@ -357,6 +357,8 @@ class Repo:
     def first(self, value): pass
     @functools.cached_property
     def last(self) -> Item: pass
+    @property
+    def me(self) -> "Self | None": pass
     @changed
     def odd(self) -> Item: pass
 def make() -> Item: pass
@@ -385,7 +387,7 @@ class Later:
         "p: m.Repo": ("p.get()", "Item"),
         "q: m.Repo": ("q.first", "Item"),
         "r: m.Repo": ("r.last", "Item"),
-        "s: m.Repo": ("s.late", "Item"),
+        "s: m.Repo": ("s.me.late", "Item"),
         "t: m.Repo": ("t.odd()", None),
         "u: m.Repo": ("u.get", None),
         "v": ("m.Repo.Kind()", "Repo.Kind"),

@@ -684,35 +684,29 @@ def _runtime_members(stubs: List[str], symbols: Dict[str, Symbol]) -> Dict[str, 
 
 def _follow(path: str, symbols: Dict[str, Symbol], depth: int = 0) -> Tuple[Optional[Symbol], bool]:
     """Python: the value that a path (`Symbol.typed_as`) leads to: a class and True for an instance of it, or a symbol itself and False."""
-    if depth > 12:
-        return None, False
-    file, _, names = path.partition("#")
-    at, instance = symbols.get(file), False
+    file, _, steps = path.partition("#")
+    at, instance = symbols.get(file) if depth <= 12 else None, False
     owner: Optional[Symbol] = None  # the class that the last member was read on
-    for name in names.split(".") if names else ():
-        said: Optional[str] = None
-        if at is None or (instance and name.endswith("()")):  # what a call of an instance gives is not known
+    for step in steps.split(".") if steps else ():
+        called = step in ("()", "await()")
+        if at is None or (instance and called):  # what a call of an instance gives is not known
             return None, False
-        if at.kind == "class" and name.endswith("()"):
-            instance = True
-            if name != "()":
-                return None, False
+        if called and at.kind == "class":
+            at, instance = at if step == "()" else None, True
             continue
-        if name.endswith("()"):
-            said = at.returns if name == "()" else at.awaited
-            if said == "Self":
-                at, instance = owner, True
-                continue
-            at = None
+        if called:
+            said = at.returns if step == "()" else at.awaited
         else:
             owner = at if at.kind == "class" else None
-            at = symbols.get(f"{at.id}#{name}" if at.kind == "module" else (_member_of(at, name, symbols) if owner is not None else at.members.get(name)) or "")
+            at = symbols.get((_member_of(at, step, symbols) if owner is not None else f"{at.id}#{step}" if at.kind == "module" else at.members.get(step)) or "")
             instance = False
-            if at is None or (at.typed_as is None and at.kind not in ("variable", "field")):
+            if at is None or (at.kind not in ("variable", "field") and at.typed_as is None):
                 continue
-            said, at = at.typed_as, None
-        if said is not None:
-            at, instance = _follow(said, symbols, depth + 1)
+            said = at.typed_as
+        if said == "Self":
+            at, instance = owner, True
+        else:
+            at, instance = _follow(said or "", symbols, depth + 1)
     return at, instance
 
 
@@ -727,9 +721,9 @@ def _held_class(p: PendingMember, symbols: Dict[str, Symbol]) -> Optional[Symbol
     """Python: the class that has `p.member` in a chain (`form.data.dump`, `make().dump`)."""
     if not p.receiver or p.receiver_note == "super":
         return None
-    at = _follow(".".join([p.receiver, *p.through]) if "#" in p.receiver else f"{p.receiver}#{'.'.join(p.through)}", symbols)[0]
-    if p.receiver_note == "mixed" and (made := symbols.get(p.receiver.removesuffix(".()"))) is not None and made.kind != "class":
+    if p.receiver_note == "mixed" and ((made := symbols.get(p.receiver.removesuffix(".()"))) is None or made.kind != "class"):
         return None  # one of the values is what a function gives, and the others can be anything
+    at = _follow(".".join([p.receiver, *p.through]) if "#" in p.receiver else f"{p.receiver}#{'.'.join(p.through)}", symbols)[0]
     return at if at is not None and at.kind == "class" else None
 
 
