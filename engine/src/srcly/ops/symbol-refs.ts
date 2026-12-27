@@ -80,13 +80,6 @@ export function symbolRefsOp(session: EngineSession, params: { files?: unknown; 
     };
     const unresolved = (node: TypeScript.Node): SymbolRef => ({ source: null, ...place(node), endColumn: place(node).column + node.getWidth(source), kind: "read", target: null, unbound: "unresolved" });
     const visit = (node: TypeScript.Node) => {
-      guarded(node, () => {
-        for (const [member, of] of standsFor(ts, checker, node)) {
-          // A workspace package's built `.d.ts` is followed to its source, as a reference to it is.
-          const known = of.flatMap((s) => (s.declarations?.[0]?.getSourceFile().isDeclarationFile ? toSource(checker, s, undefined) : s)?.declarations ?? []).filter((d) => d !== member && own(d.getSourceFile()));
-          if (known.length) implementations.push({ member: intern(member, source), of: [...new Set(known.map((d) => intern(d, d.getSourceFile())))] });
-        }
-      });
       // `x["run"]()` names a member as a string: the same reference as `x.run()`.
       // `T["limits"]` in a type names the member `limits` of T as well (#741).
       const keyed =
@@ -112,18 +105,30 @@ export function symbolRefsOp(session: EngineSession, params: { files?: unknown; 
     visit(source);
     return { file: rel(primary.fileName), refs };
   });
-  // A member that the program replaces may not be the one that runs. Every file is read, also when only some are
-  // asked for. This comes after the binding: which of two equal types the checker keeps depends on what it was asked first.
+  // The rest asks the checker for types, so it comes after the binding: which of two equal types the checker keeps
+  // depends on what it was asked first, and a name must bind as it does without these questions.
+  // A member that the program replaces may not be the one that runs: every file is read, also when only some are asked for.
   const replaced = new Set<string>();
-  for (const primary of found.length ? program.getSourceFiles() : []) {
+  const asked = new Set(sources);
+  for (const primary of program.getSourceFiles()) {
     if (!own(primary)) continue;
     cancellation?.throwIfCancelled();
     const routed = ownerOf(primary.fileName);
+    const source = routed?.program.getSourceFile(primary.fileName) ?? primary;
+    const checker = routed?.checker ?? primaryChecker;
     const visit = (node: TypeScript.Node) => {
-      guarded(node, () => replacedBy(ts, routed?.checker ?? primaryChecker, node).forEach((decl) => replaced.add(placeOf(decl))));
+      guarded(node, () => replacedBy(ts, checker, node).forEach((decl) => replaced.add(placeOf(decl))));
+      if (asked.has(primary))
+        guarded(node, () => {
+          for (const [member, of] of standsFor(ts, checker, node)) {
+            // A workspace package's built `.d.ts` is followed to its source, as a reference to it is.
+            const known = of.flatMap((s) => (s.declarations?.[0]?.getSourceFile().isDeclarationFile ? toSource(checker, s, undefined) : s)?.declarations ?? []).filter((d) => d !== member && own(d.getSourceFile()));
+            if (known.length) implementations.push({ member: intern(member, member.getSourceFile()), of: [...new Set(known.map((d) => intern(d, d.getSourceFile())))] });
+          }
+        });
       ts.forEachChild(node, visit);
     };
-    visit(routed?.program.getSourceFile(primary.fileName) ?? primary);
+    visit(source);
   }
   for (const [ref, places] of found) if ([...places].some((place) => replaced.has(place))) delete ref.own;
 
@@ -431,6 +436,7 @@ function standsFor(ts: Ts, checker: TypeScript.TypeChecker, node: TypeScript.Nod
   const members = (literal ? node.properties : (node as TypeScript.ClassLikeDeclaration).members).filter(
     (m) => m.name && !ts.isComputedPropertyName(m.name) && !ts.isPrivateIdentifier(m.name) && !(ts.getCombinedModifierFlags(m) & ts.ModifierFlags.Static) && (!literal || ts.isMethodDeclaration(m) || ts.isAccessor(m) || (ts.isPropertyAssignment(m) && ts.isFunctionLike(m.initializer))),
   );
+  if (literal && !members.length) return [];
   const types = new Set<TypeScript.Type>();
   const above = (type: TypeScript.Type | undefined) => {
     if (!type || types.has(type)) return;

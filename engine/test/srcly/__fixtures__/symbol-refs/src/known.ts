@@ -50,3 +50,7 @@ export function install(open: () => void) {
   HOOKS.close();
   HOOKS.keep();
 }
+interface Bumps {
+  bump(): void;
+}
+export class Kept extends Store implements Bumps {}

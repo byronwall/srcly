@@ -51,6 +51,8 @@ describe("symbolRefs and a receiver whose type is declared", () => {
       ["open:45", ["open:45"]],
       ["close:45", ["close:45"]],
       ["keep:45", ["keep:45"]],
+      // The base class is in another file: its own place there.
+      ["bump:6", ["bump:54"]],
     ]);
   });
 });
