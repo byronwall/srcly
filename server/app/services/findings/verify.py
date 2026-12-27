@@ -12,7 +12,7 @@ any package another checked package depends on. The scripts first run on the unc
 so an error the repo already has is not blamed on a fix. A round applies a set of fixes and runs the scripts in
 dependency order; it fails at the first script whose errors are not all in its baseline.
 
-A fix that deletes a file also runs its package's build. When all fixes fail, the fixes are split by file, then a bad file's fixes one by one, each half tried with the
+When all fixes fail, the fixes are split by file, then a bad file's fixes one by one, each half tried with the
 fixes already proven good (``_bad``). The fixes left are checked once more together. A fix whose package has
 no type-check script is not tried: it is named unverified.
 """
@@ -76,7 +76,7 @@ class Outcome:
     kept: list[Finding] = field(default_factory=list)
     """The fixes that passed: what ``--write`` applies."""
     original: dict[str, bytes] = field(default_factory=dict)
-    """The bytes each tried file had when verification started (deleted files too)."""
+    """The bytes each tried file had when verification started."""
     verified: int = 0
     dropped: list[tuple[Finding, str]] = field(default_factory=list)
     unverified: dict[str, list[Finding]] = field(default_factory=dict)
@@ -160,12 +160,9 @@ def type_check(pkg: pkgs.Package) -> Optional[str]:
     return next((name for name in TYPE_CHECKS if name in pkg.checks), None)
 
 
-def plan_scripts(copy: Path, packages: list[pkgs.Package], touched: set[str], deleting: set[str] = frozenset()
-                 ) -> tuple[list[Script], list[Script], list[str]]:
+def plan_scripts(copy: Path, packages: list[pkgs.Package], touched: set[str]) -> tuple[list[Script], list[Script], list[str]]:
     """
-    The scripts each round runs, the builds the setup runs once, and notes on what is not checked. A package in
-    ``deleting`` loses a file: its build runs too, since a bundler loads files no type checker reads (``?raw``
-    imports, SSR and HTML entries).
+    The scripts each round runs, the builds the setup runs once, and notes on what is not checked.
     """
     node = {p.path: p for p in packages if p.kind == "node" and not p.problem}
     names = pkgs.by_name(list(node.values()))
@@ -219,7 +216,7 @@ def plan_scripts(copy: Path, packages: list[pkgs.Package], touched: set[str], de
             rounds.append(Script(p, tc, p.checks[tc]))
         elif path not in touched:
             notes.append(f"{path} depends on a changed package and has no {', '.join(TYPE_CHECKS)} script: not checked")
-        if "build" in p.checks and (needed or (path in touched and (_publishes_types(p) or path in deleting))):
+        if "build" in p.checks and (needed or (path in touched and _publishes_types(p))):
             rounds.append(Script(p, "build", p.checks["build"]))
     return rounds, setup, notes
 
@@ -282,12 +279,12 @@ class _Copy:
     def __init__(self, copy: Path, top: Path, every: list[Finding], planner: Callable) -> None:
         self.copy, self.top, self.planner = copy, top, planner
         full = planner(every)
-        self.original: dict[str, bytes] = dict(full.original)  # deleted files too
+        self.original: dict[str, bytes] = dict(full.original)
         for path, data in self.original.items():
             if self.at(path).read_bytes() != data:
                 raise SystemExit(f"srcly fix: {self.rel(path)} changed while srcly verified the fixes; srcly wrote nothing. "
                                  "Run it again.")
-        self.now: dict[str, Optional[bytes]] = dict(self.original)
+        self.now: dict[str, bytes] = dict(self.original)
         self.clock = sandbox.Clock()
 
     def rel(self, path: str) -> str:
@@ -299,14 +296,10 @@ class _Copy:
     def apply(self, fixes: list[Finding]) -> None:
         sub = self.planner(fixes)
         for path, data in self.original.items():
-            want: Optional[bytes] = None if path in sub.deleted else sub.changed.get(path, data)
-            if self.now[path] == want:
-                continue
-            if want is None:
-                self.at(path).unlink()
-            else:
+            want = sub.changed.get(path, data)
+            if self.now[path] != want:
                 self.clock.write(self.at(path), want)
-            self.now[path] = want
+                self.now[path] = want
 
 
 class _Search:
@@ -364,7 +357,6 @@ def run(root: Path, applied: list[Finding], planner: Callable) -> Outcome:
     packages = pkgs.find_packages(top, top)
     try_: list[Finding] = []
     touched: set[str] = set()
-    deleting: set[str] = set()
     for f in applied:
         p = pkgs.owner(packages, Path(f.path), top)
         if p is None or p.problem:
@@ -376,8 +368,6 @@ def run(root: Path, applied: list[Finding], planner: Callable) -> Outcome:
         else:
             try_.append(f)
             touched.add(p.path)
-            if f.fix and f.fix.get("delete"):
-                deleting.add(p.path)
             continue
         out.unverified.setdefault(why, []).append(f)
     if not try_:
@@ -392,7 +382,7 @@ def run(root: Path, applied: list[Finding], planner: Callable) -> Outcome:
             copy = scratch / "repo"
             linked = sandbox.copy_checkout(top, copy, workspace_in_copy=True)
             guard.watch(top, linked)
-            scripts, setup, out.notes = plan_scripts(copy, packages, touched, deleting)
+            scripts, setup, out.notes = plan_scripts(copy, packages, touched)
             copy_ignored(copy, top, {s.pkg.path for s in scripts + setup})
             out.scripts = [s.label for s in scripts]
             for s in setup:
@@ -415,12 +405,9 @@ def run(root: Path, applied: list[Finding], planner: Callable) -> Outcome:
                 said = next(iter(b.errors), "") or " ".join(b.tail.split())[-200:]
                 why = (f"{s.label} fails on the unchanged copy without a type error ({said})" if s.name in TYPE_CHECKS
                        else f"{s.label} fails on the unchanged copy, so it checks nothing ({said})")
-                if s.pkg.path in touched:
-                    # The fixes that needed it: all of the package's for its type check or a declaration build,
-                    # its deletions for any other build.
-                    every = s.name in TYPE_CHECKS or _publishes_types(s.pkg)
-                    lost = [f for f in try_ if _owner_path(packages, f, top) == s.pkg.path
-                            and (every or (f.fix or {}).get("delete"))]
+                # The type check and a declaration build check every fix of the package; any other build checks none.
+                if s.pkg.path in touched and (s.name in TYPE_CHECKS or _publishes_types(s.pkg)):
+                    lost = [f for f in try_ if _owner_path(packages, f, top) == s.pkg.path]
                     try_ = [f for f in try_ if f not in lost]
                     out.unverified.setdefault(why, []).extend(lost)
                 else:
