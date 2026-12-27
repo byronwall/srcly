@@ -25,6 +25,18 @@ export function needed<K extends string>(item: Row | undefined, ids: string[], k
   return [...out, to ?? "none"];
 }
 
+export function neededToo(item: Row | undefined, ids: string[], holder: Holder) {
+  const same = holder.row?.from === ids[0];
+  if (same) return holder.row?.to;
+  switch (item?.from) {
+    case ids[1]:
+      return item?.to;
+  }
+  if (item?.from === ids[2]) ids.pop();
+  else return "";
+  return item?.to;
+}
+
 const PAIR: readonly [string, string] = ["a", "b"];
 export function dead(item: Row | undefined, ids: string[], id: string | null) {
   const has = !!item;
