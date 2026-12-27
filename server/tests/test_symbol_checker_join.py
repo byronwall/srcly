@@ -238,3 +238,49 @@ def test_a_config_changed_while_the_engine_reads_is_not_kept(tmp_path: Path, mon
     for _ in range(3):
         build_symbol_index(root, binder="checker")
     assert len(reads) == 2
+
+
+def test_a_file_edited_between_the_two_reads_is_read_again(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """The checker's positions join tree-sitter's by line: with an edit between the two reads, a caller would drop."""
+    src = "export function tick() {}\nexport function go() { tick(); }\n"
+    (tmp_path / "a.ts").write_text(src, encoding="utf-8")
+    asked, reads = threading.Event(), []
+
+    def query(root, registry=None, refresh=False):
+        text = (tmp_path / "a.ts").read_text(encoding="utf-8")
+        top = text.split("\n").index("export function tick() {}") + 1
+        call = (top + 1, 24, 28, "call", 1, 0, None)
+        asked.set()
+        return _result([("a.ts", "tick", top, "value", "module"), ("a.ts", "go", top + 1, "value", "module")], [call], "a.ts", text), None
+
+    def read(root, files):
+        assert asked.wait(30)
+        reads.append(1)
+        if len(reads) == 1:
+            (tmp_path / "a.ts").write_text("\n\n" + src, encoding="utf-8")
+        return extract_ts(root, files)
+
+    monkeypatch.setattr("app.services.symbols.index.query_checker", query)
+    monkeypatch.setattr("app.services.symbols.typescript.extract_ts", read)
+    index = build_symbol_index(tmp_path, use_cache=False, binder="checker")
+    assert len(reads) == 2
+    assert [(r.source, r.target) for r in index.references] == [("a.ts#go", "a.ts#tick")]
+
+    monkeypatch.setattr("app.services.symbols.index.query_checker", lambda *a, **k: (_result([], [], "a.ts", src), None))
+
+    def later(edit):
+        def read(root, files):
+            reads.append(1)
+            assert len(reads) < 5
+            if edit:
+                (tmp_path / "a.ts").write_text("\n" * len(reads) + src, encoding="utf-8")
+            return extract_ts(root, files)
+
+        reads.clear()
+        monkeypatch.setattr("app.services.symbols.typescript.extract_ts", read)
+        build_symbol_index(tmp_path, use_cache=False, binder="checker")
+        return len(reads)
+
+    assert later(edit=False) == 1
+    # A file that moves during every read: one more build, not one for each edit.
+    assert later(edit=True) == 2
