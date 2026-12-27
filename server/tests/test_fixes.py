@@ -148,7 +148,7 @@ def test_verify_drops_the_fix_that_breaks_the_check(tmp_path: Path) -> None:
 def test_verify_writes_nothing_over_a_save_made_while_it_checks(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     root = tmp_path.resolve()
     check = f'if [ -f "$RAN" ]; then echo "// saved" >> "$SAVE_TO"; fi; touch "$RAN"; {TSC} -p . --noEmit'
-    env = _git_repo(root, {
+    _git_repo(root, {
         **STALE,
         "package.json": json.dumps({"name": "app", "scripts": {"check-types": check}}),
         "tsconfig.json": '{"compilerOptions": {"strict": true}, "include": ["src"]}',
