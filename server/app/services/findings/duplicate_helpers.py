@@ -51,6 +51,7 @@ from __future__ import annotations
 
 import difflib
 import functools
+import hashlib
 import posixpath
 import re
 import time
@@ -211,7 +212,7 @@ def _mark(path: str, spec: str, name: str) -> str:
 class _Module:
     root: Node
     defs: dict[str, str]
-    """Each top-level name's tokens, followed by what it reads from its file, in turn: another of its
+    """Each top-level name's tokens (``_short``), followed by what it reads from its file, in turn: another of its
     names, an import (where it comes from), ``import.meta``, and ``<state path>`` when it assigns a
     top-level name (each file keeps its own)."""
     fns: list[tuple[str, Node, _Body]]
@@ -220,6 +221,14 @@ class _Module:
     """Re-exports: {exported name: (module specifier, name there)}."""
     star: list[str]
     """``export * from`` specifiers."""
+
+
+def _short(text: str) -> str:
+    """A definition as it is compared: whole when small, else its hash. Each definition holds the ones it reads,
+    in turn, so whole texts grow to many times the size of the file. ``STATE`` stays readable."""
+    if len(text) <= 80:
+        return text
+    return f"{STATE if STATE in text else '<'}{hashlib.blake2b(text.encode(), digest_size=16).hexdigest()}>"
 
 
 def _module(path: str, source: bytes) -> _Module:
@@ -249,7 +258,7 @@ def _module(path: str, source: bytes) -> _Module:
         inner = stack | {name}
         parts += [f"{d} = {closure(d, inner)}" for d in sorted(free & own.keys() - {name})]
         parts += [f"{d} = {_mark(path, *imports[d])}" for d in sorted(free & imports.keys() - own.keys())]
-        full[name] = " | ".join(parts)
+        full[name] = _short(" | ".join(parts))
         return full[name]
 
     defs = {name: closure(name, frozenset()) for name in own}
@@ -304,6 +313,12 @@ def _constant(fn) -> bool:
     """``const f = () => ...``: an assignment to that name elsewhere is to another binding."""
     holder = fn.parent.parent if fn.parent is not None and fn.parent.type == "variable_declarator" else None
     return holder is not None and _text(holder.child_by_field_name("kind")) == "const"
+
+
+def _names_of(path: str, source: bytes) -> set[str]:
+    """The names of the file's top-level functions that a helper can have. It costs little more than the parse."""
+    root = _parser(path).parse(source).root_node
+    return {name for name, node in _top(root) if node.type in _FUNCTIONS and HELPER.match(name)}
 
 
 def helpers(path: str, source: bytes) -> list[Helper]:
@@ -766,7 +781,7 @@ def groups(found: list[Helper], package_of, resolve: Optional[Resolve] = None) -
 
 
 def check_files(root: Path, files: list[str], tool_id: str, deadline: float) -> tuple[list[Finding], list[str]]:
-    found: list[Helper] = []
+    sources: list[tuple[str, bytes, set[str]]] = []
     checked: list[str] = []
     unread: list[str] = []
     packages: dict[str, str] = {}
@@ -796,7 +811,16 @@ def check_files(root: Path, files: list[str], tool_id: str, deadline: float) -> 
             unread.append(f"{rel} ({exc.strerror or type(exc).__name__})")
             continue
         checked.append(str(full))
-        found.extend(helpers(rel, source))
+        sources.append((rel, source, _names_of(rel, source)))
+
+    declared = Counter(name for _rel, _source, names in sources for name in names)  # function name → files
+    # Most names are in one file, and no group holds them: only a file with a shared name is read in full.
+    found: list[Helper] = []
+    for rel, source, names in sources:
+        if time.monotonic() > deadline:
+            raise ToolTimeout("while comparing functions")
+        if any(declared[name] >= (2 if _strong(name) else WEAK_FILES) for name in names):
+            found.extend(helpers(rel, source))
 
     mods: dict[str, Optional[_Module]] = {}
 
