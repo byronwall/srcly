@@ -721,10 +721,13 @@ def _held_class(p: PendingMember, symbols: Dict[str, Symbol]) -> Optional[Symbol
     """Python: the class that has `p.member` in a chain (`form.data.dump`, `make().dump`)."""
     if not p.receiver or p.receiver_note == "super":
         return None
-    if p.receiver_note == "mixed" and ((made := symbols.get(p.receiver.removesuffix(".()"))) is None or made.kind != "class"):
-        return None  # one of the values is what a function gives, and the others can be anything
-    at = _follow(".".join([p.receiver, *p.through]) if "#" in p.receiver else f"{p.receiver}#{'.'.join(p.through)}", symbols)[0]
-    return at if at is not None and at.kind == "class" else None
+    first, *others = p.receiver.split("|")
+    held = [_follow(".".join([path, *p.through]) if "#" in path else f"{path}#{'.'.join(p.through)}", symbols)[0] for path in (first, *others)]
+    if p.receiver_note == "mixed" and not (others and all(at is held[0] for at in held)):
+        made = symbols.get(first.removesuffix(".()"))
+        if made is None or made.kind != "class":
+            return None  # one of the values is what a function gives, and the others can be anything
+    return held[0] if held[0] is not None and held[0].kind == "class" else None
 
 
 def _extends(cls: Symbol, base: str, symbols: Dict[str, Symbol], depth: int = 0) -> bool:

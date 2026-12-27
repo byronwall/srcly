@@ -433,6 +433,14 @@ class Later:
                 "    x: m.Item | None = None",
                 "    x = m.unknown()",
                 "    x.use()",
+                "def one_class(a):",
+                "    x = m.Item.parse()",
+                "    if a: x = m.make()",
+                "    x.use()",
+                "def two_classes(a):",
+                "    x = m.Item.parse()",
+                "    if a: x = m.Repo.Kind()",
+                "    x.use()",
                 "def on_the_subclass(): m.Special.same().extra()",
             ]
         ),
@@ -442,7 +450,7 @@ class Later:
     assert {t for s, _k, t, _how in r if s == "match.py#f"} == {"m.py#Repo", "m.py#Repo.first", "m.py#Repo.last"}
     used = {s.partition("#")[2]: t.partition("#")[2].removesuffix(".use") for s, _k, t, how in r if t.endswith(".use")}
     wanted = {f"C.{way}{i}": cls for i, (_value, cls) in enumerate(cases.values()) for way in ("direct", "local") if cls is not None}
-    assert used == wanted | {"typed_twice": "Item"}
+    assert used == wanted | {"typed_twice": "Item", "one_class": "Item", "two_classes": "Repo.Kind"}
     assert ("use.py#on_the_subclass", "call", "m.py#Special.extra", "typed") in r
 
 

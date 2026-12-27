@@ -145,7 +145,8 @@ class PendingMember:
     # The receiver, when it resolved to a symbol: a variable (typed or not), a class, or a module.
     receiver: Optional[str]
     # Why the receiver is unknown: a parameter, a local, an expression ("props.s"). Or how the receiver, in Python
-    # a path (`Symbol.typed_as`), says what the value is: "typed", "expression", or "mixed" (for one of its assignments).
+    # a path (`Symbol.typed_as`), says what the value is: "typed", "expression", or "mixed": a local
+    # with several values, each a path, joined by "|"; only the first when another one is not known.
     receiver_note: str = ""
     # Python: the steps of the path between the receiver and this one, `("data",)` for `dump` in `form.data.dump()`.
     through: Tuple[str, ...] = ()

@@ -41,7 +41,8 @@ class _Scope:
     is_class: bool = False
     # What each parameter and local holds, as a path (`_path`), or None.
     locals: Dict[str, Optional[str]] = field(default_factory=dict)
-    mixed: Set[str] = field(default_factory=set)  # the locals that also hold something else than `locals` says
+    # The locals that also hold something else than `locals` says: the other paths, None for one that is not known.
+    mixed: Dict[str, List[Optional[str]]] = field(default_factory=dict)
     named: Dict[str, str] = field(default_factory=dict)
     bindings: Dict[str, _Binding] = field(default_factory=dict)
     globals: Set[str] = field(default_factory=set)
@@ -370,7 +371,9 @@ class PyFileExtractor:
             self._emit_chain(sid, "", members, kind, n)
             return
         if held:
-            self._emit_chain(self._named(held), "mixed" if self._is_mixed(name) else "expression", members, kind, n)
+            others = self._others(name)
+            paths = [self._named(path) for path in (held, *others)]
+            self._emit_chain("|".join(p for p in paths if p) if all(paths) else paths[0], "mixed" if others else "expression", members, kind, n)
             return
         self._emit_chain(None, "local", members, kind, n)
 
@@ -450,7 +453,7 @@ class PyFileExtractor:
         if cls is not None:
             return ".".join([cls, *rest]) if head == "cls" or rest[:1] != ["()"] else None  # `self()` is no instance of the class
         sid, held, binding = self._lookup(head)
-        if held is not None and head not in seen and not self._is_mixed(head):
+        if held is not None and head not in seen and not self._others(head):
             sid = self._named(held, (*seen, head))
         if sid is not None and rest and binding is not None and binding.symbol is None:
             sid, rest = self._in_module(binding, rest)
@@ -458,8 +461,8 @@ class PyFileExtractor:
             return sid
         return f"{sid}{'.' if '#' in sid else '#'}{'.'.join(rest)}"
 
-    def _is_mixed(self, name: str) -> bool:
-        return next((name in s.mixed for s in reversed(self.scopes) if name in s.locals), False)
+    def _others(self, name: str) -> List[Optional[str]]:
+        return next((s.mixed.get(name, []) for s in reversed(self.scopes) if name in s.locals), [])
 
     def _agree(self, sym: Symbol, what: str, path: Optional[str]) -> None:
         """Set `typed_as`, `returns` or `awaited` of a symbol: the path that everything which says it agrees on."""
@@ -921,7 +924,7 @@ class PyFileExtractor:
             if name in annotated:
                 return
             if not whole or scope.locals.get(name, held) != held:
-                scope.mixed.add(name)
+                scope.mixed.setdefault(name, []).append(held if whole else None)
             scope.locals.setdefault(name, held)
 
         stack = [body]
@@ -937,7 +940,7 @@ class PyFileExtractor:
                     name = _text(target)
                     if said is not None:  # the annotation holds for every assignment
                         annotated.add(name)
-                        scope.mixed.discard(name)
+                        scope.mixed.pop(name, None)
                         scope.locals[name] = said
                     elif right is not None and right.type == "none":
                         empty.add(name)  # there is nothing to call a member of
@@ -951,7 +954,8 @@ class PyFileExtractor:
             elif t == "as_pattern":
                 alias = node.child_by_field_name("alias")
                 if alias is not None:
-                    scope.mixed.update({_text(target) for c in alias.named_children for target in _assignment_targets(c)} - annotated)
+                    for name in {_text(target) for c in alias.named_children for target in _assignment_targets(c)} - annotated:
+                        scope.mixed.setdefault(name, []).append(None)
             elif t == "named_expression":
                 bind(_text(node.child_by_field_name("name")), _path(node.child_by_field_name("value")))
             elif t in ("import_statement", "import_from_statement"):
