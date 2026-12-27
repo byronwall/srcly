@@ -136,3 +136,12 @@ describe("symbolRefs binds a file in the config that owns it, though a root conf
     expect(use && result.targets[use.target!]).toMatchObject({ file: "apps/web/src/x.ts", name: "where" });
   });
 });
+
+describe("symbolRefs answers past a name with no alias declaration", () => {
+  it("binds `{ default: x }` of a dynamic import of an `export =` module, and the names beside it", () => {
+    const result = symbolRefsOp(createEngineSession({ root, source: ".", tsconfig: null, typescriptFrom: root }), { files: ["src/dyn.ts"] });
+    expect(result.outcome).toBe("ok");
+    const called = result.files[0].refs.filter((ref) => ref.line === 3 && ref.kind === "call").map((ref) => ref.target === null ? null : result.targets[ref.target].name);
+    expect(called).toContain("shown");
+  });
+});
