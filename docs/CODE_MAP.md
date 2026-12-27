@@ -396,7 +396,7 @@ Open work: GitHub issues.
 | Show references by position: the reference whose span holds the caret, else the declaration of that name, never a name search | `server/app/services/symbols/index.py` (`SymbolIndex.at`), `GET /api/symbols/at` in `server/app/routers/symbols.py`, `client/src/components/CodeModal/CodeModal.tsx` (`onReferences`) |
 | Index: merge files, settle member references (`this`/`super`, class-qualified, module attribute, typed receiver, else a unique non-builtin member name for calls), mtime cache in memory and on disk (`cache.load_derived`, so `refs`, `path` and `mutate` reuse it across commands), neighbourhood BFS with hop and direction, merged edges, search | `server/app/services/symbols/index.py` |
 | Response models | `server/app/models.py` (`SymbolGraph`, `SymbolGraphNode`, `SymbolGraphEdge`, `SymbolSearch`) |
-| Tests: extractor rules and queries; router; the checker join and position lookup | `server/tests/test_symbol_index_ts.py`, `server/tests/test_symbol_index_py.py`, `server/tests/test_symbols_router.py`, `server/tests/test_symbol_checker_join.py`, `engine/test/srcly/symbol-refs.test.ts` |
+| Tests: extractor rules and queries; router; the checker join and position lookup | `server/tests/test_symbol_index_ts.py`, `server/tests/test_symbol_index_py.py`, `server/tests/test_symbols_router.py`, `server/tests/test_symbol_checker_join.py`, `engine/test/srcly/symbol-refs.test.ts`, `engine/test/srcly/symbol-refs-known.test.ts` |
 
 ### Flows (`?view=flows`)
 
