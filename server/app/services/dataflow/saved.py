@@ -72,13 +72,16 @@ def code_stamp() -> str:
     return code_stamp()
 
 
-def save(kind: str, root: Path, data: dict[str, Any]) -> None:
+def save(kind: str, root: Path, data: dict[str, Any], at_ns: int | None = None) -> None:
+    """``at_ns``: the time the file gets, when its content was read before now."""
     target = cache_file(kind, root)
     try:
         target.parent.mkdir(parents=True, exist_ok=True)
         tmp = target.with_suffix(f".{os.getpid()}.tmp")
         with gzip.open(tmp, "wt", encoding="utf-8") as fh:
             json.dump(data, fh)
+        if at_ns is not None:
+            os.utime(tmp, ns=(at_ns, at_ns))
         os.replace(tmp, target)
     except OSError:
         pass  # the cache is best-effort

@@ -233,12 +233,10 @@ class PropertyTargetTool(Tool):
         the answer, or raises what stopped it. Nothing waits for the engine when the caller stops first."""
         from app.services.symbols.index import _on_thread
 
-        self.started = time.time_ns()
         self.asked = _on_thread(self._ask)
 
     def _ask(self) -> Optional[PropertyTargetsResult]:
-        """The engine's targets, or None where the rule does not apply. Saved as soon as it comes: the save's time
-        tells ``explain`` which files changed since the engine read them."""
+        """The engine's targets, or None where the rule does not apply."""
         from app.services.dataflow import availability
         from app.services.dataflow import engine as dataflow_engine
         from app.services.dataflow.engine import EngineError
@@ -252,13 +250,12 @@ class PropertyTargetTool(Tool):
         found = registry.probe(root)
         if not found.available:
             raise ToolFailed(found.message or found.reason or "the data-flow engine is unavailable")
+        self.started = time.time_ns()
         try:
             raw = registry.run_once(root, "propertyTargets")
         except EngineError as exc:
             raise ToolFailed(f"data flow not analyzed: {exc.message}") from exc
-        result = PropertyTargetsResult.model_validate(raw)
-        saved.save(KIND, root, {"root": str(root), "code": cache.code_stamp(), "result": result.model_dump()})
-        return result
+        return PropertyTargetsResult.model_validate(raw)
 
     def check(self):
         root = self.root.resolve()
@@ -268,6 +265,9 @@ class PropertyTargetTool(Tool):
         # The engine read its files while the checkers ran. An edit since then moves the lines ``assess`` reads: ask again.
         if self.asked and _changed(root, result.files, self.started):
             result = self._ask()
+        # Only a run that got this far saves. Dated when the engine began to read: ``explain`` drops it for a file written since.
+        data = {"root": str(root), "code": cache.code_stamp(), "result": result.model_dump()}
+        saved.save(KIND, root, data, at_ns=self.started)
         findings = [
             Finding(
                 path=str(a.path),
