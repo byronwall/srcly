@@ -25,7 +25,7 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any, Iterable, Optional
 
-from app.services import cache, inputs, scope_evidence
+from app.services import cache, scope_evidence
 from app.services.dataflow import saved
 from app.services.dataflow.models import PropertyTarget, PropertyTargetsResult
 from app.services.file_classes import classify
@@ -227,12 +227,15 @@ class PropertyTargetTool(Tool):
         """(path relative to the root, name) of code srcly found unused: an unused export, or ``*`` for an unreachable file."""
         self.asked: Optional[Future] = None
         self.started = 0
+        self.fingerprint = ""
 
-    def start(self) -> None:
+    def start(self, fingerprint: str) -> None:
         """The engine is a process of its own, and the request needs nothing from the other checks. ``check`` takes
-        the answer, or raises what stopped it. Nothing waits for the engine when the caller stops first."""
+        the answer, or raises what stopped it. Nothing waits for the engine when the caller stops first.
+        ``fingerprint``: the scan's, taken before this call."""
         from app.services.symbols.index import _on_thread
 
+        self.fingerprint = fingerprint
         self.asked = _on_thread(self._ask)
 
     def _ask(self) -> Optional[PropertyTargetsResult]:
@@ -259,12 +262,12 @@ class PropertyTargetTool(Tool):
 
     def check(self):
         root = self.root.resolve()
-        result = self.asked.result() if self.asked else self._ask()
+        # The early answer stands while the scan's files are unchanged: an edit, a new file or a tsconfig
+        # change while the checkers ran asks again.
+        early = self.asked is not None and cache.fingerprint(root) == self.fingerprint
+        result = self.asked.result() if early else self._ask()
         if result is None:
             return [], []
-        # The engine read its files while the checkers ran. An edit since then moves the lines ``assess`` reads: ask again.
-        if self.asked and _changed(root, result.files, self.started):
-            result = self._ask()
         # Only a run that got this far saves. Dated when the engine began to read: ``explain`` drops it for a file written since.
         data = {"root": str(root), "code": cache.code_stamp(), "result": result.model_dump()}
         saved.save(KIND, root, data, at_ns=self.started)
@@ -286,15 +289,6 @@ class PropertyTargetTool(Tool):
         # Code no tsconfig names (a browser extension's JS) was not checked: say so, so the count is partial, not a clean number.
         self.unread = {path: "outside every tsconfig" for path in _code_files(root) if path not in set(checked)}
         return findings, checked
-
-
-def _changed(root: Path, files: Iterable[str], since_ns: int) -> bool:
-    """Whether one of ``files`` was written at or after ``since_ns``, or is gone."""
-    with inputs.recording() as reads:
-        for f in files:
-            inputs.note(root / f)
-        inputs.stamp_changed_since(since_ns)
-    return any(st is None or st == inputs.CHANGED_DURING_BUILD for st in reads.values())
 
 
 def _code_files(root: Path) -> list[str]:

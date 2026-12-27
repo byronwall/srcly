@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from app.services import scopes
+from app.services import cache, scopes
 from app.services.dataflow.availability import ENGINE_DIR, Availability
 from app.services.dataflow.engine import EngineRegistry
 from app.services.findings import listing, property_targets
@@ -179,10 +179,10 @@ def test_explain_reads_the_saved_result_for_a_property_line(monkeypatch, project
 
 @needs_engine
 def test_an_edit_after_the_early_request_asks_again(monkeypatch, project):
-    """``findings`` asks while the other checks run: a file edited meanwhile is read again, at its new lines."""
+    """``findings`` asks while the other checks run: after an edit meanwhile it asks again, at the new lines."""
     monkeypatch.setenv("SRCLY_ENGINE_DEV", "1")
     tool = property_targets.PropertyTargetTool(project, registry=EngineRegistry())
-    tool.start()
+    tool.start(cache.fingerprint(project))
     tool.asked.result()
     sorting = project / "app" / "sorting.ts"
     line = next(i for i, text in enumerate(sorting.read_text().splitlines(), 1) if re.search(r"(?:function|const) compareKeys\b", text))

@@ -423,13 +423,14 @@ def run(
     root = root.resolve()
     stop = find_repo_root(root if root.is_dir() else root.parent)
     tools = plan_tools(root, stop=stop)
+    fingerprint = cache.fingerprint(root)
     # Only `srcly findings` starts the data-flow engine for this rule, and only when asked for it or for every rule.
     props = None
     if (not rules or property_targets.RULE in rules) and property_targets.RULE not in srcly_config.load(root).off:
         props = property_targets.PropertyTargetTool(root)
         # The engine works while the checkers do. When the run stops first, the engine's input closes with srcly and it exits.
-        props.start()
-    result = collect(root, fingerprint=cache.fingerprint(root), tools=tools, use_cache=not refresh)
+        props.start(fingerprint)
+    result = collect(root, fingerprint=fingerprint, tools=tools, use_cache=not refresh)
     if props:
         # The scan's own dead-code findings: a target only unused code calls is no finding.
         props.unused = {
