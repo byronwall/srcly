@@ -161,6 +161,34 @@ def test_cancel_all_scans_reaches_tracked_tokens() -> None:
     assert cancel_all_scans() == 0
 
 
+# A process that ends while a daemon thread still scans, as pytest does with a findings job left running. The first exit
+# handler stands for the others a real process has: the scan's thread runs on while they do.
+SCAN_AT_EXIT = """
+import atexit, threading, time
+atexit.register(time.sleep, 1)
+from app.services import scan_workers as pool
+
+def scan():
+    with pool.track_scan(pool.CancelToken()) as token:
+        pool.run_file_analyses([30, 30, 30], timeout_seconds=60, max_workers=1, analyze_fn=time.sleep, cancel=token)
+
+threading.Thread(target=scan, daemon=True).start()
+time.sleep(3)
+"""
+
+
+def test_a_scan_left_running_does_not_keep_the_process_alive() -> None:
+    server = Path(__file__).parents[1]
+    p = subprocess.Popen([sys.executable, "-c", SCAN_AT_EXIT], cwd=server, start_new_session=True,
+                         env={**os.environ, "PYTHONPATH": str(server)}, stderr=subprocess.DEVNULL)
+    try:
+        assert p.wait(timeout=20) == 0
+    finally:
+        if p.poll() is None:  # its fork server and workers are in its group
+            os.killpg(p.pid, signal.SIGKILL)
+            p.wait()
+
+
 def test_scan_codebase_honors_cancellation(tmp_path: Path) -> None:
     (tmp_path / "a.py").write_text("x = 1\n")
     token = CancelToken()
