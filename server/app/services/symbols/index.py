@@ -682,30 +682,55 @@ def _runtime_members(stubs: List[str], symbols: Dict[str, Symbol]) -> Dict[str, 
     return found
 
 
+def _follow(path: str, symbols: Dict[str, Symbol], depth: int = 0) -> Tuple[Optional[Symbol], bool]:
+    """Python: the value that a path (`Symbol.typed_as`) leads to: a class and True for an instance of it, or a symbol itself and False."""
+    if depth > 12:
+        return None, False
+    file, _, names = path.partition("#")
+    at, instance = symbols.get(file), False
+    owner: Optional[Symbol] = None  # the class that the last member was read on
+    for name in names.split(".") if names else ():
+        said: Optional[str] = None
+        if at is None or (instance and name.endswith("()")):  # what a call of an instance gives is not known
+            return None, False
+        if at.kind == "class" and name.endswith("()"):
+            instance = True
+            if name != "()":
+                return None, False
+            continue
+        if name.endswith("()"):
+            said = at.returns if name == "()" else at.awaited
+            if said == "Self":
+                at, instance = owner, True
+                continue
+            at = None
+        else:
+            owner = at if at.kind == "class" else None
+            at = symbols.get(f"{at.id}#{name}" if at.kind == "module" else (_member_of(at, name, symbols) if owner is not None else at.members.get(name)) or "")
+            instance = False
+            if at is None or (at.typed_as is None and at.kind not in ("variable", "field")):
+                continue
+            said, at = at.typed_as, None
+        if said is not None:
+            at, instance = _follow(said, symbols, depth + 1)
+    return at, instance
+
+
 def _class_of(sym: Optional[Symbol], symbols: Dict[str, Symbol]) -> Optional[Symbol]:
-    """The class that has a symbol's members: a class itself, or the one a variable or field holds (`x = make()`: what make returns)."""
+    """The class that has a symbol's members: a class itself, or the one a variable or field holds."""
     if sym is not None and sym.kind in ("variable", "field"):
-        sym = symbols.get(sym.typed_as or "")
-        if sym is not None and sym.kind in ("function", "method"):
-            sym = symbols.get(sym.returns or "")
+        sym = _follow(sym.typed_as or "", symbols)[0] if sym.language == "py" else symbols.get(sym.typed_as or "")
     return sym if sym is not None and sym.kind == "class" else None
 
 
 def _held_class(p: PendingMember, symbols: Dict[str, Symbol]) -> Optional[Symbol]:
-    """Python: the class that holds `p.member` in a chain (`form.data.dump`, `make().dump`), when the start has a class and each step is a field annotated with one."""
-    at = symbols.get(p.receiver) if p.receiver else None
-    if at is not None and at.kind != "class" and p.receiver_note in ("typed", "expression"):
-        at = symbols.get(at.returns or "")  # the receiver was called
-    if at is not None and at.kind == "class" and p.receiver_note == "super":
+    """Python: the class that has `p.member` in a chain (`form.data.dump`, `make().dump`)."""
+    if not p.receiver or p.receiver_note == "super":
         return None
-    for name in p.through:
-        if at is not None and at.kind == "module":
-            at = symbols.get(f"{at.id}#{name}")
-            continue
-        cls = _class_of(at, symbols)
-        hit = _member_of(cls, name, symbols) if cls is not None else None
-        at = symbols.get(symbols[hit].declared_as or "") if hit is not None else None
-    return _class_of(at, symbols)
+    at = _follow(".".join([p.receiver, *p.through]) if "#" in p.receiver else f"{p.receiver}#{'.'.join(p.through)}", symbols)[0]
+    if p.receiver_note == "mixed" and (made := symbols.get(p.receiver.removesuffix(".()"))) is not None and made.kind != "class":
+        return None  # one of the values is what a function gives, and the others can be anything
+    return at if at is not None and at.kind == "class" else None
 
 
 def _extends(cls: Symbol, base: str, symbols: Dict[str, Symbol], depth: int = 0) -> bool:
@@ -713,7 +738,7 @@ def _extends(cls: Symbol, base: str, symbols: Dict[str, Symbol], depth: int = 0)
 
 
 def _settle(p: PendingMember, symbols: Dict[str, Symbol], members_by_name: Dict[str, List[str]]) -> Optional[Reference]:
-    if p.through or (p.receiver and p.receiver_note == "expression"):
+    if p.through or (p.receiver and p.receiver_note in ("expression", "mixed")):
         held = _held_class(p, symbols)
         hit = _member_of(held, p.member, symbols) if held is not None else None
         if hit:
@@ -730,13 +755,7 @@ def _settle(p: PendingMember, symbols: Dict[str, Symbol], members_by_name: Dict[
         # `x: A` where the split `type A = B` or `type A = InstanceType<typeof A>`: the members are B's, or the value A's.
         return _settle(replace(p, receiver=receiver.typed_as, receiver_note="typed"), symbols, members_by_name)
     if receiver is not None:
-        by_type = p.receiver_note in ("typed", "mixed")
-        resolution = "typed" if by_type else "exact"
-        if receiver.kind == "function" and by_type and receiver.language == "py":
-            # `x = make()`: x is what make returns, never make. Its class is known only by make's return annotation.
-            cls = symbols.get(receiver.returns or "") if p.receiver_note == "typed" else None
-            hit = _member_of(cls, p.member, symbols) if cls is not None and cls.kind == "class" else None
-            return Reference(p.source, hit, p.kind, p.line, "typed") if hit else None
+        resolution = "typed" if p.receiver_note == "typed" else "exact"
         if receiver.kind == "module":
             # `ns.A` in a type names the type A of a file that also has a value A (`file#A@type`);
             # a class's `extends ns.A` is code, so it names the value.
@@ -755,8 +774,7 @@ def _settle(p: PendingMember, symbols: Dict[str, Symbol], members_by_name: Dict[
         elif receiver.kind in ("variable", "field"):
             if p.member in receiver.members:
                 return Reference(p.source, receiver.members[p.member], p.kind, p.line, resolution)
-            # Python: `x = settings()` is what a call of the instance gives, not the instance.
-            cls = _class_of(receiver, symbols) if not by_type or receiver.language != "py" else None
+            cls = _class_of(receiver, symbols)
             if cls is not None:
                 hit = _member_of(cls, p.member, symbols)
                 if hit:
@@ -769,7 +787,7 @@ def _settle(p: PendingMember, symbols: Dict[str, Symbol], members_by_name: Dict[
         elif receiver.kind in ("function", "type"):
             return Reference(p.source, receiver.id, _demote(p.kind), p.line, resolution)
     # `x = new Alias()` where `const Alias = Store`: the variable holds some class, which the index does not name.
-    unknown = receiver is None or (receiver.kind == "variable" and p.receiver_note in ("typed", "mixed"))
+    unknown = receiver is None or (receiver.kind == "variable" and p.receiver_note == "typed")
     # By name alone, and only when the receiver is unknown: a call (not a property read, which `.id` or
     # `.name` would match everywhere) of a member no builtin has, when exactly one symbol of the index has it.
     if unknown and p.kind in ("call", "instantiate") and p.member not in BUILTIN_MEMBERS:

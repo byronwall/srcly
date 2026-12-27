@@ -19,9 +19,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, Iterator, List, Optional, Set, Tuple
 
-from tree_sitter import Node
+from tree_sitter import Node, Parser
 
-from app.services.deps.python_deps import PyFileInfo, PyModuleIndex, _is_type_checking, _text, parse_py_file
+from app.services.deps.python_deps import _PY, PyFileInfo, PyModuleIndex, _is_type_checking, _text, parse_py_file
 from app.services.symbols.model import HTTP_METHODS, ROUTER_CLASSES, FileSymbols, PendingMember, RefKind, Reference, Symbol, SymbolKind
 
 
@@ -39,6 +39,7 @@ class _Scope:
     symbol: Optional[str]
     class_id: Optional[str]
     is_class: bool = False
+    # What each parameter and local holds, as a path (`_path`), or None.
     locals: Dict[str, Optional[str]] = field(default_factory=dict)
     mixed: Set[str] = field(default_factory=set)  # the locals that also hold something else than `locals` says
     named: Dict[str, str] = field(default_factory=dict)
@@ -88,7 +89,7 @@ class PyProgram:
         return self.scripts[file.parent]
 
     def find_definer(self, file: Path, name: str, depth: int = 0) -> Tuple[Path, str]:
-        """Pass a name through package `__init__` re-exports to the module that defines it ("" = a submodule)."""
+        """Pass a name through the modules that only import it, most often a package's `__init__`, to the one that defines it ("" = a submodule)."""
         info = self.infos.get(file)
         if info is None or depth > 10 or not info.is_package or name in self.defined.get(file, set()):
             return file, name
@@ -198,7 +199,8 @@ class PyFileExtractor:
         self.out = FileSymbols(file=rel)
         self.top: Dict[str, str] = {}
         self.by_id: Dict[str, Symbol] = {}
-        self.returns: Dict[str, Optional[str]] = {}  # function id → the class its definitions so far agree on
+        self.held: Dict[Tuple[str, str], Optional[str]] = {}  # (symbol id, what `_agree` sets) → the path so far
+        self.annotated: Set[str] = set()  # the variables and fields whose annotation says what they hold
         self.scopes: List[_Scope] = [_Scope(symbol=rel, class_id=None)]
 
     # ---- scopes ----
@@ -223,7 +225,7 @@ class PyFileExtractor:
         return b.file if b.symbol is None or b.file is None else f"{b.file}#{b.symbol}"
 
     def _lookup(self, name: str) -> Tuple[Optional[str], Optional[str], Optional[_Binding]]:
-        """(symbol id, declared type name, module binding) for a bare name."""
+        """(symbol id, the path of what a local holds, module binding) for a bare name."""
         innermost = True
         for s in reversed(self.scopes):
             if s.is_class and not innermost:
@@ -342,8 +344,7 @@ class PyFileExtractor:
                 obj = obj.child_by_field_name("object")
             if obj is not None:
                 self.visit(obj)
-            made = _called_name(obj)
-            receiver = self._named(made) if made else None
+            receiver = self._named(_path(obj))
             for i, name in enumerate(called):
                 self._member(receiver, name, kind if i == len(called) - 1 else "read", n, "expression", tuple(called[:i]))
             return
@@ -357,7 +358,7 @@ class PyFileExtractor:
         if cls is not None:
             self._emit_chain(cls, "this", members, kind, n)
             return
-        sid, type_name, binding = self._lookup(name)
+        sid, held, binding = self._lookup(name)
         if binding is not None and binding.symbol is None:
             file_id, names = self._in_module(binding, [_text(m) for m in members])
             if file_id is not None:
@@ -366,12 +367,8 @@ class PyFileExtractor:
         if sid is not None:
             self._emit_chain(sid, "", members, kind, n)
             return
-        if type_name:
-            mixed = next(name in s.mixed for s in reversed(self.scopes) if name in s.locals)
-            if "." in type_name:  # `x = service.make()`: when make does not say what it returns, a member of x is a guess
-                self._emit_chain(None if mixed else self._named(type_name), "expression", members, kind, n)
-                return
-            self._emit_chain(self.resolve_name(type_name), "mixed" if mixed else "typed", members, kind, n)
+        if held:
+            self._emit_chain(self._named(held), "mixed" if self._is_mixed(name) else "expression", members, kind, n)
             return
         self._emit_chain(None, "local", members, kind, n)
 
@@ -405,8 +402,6 @@ class PyFileExtractor:
             if receiver is not None and note == "":
                 self._ref(receiver, kind, n)
             return
-        if receiver is None and note in ("typed", "mixed"):
-            note = "expression"
         called = tuple(names or (_text(m) for m in members))
         for i, m in enumerate(members):
             self._member(receiver, called[i], kind if i == len(members) - 1 else "read", m, note, called[:i])
@@ -442,29 +437,50 @@ class PyFileExtractor:
                 for a in stmt.named_children:
                     if a.type == "assignment":
                         for name_node in _assignment_targets(a.child_by_field_name("left")):
-                            sym = self._declare(_text(name_node), "variable", a)
-                            sym.typed_as = self._declared_type(a)
+                            self._declare(_text(name_node), "variable", a)
 
-    def _declared_type(self, assignment: Node) -> Optional[str]:
-        """`x: Store = …`, `x = Store()` or `x = make()`: the class a variable holds, or the function that made it, as a symbol id."""
-        type_node = assignment.child_by_field_name("type")
-        name = _type_name(type_node) or _called_name(assignment.child_by_field_name("right"))
-        return self._named(name) if name else None
-
-    def _named(self, dotted: str) -> Optional[str]:
-        """The symbol that a name leads to, as an id: `Item`, `models.Item`, `Item.parse`."""
-        head, *rest = dotted.split(".")
-        sid, _type, binding = self._lookup(head)
-        if rest and binding is not None and binding.symbol is None:
+    def _named(self, path: Optional[str], seen: Tuple[str, ...] = ()) -> Optional[str]:
+        """What a path of this file (`_path`) leads to, as a path from a symbol or module id: `item.parse.()` → `app/m.py#Item.().parse.()`."""
+        if path is None:
+            return None
+        head, *rest = path.split(".")
+        cls = self._receiver_class(head)
+        if cls is not None:
+            return ".".join([cls, *rest]) if head == "cls" or rest[:1] != ["()"] else None  # `self()` is no instance of the class
+        sid, held, binding = self._lookup(head)
+        if held is not None and head not in seen and not self._is_mixed(head):
+            sid = self._named(held, (*seen, head))
+        if sid is not None and rest and binding is not None and binding.symbol is None:
             sid, rest = self._in_module(binding, rest)
-            return f"{sid}#{'.'.join(rest)}" if sid is not None and rest else sid
-        return ".".join([sid, *rest]) if sid is not None else None
+        if sid is None or not rest:
+            return sid
+        return f"{sid}{'.' if '#' in sid else '#'}{'.'.join(rest)}"
 
-    def _annotated_class(self, type_node: Optional[Node]) -> Optional[str]:
-        """The class an annotation names, as a symbol id; `Optional[Item]`, `Item | None` and `models.Item` name Item."""
-        node = _without_none(type_node)
-        name = _type_name(node) or _dotted_name(node.named_children[0] if node is not None and node.type == "type" else node)
-        return self._named(name) if name else None
+    def _is_mixed(self, name: str) -> bool:
+        return next((name in s.mixed for s in reversed(self.scopes) if name in s.locals), False)
+
+    def _agree(self, sym: Symbol, what: str, path: Optional[str]) -> None:
+        """Set `typed_as`, `returns` or `awaited` of a symbol: the path that everything which says it agrees on."""
+        if self.held.setdefault((sym.id, what), path) != path:
+            path = self.held[sym.id, what] = None
+        setattr(sym, what, path)
+
+    def _note_held(self, target: Node, n: Node) -> None:
+        """What the assignment `n` says that a module variable or a field holds: its annotation, else what every value of it agrees on."""
+        sym: Optional[Symbol] = None
+        if target.type == "identifier" and (len(self.scopes) == 1 or self.scope.is_class):
+            sym = self.by_id.get((self.top if len(self.scopes) == 1 else self.scope.named).get(_text(target), ""))
+        elif target.type == "attribute":
+            cls = self.by_id.get(self._receiver_class(_text(target.child_by_field_name("object"))) or "")
+            sym = self.by_id.get(cls.members.get(_text(target.child_by_field_name("attribute")), "")) if cls is not None else None
+        if sym is None or sym.kind not in ("variable", "field"):
+            return
+        said, value = self._named(_annotated(n.child_by_field_name("type"))), n.child_by_field_name("right")
+        if said is not None:
+            self.annotated.add(sym.id)
+            sym.typed_as = said
+        elif sym.id not in self.annotated and value is not None and value.type != "none":
+            self._agree(sym, "typed_as", self._named(_path(value)) if target == n.child_by_field_name("left") else None)
 
     def _bind_import(self, stmt: Node, scope: _Scope) -> None:
         if stmt.type == "import_statement":
@@ -617,6 +633,9 @@ class PyFileExtractor:
         type_node = n.child_by_field_name("type")
         if left is not None:
             self._visit_write_target(left)
+            if n.type == "assignment":
+                for target in _unpacked(left):
+                    self._note_held(target, n)
         # A declaration's initializer belongs to the variable or field it declares.
         owner: Optional[str] = None
         if left is not None and left.type == "identifier" and n.type == "assignment":
@@ -672,8 +691,7 @@ class PyFileExtractor:
 
     def _router_id(self, node: Node) -> Optional[str]:
         """A router named bare (`router`) or through a module (`items.router`), as a symbol id."""
-        name = _dotted_name(node)
-        return self._named(name) if name else None
+        return self._named(_dotted_name(node))
 
     def _note_route(self, inner: Node) -> bool:
         """`@router.get("/items/{id}")`, `@app.route("/x", methods=["POST"])`: the decorated function is a handler."""
@@ -786,10 +804,14 @@ class PyFileExtractor:
         return sym_obj.id
 
     def _note_returns(self, sym: Symbol, n: Node, decorators: List[Node]) -> None:
-        """What a call of a function gives: a coroutine for `async def`, anything for a decorated one, else what every definition of it says."""
-        plain = n.children[0].type != "async" and all(_decorator_name(d).rpartition(".")[2] in ("cache", "lru_cache") for d in decorators)
-        cls = self._annotated_class(n.child_by_field_name("return_type")) if plain else None
-        sym.returns = self.returns[sym.id] = cls if self.returns.get(sym.id, cls) == cls else None
+        """What a call of a function gives (for `async def`, an awaited one), or a read of a property: what every definition says, and unknown for another decorator."""
+        names = {_decorator_name(d).rpartition(".")[2] for d in decorators}
+        if names & {"setter", "deleter"}:
+            return
+        said = _annotated(n.child_by_field_name("return_type"))
+        path = "Self" if said in ("Self.()", "typing.Self.()") else self._named(said)
+        what = "typed_as" if names & {"property", "cached_property"} else "awaited" if n.children[0].type == "async" else "returns"
+        self._agree(sym, what, path if names <= {"cache", "lru_cache", "classmethod", "staticmethod", "property", "cached_property"} else None)
 
     def _predeclare_nested(self, body: Node, scope: _Scope) -> None:
         for stmt in _top_statements(body):
@@ -865,9 +887,6 @@ class PyFileExtractor:
                     if a.type == "assignment":
                         for target in _assignment_targets(a.child_by_field_name("left")):
                             f = self._add(_text(target), "field", a, sym.id, sym.exported)
-                            if f.typed_as is None:
-                                f.typed_as = self._declared_type(a)
-                            f.declared_as = f.declared_as or self._annotated_class(a.child_by_field_name("type"))
                             stubs[f.id] = checked_only and stubs.get(f.id, True)
                             scope.named[f.name] = f.id
             t = stmt.child_by_field_name("definition") if stmt.type == "decorated_definition" else stmt
@@ -884,11 +903,6 @@ class PyFileExtractor:
                 self.out.unpacked.append(f"{sym.id}.{_text(attr)}")
             f = self._add(_text(attr), "field", assign, sym.id, sym.exported)
             stubs[f.id] = False
-            if unpacked:
-                continue  # the right side is not the field's value
-            if f.typed_as is None:
-                f.typed_as = self._declared_type(assign)
-            f.declared_as = f.declared_as or self._annotated_class(assign.child_by_field_name("type"))
         self.out.stubs.extend(sid for sid, stub in stubs.items() if stub)
         for c in body.named_children:
             self.visit(c)
@@ -898,7 +912,11 @@ class PyFileExtractor:
     def _collect_locals(self, body: Node, scope: _Scope) -> None:
         """Names assigned anywhere in a function body outside nested defs and classes."""
 
+        annotated: Set[str] = set()
+
         def bind(name: str, held: Optional[str], whole: bool = True) -> None:
+            if name in annotated:
+                return
             if not whole or scope.locals.get(name, held) != held:
                 scope.mixed.add(name)
             scope.locals.setdefault(name, held)
@@ -911,11 +929,15 @@ class PyFileExtractor:
                 continue
             if t in ("assignment", "augmented_assignment"):
                 left, right = node.child_by_field_name("left"), node.child_by_field_name("right")
+                said = _annotated(node.child_by_field_name("type"))
                 for target in _assignment_targets(left):
-                    if right is not None and right.type == "none" and _text(target) in scope.locals:
-                        continue  # `x = None` before `x = make()`: there is nothing to call a member of
-                    held = _type_name(node.child_by_field_name("type")) or _called_name(right)
-                    bind(_text(target), held, whole=target == left and t == "assignment")
+                    name = _text(target)
+                    if said is not None:  # the annotation holds for every assignment
+                        annotated.add(name)
+                        scope.mixed.discard(name)
+                        scope.locals[name] = said
+                    elif right is None or right.type != "none" or name not in scope.locals:  # after `x = None` there is nothing to call a member of
+                        bind(name, _path(right), whole=target == left and t == "assignment")
             elif t in ("for_statement", "for_in_clause"):
                 left = node.child_by_field_name("left")
                 if left is not None:
@@ -924,11 +946,9 @@ class PyFileExtractor:
             elif t == "as_pattern":
                 alias = node.child_by_field_name("alias")
                 if alias is not None:
-                    scope.mixed.update(_text(target) for c in alias.named_children for target in _assignment_targets(c))
+                    scope.mixed.update({_text(target) for c in alias.named_children for target in _assignment_targets(c)} - annotated)
             elif t == "named_expression":
-                name = node.child_by_field_name("name")
-                if name is not None:
-                    bind(_text(name), None)
+                bind(_text(node.child_by_field_name("name")), _path(node.child_by_field_name("value")))
             elif t in ("import_statement", "import_from_statement"):
                 continue
             stack.extend(node.named_children)
@@ -1039,13 +1059,13 @@ def _self_assignments(body: Node) -> Iterator[Tuple[Node, Node]]:
 
 
 def _parameter(p: Node) -> Tuple[Optional[str], Optional[str]]:
-    """(name, annotated type name) of one parameter node."""
+    """(name, the path of what its annotation says) of one parameter node."""
     t = p.type
     if t == "identifier":
         return _text(p), None
     if t in ("typed_parameter", "typed_default_parameter"):
         name_node = p.child_by_field_name("name") or next((c for c in p.named_children if c.type == "identifier"), None)
-        return (_text(name_node) if name_node else None), _type_name(p.child_by_field_name("type"))
+        return (_text(name_node) if name_node else None), _annotated(p.child_by_field_name("type"))
     if t == "default_parameter":
         name_node = p.child_by_field_name("name")
         return (_text(name_node) if name_node else None), None
@@ -1062,33 +1082,27 @@ def _parameter_names(params: Node) -> Iterator[str]:
             yield name
 
 
-def _type_name(type_node: Optional[Node]) -> Optional[str]:
-    """`: Store` (or `: "Store"`) → "Store"; `Optional[Store]` and the like are not instance types."""
-    if type_node is None:
-        return None
-    inner = next((c for c in type_node.named_children), None) if type_node.type == "type" else type_node
-    if inner is None:
-        return None
-    if inner.type == "identifier":
-        return _text(inner)
-    if inner.type == "string":
-        text = _text(inner).strip("\"'")
-        return text if text.isidentifier() else None
+def _annotated(type_node: Optional[Node]) -> Optional[str]:
+    """The path (`_path`) of what an annotation describes: `Item`, `"Item"`, `Optional[Item]` and `Item | None` → `Item.()`, what a call of Item gives."""
+    node = type_node
+    while node is not None:
+        if node.type == "type":
+            node = next(iter(node.named_children), None)
+        elif node.type == "string":
+            node = next(iter(Parser(_PY).parse((_string_text(node) or "").encode()).root_node.named_children), None)
+            node = next(iter(node.named_children), None) if node is not None and node.type == "expression_statement" else None
+        elif node.type == "binary_operator":
+            sides = [c for c in node.named_children if c.type != "none"]
+            node = sides[0] if len(sides) == 1 else None
+        elif node.type in ("generic_type", "subscript"):
+            name, inner = node.named_children[:2]
+            if (_dotted_name(name) or "").rpartition(".")[2] not in ("Optional", "Annotated"):
+                return None
+            node = next(iter(inner.named_children), None) if inner.type == "type_parameter" else inner
+        else:
+            name = _dotted_name(node)
+            return f"{name}.()" if name else None
     return None
-
-
-def _without_none(type_node: Optional[Node]) -> Optional[Node]:
-    """`Optional[Item]` and `Item | None` → the node of `Item`; any other annotation as it is."""
-    inner = next(iter(type_node.named_children), None) if type_node is not None else None
-    if inner is None:
-        return type_node
-    if inner.type == "generic_type" and _text(inner.named_children[0]) == "Optional":
-        return next(iter(inner.named_children[1].named_children), None)
-    if inner.type == "binary_operator":
-        sides = [c for c in inner.named_children if c.type != "none"]
-        if len(sides) == 1:
-            return sides[0]
-    return type_node
 
 
 def _dotted_name(node: Optional[Node]) -> Optional[str]:
@@ -1100,9 +1114,22 @@ def _dotted_name(node: Optional[Node]) -> Optional[str]:
     return ".".join([_text(node), *reversed(names)]) if node is not None and node.type == "identifier" else None
 
 
-def _called_name(value: Optional[Node]) -> Optional[str]:
-    """What a call calls: `make()` → "make", `service.make()` → "service.make"; None for anything else."""
-    return _dotted_name(value.child_by_field_name("function")) if value is not None and value.type == "call" else None
+def _path(value: Optional[Node]) -> Optional[str]:
+    """How an expression reaches its value: `a.b` → "a.b", `make().x` → "make.().x", `await make()` → "make.await()"; None for one that is no such path."""
+    if value is None:
+        return None
+    if value.type == "parenthesized_expression":
+        return _path(next(iter(value.named_children), None))
+    if value.type == "await":
+        path = _path(next(iter(value.named_children), None)) or ""
+        return f"{path.removesuffix('()')}await()" if path.endswith(".()") else None
+    if value.type == "call":
+        fn = _path(value.child_by_field_name("function"))
+        return f"{fn}.()" if fn else None
+    if value.type == "attribute":
+        obj = _path(value.child_by_field_name("object"))
+        return f"{obj}.{_text(value.child_by_field_name('attribute'))}" if obj else None
+    return _text(value) if value.type == "identifier" else None
 
 
 def _decorator_name(d: Node) -> str:

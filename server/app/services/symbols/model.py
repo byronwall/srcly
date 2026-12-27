@@ -82,11 +82,13 @@ class Symbol:
     language: str = "ts"
     # A variable's static type, as far as its declaration says: the symbol id of
     # the class it is an instance of (``new Store()``) or is annotated with.
+    # Python: what a variable, field or property holds, as a path from a symbol id: `app/m.py#Item.()`
+    # is what a call of Item gives, `app/m.py#store.get.await()` an awaited call of store's `get`.
     typed_as: Optional[str] = None
-    # Python fields: the class the field's annotation names (`data: Item`, `data: Optional[Item]`), as a symbol id.
-    declared_as: Optional[str] = None
-    # Python functions: the class that a call of it returns, when the return annotation names one, as a symbol id.
+    # Python functions: what a call of it gives, and an awaited call of an `async def`, as its return
+    # annotation says: a path as above, or "Self", an instance of the class that it is called on.
     returns: Optional[str] = None
+    awaited: Optional[str] = None
     members: Dict[str, str] = field(default_factory=dict)  # member name → symbol id
     # Classes: the ids of the classes it extends (after resolution).
     bases: List[str] = field(default_factory=list)
@@ -142,10 +144,10 @@ class PendingMember:
     member: str
     # The receiver, when it resolved to a symbol: a variable (typed or not), a class, or a module.
     receiver: Optional[str]
-    # Why the receiver is unknown: a parameter, a local, an expression ("props.s"). Or how the receiver says what
-    # the value is: "typed" (its class, or the function that made it), "mixed" (that, for one of its assignments).
+    # Why the receiver is unknown: a parameter, a local, an expression ("props.s"). Or how the receiver, in Python
+    # a path (`Symbol.typed_as`), says what the value is: "typed", "expression", or "mixed" (for one of its assignments).
     receiver_note: str = ""
-    # Python: the members between the receiver and this one, `("data",)` for `dump` in `form.data.dump()`.
+    # Python: the steps of the path between the receiver and this one, `("data",)` for `dump` in `form.data.dump()`.
     through: Tuple[str, ...] = ()
 
 
