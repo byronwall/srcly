@@ -126,6 +126,21 @@ class Reference:
 
 
 @dataclass
+class DeclaredMember:
+    """
+    A member that a type or a base class declares, and the uses that reach whichever implementation the value has:
+    `t.run()` where only a type `T` says what `t` is. Not a reference to any one implementation.
+    """
+
+    name: str  # with its owner, `T.run`
+    file: str
+    line: int
+    references: List[Reference] = field(default_factory=list)
+    # How many functions and class members are written in its place, this index's symbols or not.
+    implementations: int = 0
+
+
+@dataclass
 class HttpRequest:
     """A client request seen in a symbol: `fetch("/api/x")`, `new URL("/api/x", …)`, `api.post("/x")`."""
 

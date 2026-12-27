@@ -6,7 +6,8 @@ from pathlib import Path
 
 import pytest
 
-from app.services.dataflow.models import SymbolRefsResult
+from app.services.dataflow.models import SymbolImplementation, SymbolRef, SymbolRefsResult
+from app.services.symbols import refs
 from app.services.symbols.index import assemble, build_symbol_index
 from app.services.symbols.typescript import extract_ts
 
@@ -85,6 +86,47 @@ def test_checker_refs_join_to_tree_sitter_ids(tmp_path: Path):
     assert {r.resolution for r in idx.references} == {"exact"}
     assert idx.binder == "checker" and idx.unbound == {"any": 1}
     assert idx.mismatched == ["src/m.ts:16 ambient (value)"]
+
+
+def test_a_member_of_a_typed_object_lists_its_own_calls_and_the_ones_that_reach_it_by_type(tmp_path: Path):
+    src = "\n".join(
+        [
+            "export interface Job { run(): void }",  # 1
+            "export const A: Job = { run() {} };",  # 2
+            "export const B: Job = { run() {} };",  # 3
+            "export function direct() { A.run(); }",  # 4
+            "export function byType(j: Job) { j.run(); }",  # 5
+            "export class C implements Job {",  # 6
+            "  get run() { return () => {}; }",  # 7
+            "  set run(v) {}",  # 8
+            "}",
+        ]
+    )
+    (tmp_path / "j.ts").write_text(src, encoding="utf-8")
+    parts, _ = extract_ts(tmp_path, [tmp_path / "j.ts"])
+    names = [("run", 1), ("run", 2), ("run", 3), ("direct", 4), ("byType", 5), ("A", 2), ("j", 5), ("run", 7), ("run", 8)]
+    result = _result([("j.ts", n, line, "value", "member" if n == "run" else "module") for n, line in names], [], "j.ts", src)
+
+    def ref(line, name, kind, source, target, **more):
+        column = src.split("\n")[line - 1].rindex(name) + 1
+        return SymbolRef(line=line, column=column, endColumn=column + len(name), kind=kind, source=source, target=target, unbound=None, **more)
+
+    result.files[0].refs = [ref(4, "A", "read", 3, 5), ref(4, "run", "call", 3, 0, own=1), ref(5, "run", "call", 4, 0)]
+    result.implementations = [SymbolImplementation(member=1, of=[0]), *(SymbolImplementation(member=m, of=[0]) for m in (2, 7, 8))]
+    idx = assemble(tmp_path, parts, result)
+
+    # The call on the known object is A's; the type keeps it too. Nothing makes B's a target of any call.
+    assert {(r.source, r.target) for r in idx.references if r.kind == "call"} == {("j.ts#direct", "j.ts#Job"), ("j.ts#direct", "j.ts#A.run"), ("j.ts#byType", "j.ts#Job")}
+    assert idx.at("j.ts", 4, 30, "run") == ("j.ts#A.run", [])
+    # B is reached by the call that only the type names, never by A's: it is not dead, and the text says why.
+    assert idx.refs_of(idx.symbols["j.ts#B.run"]) is None
+    b = refs.build(idx, "B.run")
+    assert b["declarations"][0]["references"] == []
+    text = refs.render(b, limit=5)
+    assert "No direct references." in text and "Reached through `Job.run` (j.ts:1), which it implements, as 2 others do. 1 reference to that member" in text
+    assert "j.ts:5 byType · call typed" in text and "direct ·" not in text
+    # A getter and its setter are one member: one more implementation, and its uses are listed once.
+    assert [t["implementations"] for t in refs.build(idx, "C.run")["declarations"][0]["through"]] == [3]
 
 
 def test_a_position_resolves_to_the_reference_there_never_a_name_search(tmp_path: Path):

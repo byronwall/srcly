@@ -98,7 +98,7 @@ export function SymbolInspector(props: {
   );
 
   const RefRows = (p: { list: Row[]; side: "in" | "out" }) => (
-    <Show when={p.list.length} fallback={!unlisted(p.side) && <div class="px-3 py-1.5 text-[11.5px] text-[var(--plc-on-subtle)]">{p.side === "in" ? "Nothing in the index references it." : "It references nothing the index knows."}</div>}>
+    <Show when={p.list.length} fallback={!unlisted(p.side) && <div class="px-3 py-1.5 text-[11.5px] text-[var(--plc-on-subtle)]">{p.side === "in" ? (node()?.through ? "Nothing references it directly." : "Nothing in the index references it.") : "It references nothing the index knows."}</div>}>
       <ul class="py-1">
         <For each={p.list}>
           {(row) => (
@@ -187,6 +187,17 @@ export function SymbolInspector(props: {
                   {n().inCount} symbol{n().inCount === 1 ? "" : "s"} reference it · it references {n().outCount}
                   <Show when={standing(n())}>{(word) => <span class="ml-1 font-semibold text-[var(--plc-warning)]">· {word()}</span>}</Show>
                 </div>
+                <For each={n().through}>
+                  {(t) => (
+                    <div class="mt-0.5 text-[11.5px] text-[var(--plc-on-muted)]" data-through={t.member}>
+                      reached through{" "}
+                      <button type="button" class="font-mono text-[var(--plc-accent)] hover:underline" onClick={() => props.onOpen(t.file, t.line)} title={`Open ${t.file}:${t.line}. Only the type is known at these uses, so any implementation may run.`}>
+                        {t.member}
+                      </button>{" "}
+                      · {t.uses} use{t.uses === 1 ? "" : "s"}
+                    </div>
+                  )}
+                </For>
                 <div class="mt-1.5 flex flex-wrap gap-1">
                   <Button variant="ghost" size="sm" class="gap-1 px-2" onClick={() => props.onOpen(n().file, n().line, n().id)} title="Open in the code viewer (O)">
                     <ExternalLink size={12} aria-hidden="true" />

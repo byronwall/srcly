@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Dict, Iterable, List
 
 from app.services.symbols.index import SymbolIndex, build_symbol_index
-from app.services.symbols.model import Symbol
+from app.services.symbols.model import Reference, Symbol
 
 
 def match(idx: SymbolIndex, query: str) -> List[Symbol]:
@@ -28,9 +28,21 @@ def match(idx: SymbolIndex, query: str) -> List[Symbol]:
 
 
 def _incoming(idx: SymbolIndex, sym: Symbol, tests: bool) -> List[dict]:
+    return _rows(idx, [idx.references[i] for i in idx.inc.get(sym.id, [])], tests)
+
+
+def _through(idx: SymbolIndex, sym: Symbol, tests: bool) -> List[dict]:
+    """The uses of each declared member that the symbol stands in for: they can run it, or another implementation."""
+    found = [
+        {"member": m.name, "file": m.file, "line": m.line, "implementations": m.implementations, "references": _rows(idx, refs, tests)}
+        for m, refs in idx.through_of(sym.id)
+    ]
+    return [t for t in found if t["references"]]
+
+
+def _rows(idx: SymbolIndex, references: List[Reference], tests: bool) -> List[dict]:
     rows = []
-    for i in idx.inc.get(sym.id, []):
-        r = idx.references[i]
+    for r in references:
         src = idx.symbols.get(r.source)
         file = src.file if src else r.source.partition("#")[0]
         is_test = bool(src and idx.is_test(src))
@@ -67,6 +79,7 @@ def build(idx: SymbolIndex, query: str, tests: bool = True) -> dict:
                 "exported": s.exported,
                 "refs": idx.refs_of(s),
                 "references": _incoming(idx, s, tests),
+                "through": _through(idx, s, tests),
             }
             for s in found
         ],
@@ -98,24 +111,41 @@ def render(payload: dict, limit: int) -> str:
         out.append("")
         out.append(f"## {d['file']}:{d['line']} · {d['kind']} {d['id'].partition('#')[2]} ({flag})")
         refs = d["references"]
-        if not refs:
+        if refs:
+            out.append(f"{_count(len(refs), 'reference')} from {_count(len({r['source'] for r in refs}), 'symbol')}:")
+            out += _listed(refs, limit)
+        elif d["through"]:
+            out.append("No direct references.")
+        else:
             out.append("No references." if d["refs"] == "none" else "No references outside tests.")
-            continue
-        by_source: Dict[str, List[dict]] = defaultdict(list)
-        for r in refs:
-            by_source[r["source"]].append(r)
-        out.append(f"{_count(len(refs), 'reference')} from {_count(len(by_source), 'symbol')}:")
-        for shown, (source, rows) in enumerate(by_source.items()):
-            if shown == limit:
-                out.append(f"- … {len(by_source) - limit} more symbols")
-                break
-            first = rows[0]
-            kinds = ", ".join(sorted({f"{r['kind']} {r['resolution']}" for r in rows}))
-            where = ", ".join(str(r["line"]) for r in rows)
-            name = source.partition("#")[2] or "(module)"
-            test = " [test]" if first["test"] else ""
-            out.append(f"- {first['file']}:{where} {name} · {kinds}{test}")
+        for t in d["through"]:
+            out += ["", _reached(t), *_listed(t["references"], limit)]
     return "\n".join(out)
+
+
+def _reached(through: dict) -> str:
+    n = through["implementations"]
+    # A count of what the index sees, never "the only one": a value such as `{ run: imported }` is not in it.
+    others = "" if n == 1 else f", as {n - 1} other{'s do' if n > 2 else ' does'}"
+    return (
+        f"Reached through `{through['member']}` ({through['file']}:{through['line']}), which it implements{others}. "
+        f"{_count(len(through['references']), 'reference')} to that member, where only the type is known, so any implementation may run:"
+    )
+
+
+def _listed(refs: List[dict], limit: int, more: str = "") -> List[str]:
+    """One line for each referencing symbol, the first ``limit``."""
+    by_source: Dict[str, List[dict]] = defaultdict(list)
+    for r in refs:
+        by_source[r["source"]].append(r)
+    out = []
+    for source, rows in list(by_source.items())[:limit]:
+        kinds = ", ".join(sorted({f"{r['kind']} {r['resolution']}" for r in rows}))
+        where = ", ".join(str(r["line"]) for r in rows)
+        out.append(f"- {rows[0]['file']}:{where} {source.partition('#')[2] or '(module)'} · {kinds}{' [test]' if rows[0]['test'] else ''}")
+    if len(by_source) > limit:
+        out.append(f"- … {len(by_source) - limit} more symbols{more}")
+    return out
 
 
 def _index(root: Path) -> SymbolIndex:
@@ -131,9 +161,9 @@ def _index(root: Path) -> SymbolIndex:
 
 
 def files(payload: dict) -> set[str]:
-    """The declaring files and every file that references them: what a change to the symbols touches."""
+    """The declaring files and every file that references them or can reach them: what a change to the symbols touches."""
     decls = payload["declarations"]
-    return {d["file"] for d in decls} | {r["file"] for d in decls for r in d["references"]}
+    return {d["file"] for d in decls} | {r["file"] for d in decls for r in [*d["references"], *(r for t in d["through"] for r in t["references"])]}
 
 
 def payload_of(root: Path, file: str, name: str, line: int, idx: SymbolIndex | None = None) -> dict | None:
@@ -178,22 +208,20 @@ def files_of(root: Path, file: str, name: str, line: int, idx: SymbolIndex | Non
     return None if payload is None else files(payload)
 
 
+MORE = " (`srcly refs` lists them all)"
+
+
 def render_references(payload: dict, limit: int) -> str:
     """The references of ``payload``'s one declaration as an ``impact`` section: production first, tests counted."""
     rows = [r for d in payload["declarations"] for r in d["references"]]
     prod = [r for r in rows if not r["test"]]
     lines = ["", f"## References ({len(prod)} outside tests, {len(rows) - len(prod)} in tests; each row says how it was bound, paths from {payload['root']})"]
-    by_source: Dict[str, List[dict]] = defaultdict(list)
-    for r in prod:
-        by_source[r["source"]].append(r)
-    for shown, (source, group) in enumerate(by_source.items()):
-        if shown == limit:
-            lines.append(f"- … {len(by_source) - limit} more symbols (`srcly refs` lists them all)")
-            break
-        kinds = ", ".join(sorted({f"{r['kind']} {r['resolution']}" for r in group}))
-        lines.append(f"- {group[0]['file']}:{', '.join(str(r['line']) for r in group)} {source.partition('#')[2] or '(module)'} · {kinds}")
-    if not prod:
-        lines.append("- none outside tests")
+    lines += _listed(prod, limit, MORE) or ["- none outside tests"]
+    for t in [t for d in payload["declarations"] for t in d["through"]]:
+        # Production rows only, as above.
+        prod = [r for r in t["references"] if not r["test"]]
+        if prod:
+            lines += ["", _reached({**t, "references": prod}), *_listed(prod, limit, MORE)]
     return "\n".join(lines) + "\n"
 
 

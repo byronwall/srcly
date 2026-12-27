@@ -40,6 +40,7 @@ export function symbolRefsOp(session: EngineSession, params: { files?: unknown; 
 
   const counts = { files: sources.length, bound: 0, unbound: 0, external: 0 };
   const targets: SymbolRefTarget[] = [];
+  const implementations: SymbolRefsResult["implementations"] = [];
   const indexOf = new Map<TypeScript.Node, number>();
   const intern = (decl: TypeScript.Declaration, home: TypeScript.SourceFile) => {
     let index = indexOf.get(decl);
@@ -52,6 +53,20 @@ export function symbolRefsOp(session: EngineSession, params: { files?: unknown; 
   const ownerOf = owners(tier1);
   const toSource = builtSources(tier1, root);
   let failed = 0;
+  // A TypeScript assertion on one name must not lose the whole answer. Many mean the checker is broken.
+  const guarded = <T>(node: TypeScript.Node, ask: () => T): T | undefined => {
+    try {
+      return ask();
+    } catch (error) {
+      if (++failed > MAX_FAILED) throw error;
+      const source = node.getSourceFile();
+      const { line, character } = source.getLineAndCharacterOfPosition(node.getStart(source));
+      console.error(`symbolRefs: ${rel(source.fileName)}:${line + 1}:${character + 1} not bound: ${String(error)}`);
+      return undefined;
+    }
+  };
+  // Each reference to a known object's member, with the places of the members that it was found by.
+  const found: [SymbolRef, Set<string>][] = [];
   const files = sources.map((primary) => {
     cancellation?.throwIfCancelled();
     // A file whose own tsconfig resolves imports differently binds in that config's Program.
@@ -59,6 +74,11 @@ export function symbolRefsOp(session: EngineSession, params: { files?: unknown; 
     const source: TypeScript.SourceFile = routed?.program.getSourceFile(primary.fileName) ?? primary;
     const checker: TypeScript.TypeChecker = routed?.checker ?? primaryChecker;
     const refs: SymbolRef[] = [];
+    const place = (node: TypeScript.Node) => {
+      const at = source.getLineAndCharacterOfPosition(node.getStart(source));
+      return { line: at.line + 1, column: at.character + 1 };
+    };
+    const unresolved = (node: TypeScript.Node): SymbolRef => ({ source: null, ...place(node), endColumn: place(node).column + node.getWidth(source), kind: "read", target: null, unbound: "unresolved" });
     const visit = (node: TypeScript.Node) => {
       // `x["run"]()` names a member as a string: the same reference as `x.run()`.
       // `T["limits"]` in a type names the member `limits` of T as well (#741).
@@ -69,16 +89,7 @@ export function symbolRefsOp(session: EngineSession, params: { files?: unknown; 
       // `super(…)` in a constructor constructs the base class: it binds to the class, as `new Base()` does.
       const superCall = node.kind === ts.SyntaxKind.SuperKeyword && ts.isCallExpression(node.parent) && node.parent.expression === node;
       if (ts.isIdentifier(node) || ts.isPrivateIdentifier(node) || keyed || superCall) {
-        let ref: ReturnType<typeof bind>;
-        try {
-          ref = bind(ts, checker, source, node as BoundNode, own, intern, toSource);
-        } catch (error) {
-          // A TypeScript assertion on one name must not lose the whole answer. Many mean the checker is broken.
-          if (++failed > MAX_FAILED) throw error;
-          const at = source.getLineAndCharacterOfPosition(node.getStart(source));
-          console.error(`symbolRefs: ${rel(source.fileName)}:${at.line + 1}:${at.character + 1} not bound: ${String(error)}`);
-          ref = { source: null, line: at.line + 1, column: at.character + 1, endColumn: at.character + 1 + node.getWidth(source), kind: "read", target: null, unbound: "unresolved" };
-        }
+        const ref = guarded(node, () => bind(ts, checker, source, node as BoundNode, own, intern, toSource, found)) ?? unresolved(node);
         if (ref === "skip") return;
         if (ref !== "external") ref.source = enclosing(ts, node, source, intern);
         if (ref === "external") counts.external += 1;
@@ -94,6 +105,32 @@ export function symbolRefsOp(session: EngineSession, params: { files?: unknown; 
     visit(source);
     return { file: rel(primary.fileName), refs };
   });
+  // The rest asks the checker for types, so it comes after the binding: which of two equal types the checker keeps
+  // depends on what it was asked first, and a name must bind as it does without these questions.
+  // A member that the program replaces may not be the one that runs: every file is read, also when only some are asked for.
+  const replaced = new Set<string>();
+  const asked = new Set(sources);
+  for (const primary of program.getSourceFiles()) {
+    if (!own(primary)) continue;
+    cancellation?.throwIfCancelled();
+    const routed = ownerOf(primary.fileName);
+    const source = routed?.program.getSourceFile(primary.fileName) ?? primary;
+    const checker = routed?.checker ?? primaryChecker;
+    const visit = (node: TypeScript.Node) => {
+      guarded(node, () => replacedBy(ts, checker, node).forEach((decl) => replaced.add(placeOf(decl))));
+      if (asked.has(primary))
+        guarded(node, () => {
+          for (const [member, of] of standsFor(ts, checker, node)) {
+            // A workspace package's built `.d.ts` is followed to its source, as a reference to it is.
+            const known = of.flatMap((s) => (s.declarations?.[0]?.getSourceFile().isDeclarationFile ? toSource(checker, s, undefined) : s)?.declarations ?? []).filter((d) => d !== member && own(d.getSourceFile()));
+            if (known.length) implementations.push({ member: intern(member, member.getSourceFile()), of: [...new Set(known.map((d) => intern(d, d.getSourceFile())))] });
+          }
+        });
+      ts.forEachChild(node, visit);
+    };
+    visit(source);
+  }
+  for (const [ref, places] of found) if ([...places].some((place) => replaced.has(place))) delete ref.own;
 
   return symbolRefsResultSchema.parse({
     outcome: "ok",
@@ -104,6 +141,7 @@ export function symbolRefsOp(session: EngineSession, params: { files?: unknown; 
     nullProof: tier1.generation.nullProof,
     reason: null,
     targets,
+    implementations,
     files,
     counts,
   });
@@ -279,6 +317,7 @@ function bind(
   own: (source: TypeScript.SourceFile) => boolean,
   intern: (decl: TypeScript.Declaration, home: TypeScript.SourceFile) => number,
   toSource: (bound: TypeScript.TypeChecker, symbol: TypeScript.Symbol, alias: TypeScript.Symbol | undefined) => TypeScript.Symbol | undefined,
+  found: [SymbolRef, Set<string>][],
 ): SymbolRef | "external" | "skip" {
   const parent = node.parent;
   if (!parent || skipped(ts, node, parent)) return "skip";
@@ -312,6 +351,11 @@ function bind(
     const sourceDecl = fromSource ? pick(ts, fromSource, position === "type") : undefined;
     if (sourceDecl) decl = sourceDecl;
   }
+  // The receiver's own member stands alone when its declared type names none of the program's own: a library's type, `Record<string, F>`.
+  const places = new Set<string>();
+  const held = heldMember(ts, checker, node, decl, places);
+  const mine = held && own(held.getSourceFile()) ? held : undefined;
+  decl ??= mine;
   if (!decl) {
     const receiver = (ts.isPropertyAccessExpression(parent) && parent.name === node) || (ts.isElementAccessExpression(parent) && parent.argumentExpression === node) ? parent.expression : null;
     const any = receiver ? (checker.getTypeAtLocation(receiver).flags & ts.TypeFlags.Any) !== 0 : false;
@@ -319,9 +363,114 @@ function bind(
   }
   // A member of a union means each class's own member: every one is a target, the program's own only.
   const all = [decl, ...(symbol && !alias ? siblings(ts, symbol, decl) : [])].filter((d) => own(d.getSourceFile()));
+  if (!all.length && mine) all.push(mine);
   if (!all.length) return "external";
   const [first, ...rest] = all.map((d) => intern(d, d.getSourceFile()));
-  return { ...ref, target: first, unbound: null, ...(rest.length ? { also: rest } : {}) };
+  const bound: SymbolRef = { ...ref, target: first, unbound: null, ...(rest.length ? { also: rest } : {}), ...(mine ? { own: intern(mine, mine.getSourceFile()) } : {}) };
+  // The write that replaces a member names that member.
+  if (mine) found.push([bound, kind === "write" ? places : places.add(placeOf(mine))]);
+  return bound;
+}
+
+/**
+ * The member that a known object itself has, for a name that its declared type binds. In
+ * `const X: T = { run() {} }` the checker binds `X.run` to `T.run`, and the program runs X's own `run`.
+ * Known means a `const` that holds an object literal or a `new C()`, or a property that such a literal
+ * holds; `super.run` is the base class's. A receiver that only its type names (a parameter, `this`, an
+ * entry of a list) has no known member.
+ */
+function heldMember(ts: Ts, checker: TypeScript.TypeChecker, node: BoundNode, bound: TypeScript.Declaration | undefined, places: Set<string>): TypeScript.Declaration | undefined {
+  const parent = node.parent;
+  if (!(ts.isPropertyAccessExpression(parent) && parent.name === node) && !(ts.isElementAccessExpression(parent) && parent.argumentExpression === node)) return undefined;
+  if (parent.expression.kind === ts.SyntaxKind.SuperKeyword) return bound;
+  return memberOf(ts, checker, valueOf(ts, checker, parent.expression, places), (node as TypeScript.Identifier).text);
+}
+
+/** The object literal or `new` that an expression is known to be, through `const` names, imports, casts and literal properties, whose places it adds. */
+function valueOf(ts: Ts, checker: TypeScript.TypeChecker, expr: TypeScript.Expression, places: Set<string>, depth = 0): TypeScript.Expression | undefined {
+  while (ts.isParenthesizedExpression(expr) || ts.isAsExpression(expr) || ts.isSatisfiesExpression(expr) || ts.isNonNullExpression(expr)) expr = expr.expression;
+  if (ts.isObjectLiteralExpression(expr) || ts.isNewExpression(expr)) return expr;
+  if (depth > 8) return undefined;
+  const held = (symbol: TypeScript.Symbol | undefined) => {
+    const decl = (symbol && symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol)?.valueDeclaration;
+    const fixed = decl && ts.isVariableDeclaration(decl) && ts.isIdentifier(decl.name) && ts.getCombinedNodeFlags(decl) & ts.NodeFlags.Const;
+    return fixed && decl.initializer ? valueOf(ts, checker, decl.initializer, places, depth + 1) : undefined;
+  };
+  if (ts.isIdentifier(expr)) return held(checker.getSymbolAtLocation(expr));
+  const name = ts.isPropertyAccessExpression(expr) ? expr.name.text : ts.isElementAccessExpression(expr) && ts.isStringLiteralLike(expr.argumentExpression) ? expr.argumentExpression.text : undefined;
+  if (name === undefined) return undefined;
+  const member = memberOf(ts, checker, valueOf(ts, checker, (expr as TypeScript.PropertyAccessExpression).expression, places, depth + 1), name);
+  if (member) places.add(placeOf(member));
+  if (member && ts.isShorthandPropertyAssignment(member)) return held(checker.getShorthandAssignmentValueSymbol(member));
+  return member && ts.isPropertyAssignment(member) ? valueOf(ts, checker, member.initializer, places, depth + 1) : undefined;
+}
+
+/** A declaration's place, the same in every Program that reads its file. */
+const placeOf = (decl: TypeScript.Declaration) => `${decl.getSourceFile().fileName}:${decl.pos}`;
+
+/** The members of a known object that `X.run = …` or `Object.assign(X, { run })` replaces: X may then run another function. */
+function replacedBy(ts: Ts, checker: TypeScript.TypeChecker, node: TypeScript.Node): TypeScript.Declaration[] {
+  const known = (expr: TypeScript.Expression) => valueOf(ts, checker, expr, new Set());
+  const name = ts.isPropertyAccessExpression(node) ? node.name : ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression) ? node.argumentExpression : undefined;
+  if (name && kindOf(ts, name) === "write") {
+    const member = memberOf(ts, checker, known((node as TypeScript.PropertyAccessExpression).expression), name.text);
+    return member ? [member] : [];
+  }
+  if (!ts.isCallExpression(node) || node.arguments.length < 2 || !ts.isPropertyAccessExpression(node.expression) || node.expression.getText() !== "Object.assign") return [];
+  const value = known(node.arguments[0]);
+  if (!value) return [];
+  const given = node.arguments.slice(1).map((arg) => checker.getTypeAtLocation(arg)).flatMap((type) => (type.isUnion() ? type.types : [type]));
+  const gives = (key: string) => given.some((type) => type.flags & ts.TypeFlags.Any || checker.getPropertyOfType(type, key));
+  return checker.getPropertiesOfType(checker.getTypeAtLocation(value)).flatMap((p) => (gives(p.name) ? (memberOf(ts, checker, value, p.name) ?? []) : []));
+}
+
+/**
+ * The members that a declaration stands in for: `T.run` for the `run` of an object literal where a `T` is
+ * expected, `I.run` or `Base.run` for the `run` of a class that implements I or extends Base, and the same
+ * member of every type above those. A call that binds to one of them can run the declaration.
+ */
+function standsFor(ts: Ts, checker: TypeScript.TypeChecker, node: TypeScript.Node): [TypeScript.Declaration, TypeScript.Symbol[]][] {
+  const literal = ts.isObjectLiteralExpression(node);
+  if (!literal && !(ts.isClassLike(node) && node.heritageClauses)) return [];
+  // A literal's data has no symbol in srcly's index: only what can run is reported.
+  const members = (literal ? node.properties : (node as TypeScript.ClassLikeDeclaration).members).filter(
+    (m) => m.name && !ts.isComputedPropertyName(m.name) && !ts.isPrivateIdentifier(m.name) && !(ts.getCombinedModifierFlags(m) & ts.ModifierFlags.Static) && (!literal || ts.isMethodDeclaration(m) || ts.isAccessor(m) || (ts.isPropertyAssignment(m) && ts.isFunctionLike(m.initializer))),
+  );
+  if (literal && !members.length) return [];
+  const types = new Set<TypeScript.Type>();
+  const above = (type: TypeScript.Type | undefined) => {
+    if (!type || types.has(type)) return;
+    types.add(type);
+    if (type.isUnionOrIntersection()) type.types.forEach(above);
+    type.symbol?.declarations?.forEach(heritage);
+  };
+  const heritage = (decl: TypeScript.Node) => {
+    if (!ts.isClassLike(decl) && !ts.isInterfaceDeclaration(decl)) return;
+    for (const clause of decl.heritageClauses ?? []) for (const base of clause.types) above(checker.getTypeAtLocation(base));
+  };
+  if (literal) above(checker.getContextualType(node));
+  else heritage(node);
+  const of = (name: string) => [...types].flatMap((type) => (type.isUnion() ? [] : (checker.getPropertyOfType(type, name) ?? [])));
+  const out = members.map((member): [TypeScript.Declaration, TypeScript.Symbol[]] => {
+    const name = (member.name as TypeScript.Identifier).text;
+    return [member, of(name)];
+  });
+  // `class Lazy extends Core implements Rel {}`: Core's own `get` is what runs for `Rel.get`.
+  if (!literal && node.heritageClauses?.length === 2) {
+    const made = checker.getTypeAtLocation(node);
+    const promised = node.heritageClauses[1].types.flatMap((base) => checker.getPropertiesOfType(checker.getTypeAtLocation(base)));
+    for (const { name } of promised) {
+      const member = checker.getPropertyOfType(made, name)?.valueDeclaration;
+      if (member && ts.isClassElement(member) && member.parent !== node) out.push([member, of(name)]);
+    }
+  }
+  return out;
+}
+
+/** An object's own member: a literal's property, or a member of the class that `new` makes, an inherited one included. */
+function memberOf(ts: Ts, checker: TypeScript.TypeChecker, value: TypeScript.Expression | undefined, name: string): TypeScript.Declaration | undefined {
+  const decl = value && checker.getPropertyOfType(checker.getTypeAtLocation(value), name)?.valueDeclaration;
+  return decl && (ts.isObjectLiteralElementLike(decl) || ts.isClassElement(decl)) ? decl : undefined;
 }
 
 /** Identifiers that are syntax, not a use: import and export clauses, labels, a JSX closing tag. */

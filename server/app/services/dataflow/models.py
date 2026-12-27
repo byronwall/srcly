@@ -659,8 +659,14 @@ class SymbolRef(BaseModel):
     source: int | None
     target: int | None
     also: list[int] | None = None
+    own: int | None = None
     clause: Literal[True] | None = None
     unbound: Literal["unresolved", "any"] | None
+
+
+class SymbolImplementation(BaseModel):
+    member: int
+    of: list[int]
 
 
 class SymbolRefsFile(BaseModel):
@@ -684,6 +690,7 @@ class SymbolRefsResult(BaseModel):
     nullProof: bool
     reason: str | None
     targets: list[SymbolRefTarget]
+    implementations: list[SymbolImplementation] = []
     files: list[SymbolRefsFile]
     counts: SymbolRefsCounts
 
