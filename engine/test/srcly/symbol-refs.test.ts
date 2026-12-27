@@ -109,6 +109,10 @@ describe("symbolRefs binds every identifier with the checker", () => {
       // A class that inherits what its interface asks for: the base's own member runs.
       ["name:43", ["name:3"]],
       ["run:40", ["run:4"]],
+      // Each stands for its own signature in the type written beside it.
+      ["open:45", ["open:45"]],
+      ["close:45", ["close:45"]],
+      ["keep:45", ["keep:45"]],
     ]);
   });
 
