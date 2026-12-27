@@ -550,7 +550,11 @@ class PyFileExtractor:
             for c in n.named_children:
                 self.scope.locals.pop(_text(c), None)
             return
-        if t == "attribute" or (t == "dotted_name" and n.named_child_count > 1):
+        if t == "attribute":
+            self._on_attribute(n, "read")
+            return
+        if t == "dotted_name" and n.named_child_count > 1:
+            self.visit(n.named_children[0])
             self._on_attribute(n, "read")
             return
         if t == "call":

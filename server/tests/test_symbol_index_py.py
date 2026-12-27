@@ -447,7 +447,7 @@ class Later:
     )
     write(tmp_path, "match.py", "import m\nfrom m import Repo\ndef f(a):\n    match a:\n        case m.Repo.first | Repo.last: pass\n")
     r = refs(build_symbol_index(tmp_path, use_cache=False))
-    assert {t for s, _k, t, _how in r if s == "match.py#f"} == {"m.py#Repo", "m.py#Repo.first", "m.py#Repo.last"}
+    assert {t for s, _k, t, _how in r if s == "match.py#f"} == {"m.py", "m.py#Repo", "m.py#Repo.first", "m.py#Repo.last"}
     used = {s.partition("#")[2]: t.partition("#")[2].removesuffix(".use") for s, _k, t, how in r if t.endswith(".use")}
     wanted = {f"C.{way}{i}": cls for i, (_value, cls) in enumerate(cases.values()) for way in ("direct", "local") if cls is not None}
     assert used == wanted | {"typed_twice": "Item", "one_class": "Item", "two_classes": "Repo.Kind"}
