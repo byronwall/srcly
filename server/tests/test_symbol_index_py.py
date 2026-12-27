@@ -470,6 +470,8 @@ def start() -> Popen | None: pass
 def start_dotted() -> subprocess.Popen: pass
 def anything() -> Any: pass
 def unknown(): pass
+def same[T](x: T) -> T: pass
+def type_parameter(a): same(a).halt()
 def library(): start().halt()
 def library_local():
     x = start_dotted()
@@ -484,6 +486,7 @@ def flag(): transaction.atomic()
     r = refs(build_symbol_index(tmp_path, use_cache=False))
     assert {(s, t) for s, _k, t, how in r if how == "name"} == {
         ("use.py#guess", "worker.py#Worker.halt"),
+        ("use.py#type_parameter", "worker.py#Worker.halt"),
         ("use.py#guess_local", "worker.py#Worker.rest"),
         ("migrations/0002_flag.py#own", "migrations/0002_flag.py#Own.near"),
     }

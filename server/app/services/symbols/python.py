@@ -461,6 +461,11 @@ class PyFileExtractor:
             return sid
         return f"{sid}{'.' if '#' in sid else '#'}{'.'.join(rest)}"
 
+    def _is_library(self, dotted: str) -> bool:
+        """Whether an annotation names a class that this file imports from outside the index; a type parameter, such as `T`, can be any class."""
+        head = dotted.partition(".")[0]
+        return dotted.rpartition(".")[2] not in _ANY_CLASS and (head in self.info.imported_names or self._lookup(head)[2] is not None)
+
     def _others(self, name: str) -> List[Optional[str]]:
         return next((s.mixed.get(name, []) for s in reversed(self.scopes) if name in s.locals), [])
 
@@ -819,7 +824,7 @@ class PyFileExtractor:
             return
         said = _annotated(n.child_by_field_name("return_type"))
         path = "Self" if said in ("Self.()", "typing.Self.()") else self._named(said)
-        if path is None and said is not None and said.removesuffix(".()").rpartition(".")[2] not in _ANY_CLASS:
+        if path is None and said is not None and self._is_library(said.removesuffix(".()")):
             path = OUTSIDE.id
         what = "typed_as" if names & {"property", "cached_property"} else "awaited" if n.children[0].type == "async" else "returns"
         self._agree(sym, what, path if names <= {"cache", "lru_cache", "classmethod", "staticmethod", "property", "cached_property"} else None)
@@ -1099,7 +1104,7 @@ def _parameter_names(params: Node) -> Iterator[str]:
             yield name
 
 
-_ANY_CLASS = {"Any", "object", "Union", "Type", "type"}  # annotations that name no class of their own
+_ANY_CLASS = {"Any", "Union", "Type"}  # names of `typing` that are no class
 
 
 def _annotated(type_node: Optional[Node]) -> Optional[str]:
