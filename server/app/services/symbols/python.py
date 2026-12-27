@@ -22,7 +22,7 @@ from typing import Dict, Iterator, List, Optional, Set, Tuple
 from tree_sitter import Node, Parser
 
 from app.services.deps.python_deps import _PY, PyFileInfo, PyModuleIndex, _is_type_checking, _text, parse_py_file
-from app.services.symbols.model import HTTP_METHODS, ROUTER_CLASSES, FileSymbols, PendingMember, RefKind, Reference, Symbol, SymbolKind
+from app.services.symbols.model import HTTP_METHODS, OUTSIDE, ROUTER_CLASSES, FileSymbols, PendingMember, RefKind, Reference, Symbol, SymbolKind
 
 
 @dataclass
@@ -819,6 +819,8 @@ class PyFileExtractor:
             return
         said = _annotated(n.child_by_field_name("return_type"))
         path = "Self" if said in ("Self.()", "typing.Self.()") else self._named(said)
+        if path is None and said is not None and said.removesuffix(".()").rpartition(".")[2] not in _ANY_CLASS:
+            path = OUTSIDE.id
         what = "typed_as" if names & {"property", "cached_property"} else "awaited" if n.children[0].type == "async" else "returns"
         self._agree(sym, what, path if names <= {"cache", "lru_cache", "classmethod", "staticmethod", "property", "cached_property"} else None)
 
@@ -1097,6 +1099,9 @@ def _parameter_names(params: Node) -> Iterator[str]:
             yield name
 
 
+_ANY_CLASS = {"Any", "object", "Union", "Type", "type"}  # annotations that name no class of their own
+
+
 def _annotated(type_node: Optional[Node]) -> Optional[str]:
     """The path (`_path`) of what an annotation describes: `Item`, `"Item"`, `Optional[Item]` and `Item | None` → `Item.()`, what a call of Item gives."""
     node = type_node
@@ -1112,8 +1117,9 @@ def _annotated(type_node: Optional[Node]) -> Optional[str]:
         elif node.type in ("generic_type", "subscript"):
             name, inner = node.named_children[:2]
             if (_dotted_name(name) or "").rpartition(".")[2] not in ("Optional", "Annotated"):
-                return None
-            node = next(iter(inner.named_children), None) if inner.type == "type_parameter" else inner
+                node = name  # `Repo[Item]` is a Repo
+            else:
+                node = next(iter(inner.named_children), None) if inner.type == "type_parameter" else inner
         else:
             name = _dotted_name(node)
             return f"{name}.()" if name else None

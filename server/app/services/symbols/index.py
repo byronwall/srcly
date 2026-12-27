@@ -11,7 +11,7 @@ import time
 from collections import defaultdict, deque
 from concurrent.futures import Future
 from dataclasses import dataclass, field, replace
-from pathlib import Path
+from pathlib import Path, PurePath
 from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple
 
 from app.models import SymbolGraph, SymbolGraphEdge, SymbolGraphNode, SymbolIndexInfo, SymbolPath, SymbolSearchHit, SymbolStats
@@ -23,7 +23,7 @@ from app.services.dataflow.models import SymbolRefsResult as CheckerResult
 from app.services.symbols.checker import LASTING as LASTING_REASONS
 from app.services.symbols.checker import current_hash, join, still_missing
 from app.services.symbols.checker import query as query_checker
-from app.services.symbols.model import BUILTIN_MEMBERS, REF_KINDS, FileSymbols, PendingMember, RefKind, Reference, Symbol
+from app.services.symbols.model import BUILTIN_MEMBERS, OUTSIDE, REF_KINDS, FileSymbols, PendingMember, RefKind, Reference, Symbol
 
 # Lines kept per merged edge in a response.
 MAX_EDGE_LINES = 12
@@ -685,6 +685,8 @@ def _runtime_members(stubs: List[str], symbols: Dict[str, Symbol]) -> Dict[str, 
 def _follow(path: str, symbols: Dict[str, Symbol], depth: int = 0) -> Tuple[Optional[Symbol], bool]:
     """Python: the value that a path (`Symbol.typed_as`) leads to: a class and True for an instance of it, or a symbol itself and False."""
     file, _, steps = path.partition("#")
+    if file == OUTSIDE.id:
+        return OUTSIDE, True
     at, instance = symbols.get(file) if depth <= 12 else None, False
     owner: Optional[Symbol] = None  # the class that the last member was read on
     for step in steps.split(".") if steps else ():
@@ -789,13 +791,18 @@ def _settle(p: PendingMember, symbols: Dict[str, Symbol], members_by_name: Dict[
     # `.name` would match everywhere) of a member no builtin has, when exactly one symbol of the index has it.
     if unknown and p.kind in ("call", "instantiate") and p.member not in BUILTIN_MEMBERS:
         candidates = members_by_name.get(p.member, [])
-        if len(candidates) == 1:
+        if len(candidates) == 1 and _can_import(p.file, symbols[candidates[0]].file):
             return Reference(p.source, candidates[0], p.kind, p.line, "name")
     if receiver is not None and receiver.kind in ("variable", "class") and p.receiver_note == "":
         # `DEFAULTS.window` where `DEFAULTS: Options`, or `Model.dump()` where a library base has it:
         # the member is no symbol, but the variable or class is read.
         return Reference(p.source, receiver.id, _demote(p.kind), p.line, "exact")
     return None
+
+
+def _can_import(file: str, other: str) -> bool:
+    """False for another Python file whose name is no module name, such as the migration `0002_add_index.py`."""
+    return file == other or not other.endswith(".py") or PurePath(other).stem.isidentifier()
 
 
 def _demote(kind: RefKind) -> RefKind:

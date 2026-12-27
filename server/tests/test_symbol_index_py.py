@@ -376,6 +376,7 @@ class Later:
         "d: Annotated[m.Item, 1]": ("d", "Item"),
         "e: list[m.Item]": ("e", None),
         "f: m.Item | m.Other": ("f", None),
+        "ag: m.Item[int]": ("ag", "Item"),
         "g": ("m.later", "Later"),
         "h": ("m.Item.parse()", "Item"),
         "i": ("m.Special.blank()", "Item"),
@@ -452,6 +453,40 @@ class Later:
     wanted = {f"C.{way}{i}": cls for i, (_value, cls) in enumerate(cases.values()) for way in ("direct", "local") if cls is not None}
     assert used == wanted | {"typed_twice": "Item", "one_class": "Item", "two_classes": "Repo.Kind"}
     assert ("use.py#on_the_subclass", "call", "m.py#Special.extra", "typed") in r
+
+
+def test_a_member_is_not_guessed_by_name_on_a_library_class_or_into_a_file_that_nothing_can_import(tmp_path: Path):
+    write(tmp_path, "worker.py", "class Worker:\n    def halt(self): pass\n    def rest(self): pass\n")
+    write(tmp_path, "migrations/0002_flag.py", "class Migration:\n    atomic = False\nclass Own:\n    def near(self): pass\ndef own(x): x.near()\n")
+    write(
+        tmp_path,
+        "use.py",
+        """
+import subprocess
+from subprocess import Popen
+from typing import Any
+from django.db import transaction
+def start() -> Popen | None: pass
+def start_dotted() -> subprocess.Popen: pass
+def anything() -> Any: pass
+def unknown(): pass
+def library(): start().halt()
+def library_local():
+    x = start_dotted()
+    x.halt()
+def guess(): anything().halt()
+def guess_local():
+    x = unknown()
+    x.rest()
+def flag(): transaction.atomic()
+""",
+    )
+    r = refs(build_symbol_index(tmp_path, use_cache=False))
+    assert {(s, t) for s, _k, t, how in r if how == "name"} == {
+        ("use.py#guess", "worker.py#Worker.halt"),
+        ("use.py#guess_local", "worker.py#Worker.rest"),
+        ("migrations/0002_flag.py#own", "migrations/0002_flag.py#Own.near"),
+    }
 
 
 def test_a_file_with_no_module_name_uses_the_modules_it_imports(tmp_path: Path):

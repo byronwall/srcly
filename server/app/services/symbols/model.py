@@ -107,6 +107,10 @@ class Symbol:
         return self.id.partition("#")[2] if "#" in self.id else ""
 
 
+# Python: a class that an annotation names and the index does not have, such as `requests.Session`. None of its members is a symbol.
+OUTSIDE = Symbol("?", "?", "class", "?", 0, 0, language="py")
+
+
 @dataclass
 class Reference:
     source: str  # symbol id (or the file's module node)
