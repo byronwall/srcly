@@ -73,6 +73,8 @@ class PyProgram:
         self.listed: Dict[Path, Optional[Set[str]]] = {}
         # Every dotted name that an import says is a module, for the modules outside the index.
         self.modules = {m.rsplit(".", i)[0] for m in {imp.module for info in self.infos.values() for imp in info.imports} for i in range(m.count(".") + 1)}
+        # The names of the files and of the folders around them: an import of one of these can be the project's own.
+        self.own_names = {name for f in self.infos for name in (*f.parts, f.stem)}
         self.rel_of: Dict[Path, str] = {}
         for f in self.infos:
             try:
@@ -462,9 +464,14 @@ class PyFileExtractor:
         return f"{sid}{'.' if '#' in sid else '#'}{'.'.join(rest)}"
 
     def _is_library(self, dotted: str) -> bool:
-        """Whether an annotation names a class that this file imports from outside the index; a type parameter, such as `T`, can be any class."""
-        head = dotted.partition(".")[0]
-        return dotted.rpartition(".")[2] not in _ANY_CLASS and (head in self.info.imported_names or self._lookup(head)[2] is not None)
+        """
+        Whether an annotation names a class that this file imports from outside the index. A type parameter, such as `T`,
+        can be any class. So can a class of a module that is found only at run time, as pytest finds the files beside a test.
+        """
+        head, _, _ = dotted.partition(".")
+        binding = self._lookup(head)[2]
+        module = self.info.imported_names[head][0] if head in self.info.imported_names else binding.dotted if binding is not None else ""
+        return module != "" and module.partition(".")[0] not in self.program.own_names and dotted.rpartition(".")[2] not in _ANY_CLASS
 
     def _others(self, name: str) -> List[Optional[str]]:
         return next((s.mixed.get(name, []) for s in reversed(self.scopes) if name in s.locals), [])

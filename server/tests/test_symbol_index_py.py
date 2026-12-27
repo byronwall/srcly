@@ -458,6 +458,9 @@ class Later:
 def test_a_member_is_not_guessed_by_name_on_a_library_class_or_into_a_file_that_nothing_can_import(tmp_path: Path):
     write(tmp_path, "worker.py", "class Worker:\n    def halt(self): pass\n    def rest(self): pass\n")
     write(tmp_path, "migrations/0002_flag.py", "class Migration:\n    atomic = False\nclass Own:\n    def near(self): pass\ndef own(x): x.near()\n")
+    # With no pytest settings in the index, `import fakes` leads nowhere, but it is no library.
+    write(tmp_path, "checks/fakes.py", "class Fake:\n    def answer(self): pass\n")
+    write(tmp_path, "checks/test_it.py", "from fakes import Fake\ndef fake() -> Fake: pass\ndef test_it(): fake().answer()\n")
     write(
         tmp_path,
         "use.py",
@@ -487,6 +490,7 @@ def flag(): transaction.atomic()
     assert {(s, t) for s, _k, t, how in r if how == "name"} == {
         ("use.py#guess", "worker.py#Worker.halt"),
         ("use.py#type_parameter", "worker.py#Worker.halt"),
+        ("checks/test_it.py#test_it", "checks/fakes.py#Fake.answer"),
         ("use.py#guess_local", "worker.py#Worker.rest"),
         ("migrations/0002_flag.py#own", "migrations/0002_flag.py#Own.near"),
     }
