@@ -119,8 +119,8 @@ def test_a_member_of_a_typed_object_lists_its_own_calls_and_the_ones_that_reach_
     b = refs.build(idx, "B.run")
     assert b["declarations"][0]["references"] == []
     text = refs.render(b, limit=5)
-    assert "No direct references." in text and "Reached through `Job.run` (j.ts:1), this is one of its 2 implementations" in text
-    assert "j.ts:5 byType" in text and "direct ·" not in text
+    assert "No direct references." in text and "Reached through `Job.run` (j.ts:1), which it implements, as 1 other does. 1 reference to that member" in text
+    assert "j.ts:5 byType · call typed" in text and "direct ·" not in text
 
 
 def test_a_position_resolves_to_the_reference_there_never_a_name_search(tmp_path: Path):

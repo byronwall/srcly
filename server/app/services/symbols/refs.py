@@ -125,10 +125,11 @@ def render(payload: dict, limit: int) -> str:
 
 def _reached(through: dict) -> str:
     n = through["implementations"]
-    which = "its only implementation" if n == 1 else f"one of its {n} implementations"
+    # A count of what the index sees, never "the only one": a value such as `{ run: imported }` is not in it.
+    others = "" if n == 1 else f", as {n - 1} other{'s do' if n > 2 else ' does'}"
     return (
-        f"Reached through `{through['member']}` ({through['file']}:{through['line']}), this is {which}. "
-        f"{_count(len(through['references']), 'reference')} to that member, where only the type is known{'' if n == 1 else ', so another one may run'}:"
+        f"Reached through `{through['member']}` ({through['file']}:{through['line']}), which it implements{others}. "
+        f"{_count(len(through['references']), 'reference')} to that member, where only the type is known, so any implementation may run:"
     )
 
 

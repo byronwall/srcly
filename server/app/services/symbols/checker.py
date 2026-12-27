@@ -197,7 +197,7 @@ def join(result: SymbolRefsResult, symbols: Dict[str, Symbol]) -> CheckerRefs:
             # A known object runs its own member; a type (`T["run"]`) and a write run none.
             if r.own is None and r.kind in ("call", "read"):
                 for member in {key(i) for i in [r.target, *(r.also or [])]} & declared.keys():
-                    declared[member].references.append(Reference(source=source, target="", kind=r.kind, line=r.line, column=r.column, end_column=r.endColumn))
+                    declared[member].references.append(Reference(source=source, target="", kind=r.kind, line=r.line, resolution="typed", column=r.column, end_column=r.endColumn))
             for target in bound:
                 if source != target:
                     out.references.append(Reference(source=source, target=target, kind=r.kind, line=r.line, column=r.column, end_column=r.endColumn))

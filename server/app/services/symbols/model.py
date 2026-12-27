@@ -130,7 +130,7 @@ class DeclaredMember:
     file: str
     line: int
     references: List[Reference] = field(default_factory=list)
-    # How many functions and class members stand in for it, this index's symbols or not.
+    # How many functions and class members are written in its place, this index's symbols or not.
     implementations: int = 0
 
 
