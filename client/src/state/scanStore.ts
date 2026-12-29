@@ -271,7 +271,7 @@ export function createScanStore() {
   let unlistWaiting: (() => void) | null = null;
   const waitForServer = (request: number, path: string, options: StartOptions) => {
     const name = `the scan of ${(options.displayPath || path || "this folder").split("/").pop()}`;
-    setError(`Couldn't run ${name}: the Srcly server isn't answering. It starts again by itself when the server is back.`);
+    setError(`Couldn't run ${name}: the srcly server isn't answering. It starts again by itself when the server is back.`);
     unlistWaiting?.();
     unlistWaiting = registerWaiting(name);
     retryScan = () => {

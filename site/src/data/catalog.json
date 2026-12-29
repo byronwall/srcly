@@ -45,6 +45,9 @@
    "languages": [
     "ts",
     "tsx",
+    "astro",
+    "svelte",
+    "vue",
     "js",
     "jsx",
     "python",
@@ -70,6 +73,9 @@
    "languages": [
     "ts",
     "tsx",
+    "astro",
+    "svelte",
+    "vue",
     "js",
     "jsx",
     "python"
@@ -94,6 +100,9 @@
    "languages": [
     "ts",
     "tsx",
+    "astro",
+    "svelte",
+    "vue",
     "js",
     "jsx",
     "python",
@@ -155,6 +164,9 @@
    "languages": [
     "ts",
     "tsx",
+    "astro",
+    "svelte",
+    "vue",
     "js",
     "jsx",
     "python"
@@ -179,6 +191,9 @@
    "languages": [
     "ts",
     "tsx",
+    "astro",
+    "svelte",
+    "vue",
     "js",
     "jsx",
     "python"
@@ -203,6 +218,9 @@
    "languages": [
     "ts",
     "tsx",
+    "astro",
+    "svelte",
+    "vue",
     "js",
     "jsx",
     "python",
@@ -228,6 +246,9 @@
    "languages": [
     "ts",
     "tsx",
+    "astro",
+    "svelte",
+    "vue",
     "js",
     "jsx",
     "python",
@@ -399,7 +420,10 @@
    "aggregation": "sum",
    "languages": [
     "ts",
-    "tsx"
+    "tsx",
+    "astro",
+    "svelte",
+    "vue"
    ],
    "description": "Explicit `any` types.",
    "witness": false,
@@ -420,7 +444,10 @@
    "aggregation": "sum",
    "languages": [
     "ts",
-    "tsx"
+    "tsx",
+    "astro",
+    "svelte",
+    "vue"
    ],
    "description": "`@ts-ignore` / `@ts-expect-error` / `@ts-nocheck` directives.",
    "witness": false,
@@ -652,7 +679,7 @@
     "ts",
     "tsx"
    ],
-   "description": "Implicit state machines that live in the file: slots several functions write together, busy flags a newer call never clears, and status fields with many values. Each wants one explicit state field.",
+   "description": "Implicit state machines that live in the file: slots several functions write together, busy flags a newer call never clears, status fields with many values, and writes where an older answer can replace a newer one.",
    "witness": false,
    "color_domain": [
     0,
@@ -756,6 +783,9 @@
    "languages": [
     "ts",
     "tsx",
+    "astro",
+    "svelte",
+    "vue",
     "js",
     "jsx",
     "python"
@@ -780,6 +810,9 @@
    "languages": [
     "ts",
     "tsx",
+    "astro",
+    "svelte",
+    "vue",
     "js",
     "jsx",
     "python"
@@ -804,6 +837,9 @@
    "languages": [
     "ts",
     "tsx",
+    "astro",
+    "svelte",
+    "vue",
     "js",
     "jsx",
     "python"
@@ -828,6 +864,9 @@
    "languages": [
     "ts",
     "tsx",
+    "astro",
+    "svelte",
+    "vue",
     "js",
     "jsx",
     "python"
@@ -852,6 +891,9 @@
    "languages": [
     "ts",
     "tsx",
+    "astro",
+    "svelte",
+    "vue",
     "js",
     "jsx",
     "python"
@@ -876,6 +918,9 @@
    "languages": [
     "ts",
     "tsx",
+    "astro",
+    "svelte",
+    "vue",
     "js",
     "jsx",
     "python",
@@ -901,6 +946,9 @@
    "languages": [
     "ts",
     "tsx",
+    "astro",
+    "svelte",
+    "vue",
     "js",
     "jsx",
     "python"
@@ -924,7 +972,10 @@
    "aggregation": "sum",
    "languages": [
     "ts",
-    "tsx"
+    "tsx",
+    "astro",
+    "svelte",
+    "vue"
    ],
    "description": "Distinct import sources.",
    "witness": false,
@@ -945,7 +996,10 @@
    "aggregation": "sum",
    "languages": [
     "ts",
-    "tsx"
+    "tsx",
+    "astro",
+    "svelte",
+    "vue"
    ],
    "description": "Type and interface declarations.",
    "witness": false,
@@ -966,7 +1020,10 @@
    "aggregation": "sum",
    "languages": [
     "ts",
-    "tsx"
+    "tsx",
+    "astro",
+    "svelte",
+    "vue"
    ],
    "description": "Export declarations.",
    "witness": false,

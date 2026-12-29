@@ -1,4 +1,4 @@
-# Srcly public site
+# srcly public site
 
 The landing page and user guides deploy to [GitHub Pages](https://byronwall.github.io/srcly/).
 The analysis app still runs locally through `uvx srcly`.
@@ -19,7 +19,7 @@ The browser adds section-linked guide search, copy buttons, and a full-size scre
 
 - The landing page (`src/Landing.tsx`) is the user guide in one page: install, how to read the treemap, the views, workflows, the command line, a reference, and a short "How I built it".
 - The Changelog page (`docs/changelog/`) is not a file in `src/docs/pages/`. `src/changelog.ts` turns the repository's `CHANGELOG.md`, which release-please writes, into a docs page when the site builds. The browser loads that text as its own chunk (`src/changelogDoc.ts`) only on the Changelog page, so no other page carries it. The prerender step writes the page to static HTML. `pages.yml` also runs when `CHANGELOG.md` changes, so each release updates the page with no manual step.
-- The reference tables (`src/Reference.tsx`) read `src/data/catalog.json`, Srcly's own metric catalog. Do not retype metric definitions.
+- The reference tables (`src/Reference.tsx`) read `src/data/catalog.json`, srcly's own metric catalog. Do not retype metric definitions.
 - The longer guides are Markdown in `src/docs/pages/`. Add a new page to the navigation in `src/App.tsx`. Also add it to the `order` list in `scripts/prerender.mjs`, which writes the agent files.
 - The build writes files for agents: `llms.txt` (an index), `llms-full.txt` (every guide plus the metric reference), `metrics.md`, and an `index.md` beside each guide.
 - The landing header search (`src/SiteSearch.tsx`) indexes the guide sections, every docs heading, every metric and every command. `/` focuses it.
@@ -28,7 +28,7 @@ The browser adds section-linked guide search, copy buttons, and a full-size scre
 
 ## Screenshots and data
 
-`node scripts/capture.mjs [name,name… | data] [--ref <git ref>]` captures everything from a real Srcly run on Srcly's own source (`data` skips the screenshots).
+`node scripts/capture.mjs [name,name… | data] [--ref <git ref>]` captures everything from a real srcly run on srcly's own source (`data` skips the screenshots).
 It clones this checkout at `origin/main` (or `--ref`) to a temporary `srcly` folder, starts the API and client on free ports with a temporary cache, and writes:
 
 - `public/screenshots/*.jpg`: the app at 1440 × 900 CSS pixels, 1.5x.

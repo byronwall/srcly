@@ -749,7 +749,7 @@ def file_root_message(root: Path) -> str | None:
     """Why ``root`` cannot be analyzed when it is a file: a scan lists a folder, so a file gave an empty result that read as complete."""
     if not root.is_file():
         return None
-    return f"{root} is a file, and Srcly analyzes a folder. Use its folder: {root.parent}"
+    return f"{root} is a file, and srcly analyzes a folder. Use its folder: {root.parent}"
 
 
 def ignored_root(root: Path) -> IgnoredRoot | None:

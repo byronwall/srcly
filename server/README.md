@@ -1,4 +1,4 @@
-# Srcly Server
+# srcly Server
 
 A FastAPI server for static code analysis using [lizard](https://github.com/terryyin/lizard).
 

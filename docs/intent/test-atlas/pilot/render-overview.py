@@ -5,7 +5,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 MAPS = {
     "srcly": {
-        "name": "Srcly",
+        "name": "srcly",
         "subtitle": "Start by behavior. Follow a test to its real and substituted seams.",
         "rows": [
             ("Historical source", "Exact revision via local Git", "Browser: real first, then 404 stub", "Line numbering, not revision", "S1 • S2", "S3", "S6"),

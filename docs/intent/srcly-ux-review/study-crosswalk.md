@@ -1,5 +1,5 @@
 ---
-title: "Srcly UX review — implementation intake"
+title: "srcly UX review — implementation intake"
 slug: "srcly-ux-review"
 phase: intent
 status: current

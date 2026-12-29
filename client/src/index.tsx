@@ -28,8 +28,8 @@ const boot = () =>
       const line = document.createElement('p')
       line.style.color = '#b91c1c'
       line.textContent = outage
-        ? "Srcly's server isn't answering. This page starts by itself when it does."
-        : `Srcly couldn't load its metric catalog from the server: ${error instanceof Error ? error.message : String(error)}`
+        ? "srcly's server isn't answering. This page starts by itself when it does."
+        : `srcly couldn't load its metric catalog from the server: ${error instanceof Error ? error.message : String(error)}`
       message.append(line)
       const command = info()?.restart.command
       if (outage && command) {

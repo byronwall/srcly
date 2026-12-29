@@ -2,7 +2,7 @@
 
 **Legend:** → executes · ║ substitution boundary · ⋯ not exercised here. “Real” is local unless stated.
 
-### Srcly S3: deleted code opens at base; missing response refuses fallback
+### srcly S3: deleted code opens at base; missing response refuses fallback
 
 ```text
 FIRST       Chromium → built UI → API over loopback → Git in generated repo
@@ -14,7 +14,7 @@ UNKNOWN     What the actual API would return if Git could not read that object.
 
 Pair with S2, which creates real history and dirty disk contents, but substitutes one Git read inside the service to assert no historical evidence/diff. Together these are complementary; neither proves a natural missing-object round trip all the way through the UI.
 
-### Srcly S7: stale generation is a named response
+### srcly S7: stale generation is a named response
 
 ```text
             pytest → FastAPI TestClient (ASGI, no socket) → router/registry

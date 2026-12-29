@@ -1,6 +1,6 @@
 # AI agent code-quality tools review
 
-> Written in tsx-data-flow (`docs/evaluations/`) on 2026-08-15 and copied here when that repository was archived. In this doc, "tsx-data-flow" now means Srcly's `engine/`.
+> Written in tsx-data-flow (`docs/evaluations/`) on 2026-08-15 and copied here when that repository was archived. In this doc, "tsx-data-flow" now means srcly's `engine/`.
 
 Date: 2026-08-15
 

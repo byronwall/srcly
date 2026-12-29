@@ -1,4 +1,4 @@
-# Srcly Production Run Retrospective: Product Grid Management
+# srcly Production Run Retrospective: Product Grid Management
 
 Date: 2026-05-03
 Repository analyzed: `/Users/byronwall/Projects/product-grid-mgmt`
@@ -7,13 +7,13 @@ Caller goal: find pressing code quality issues, with special focus on violations
 
 ## Executive Summary
 
-Srcly was useful in this first production run. It quickly identified the same broad risk areas that a human reviewer would likely prioritize after scanning the repository: very large TSX surfaces, especially the spatial-map module; legacy action/form transport patterns; and concentrated complexity in a few files and functions. The generated report gave the agent a good starting queue and prevented an unfocused repository-wide search.
+srcly was useful in this first production run. It quickly identified the same broad risk areas that a human reviewer would likely prioritize after scanning the repository: very large TSX surfaces, especially the spatial-map module; legacy action/form transport patterns; and concentrated complexity in a few files and functions. The generated report gave the agent a good starting queue and prevented an unfocused repository-wide search.
 
-The strongest value was triage. Srcly did not produce final answers by itself, but it reduced the search space from 404 scanned source files to a handful of credible inspection targets. The top Product Grid app findings were directionally correct: `SpatialMapScene.tsx`, `DesignSystemOverview.tsx`, `SpatialMapImages.tsx`, `SpatialMapInspector.tsx`, and `SpatialMapGridView.tsx` are all far beyond that repo's `200-300` LOC guidance and are plausible maintenance hotspots. The TSX metrics also pointed toward high render-branching and import-surface complexity, which matched the manual follow-up.
+The strongest value was triage. srcly did not produce final answers by itself, but it reduced the search space from 404 scanned source files to a handful of credible inspection targets. The top Product Grid app findings were directionally correct: `SpatialMapScene.tsx`, `DesignSystemOverview.tsx`, `SpatialMapImages.tsx`, `SpatialMapInspector.tsx`, and `SpatialMapGridView.tsx` are all far beyond that repo's `200-300` LOC guidance and are plausible maintenance hotspots. The TSX metrics also pointed toward high render-branching and import-surface complexity, which matched the manual follow-up.
 
 The tool was only moderately token efficient in actual agent use. The compact `report.md` was good and small enough to read directly, but the default artifact set produced about 120 KB of files, and `findings.json` was around 42 KB. The agent still needed shell filtering and direct source inspection to connect generic metric findings to repository-specific rules. The CLI also printed a very long progress log to the terminal, which is operationally useful for humans but noisy for agent contexts.
 
-The biggest improvement opportunity is making Srcly produce more actionable, policy-aware, and consumption-aware guidance. The Product Grid run needed an answer framed around `AGENTS.md`. Srcly surfaced raw hotspots, but it did not know which local conventions were important, which findings matched them, which findings were likely irrelevant, or which searches should be run next. A next version should let callers provide a policy document or named rule set and should generate a "policy alignment" section alongside the metric hotspots.
+The biggest improvement opportunity is making srcly produce more actionable, policy-aware, and consumption-aware guidance. The Product Grid run needed an answer framed around `AGENTS.md`. srcly surfaced raw hotspots, but it did not know which local conventions were important, which findings matched them, which findings were likely irrelevant, or which searches should be run next. A next version should let callers provide a policy document or named rule set and should generate a "policy alignment" section alongside the metric hotspots.
 
 ## What Happened
 
@@ -33,7 +33,7 @@ The command succeeded after escalation because `uvx` needed access to its cache 
 
 Successful run facts:
 
-- Srcly scanned 404 source files.
+- srcly scanned 404 source files.
 - It produced 50 ranked hotspots/findings.
 - It classified 0 findings as high and 10 as medium.
 - It wrote `.srcly/manifest.json`, `tree.summary.json`, `hotspots.json`, `findings.json`, `metrics.schema.json`, `report.md`, and `agent-skill.md`.
@@ -46,14 +46,14 @@ Successful run facts:
   - `metrics.schema.json`: 6,106 bytes.
   - `agent-skill.md`: 1,406 bytes.
 
-The initial Srcly top targets included:
+The initial srcly top targets included:
 
 - `.agents/skills/image-to-code/SKILL.md`, a very large Markdown node.
-- `app/src/components/spatial-map/SpatialMapScene.tsx`, a TSX hotspot with 2,051 LOC in the Srcly node, 47 parameter-count signal, 18 import-coupling count, and 31 render branches.
+- `app/src/components/spatial-map/SpatialMapScene.tsx`, a TSX hotspot with 2,051 LOC in the srcly node, 47 parameter-count signal, 18 import-coupling count, and 31 render branches.
 - `app/src/components/comps-explorer/DesignSystemOverview.tsx`, a very large TSX surface.
 - `packages/cli/src/main.mjs::dispatchNode`, a complexity hotspot with complexity 52.
 - `app/src/lib/projects/context-node-markdown.ts::parseMarkdownHeadingSections`, complexity 32 with nesting depth 5.
-- `app/src/components/spatial-map/SpatialMapImages.tsx`, a TSX hotspot with 1,233 LOC in the Srcly node and 30 render branches.
+- `app/src/components/spatial-map/SpatialMapImages.tsx`, a TSX hotspot with 1,233 LOC in the srcly node and 30 render branches.
 
 The final human answer focused on three AGENTS-related issues:
 
@@ -65,17 +65,17 @@ The manual follow-up also checked spatial canvas safety rules and did not find a
 
 ## Utility Assessment
 
-### What Srcly Did Well
+### What srcly Did Well
 
 #### It reduced the search space quickly
 
-The repository had 404 scanned source files. Without Srcly, the agent would have started with broad `rg` searches and file-size heuristics. Srcly immediately gave a ranked list, with metric evidence, that made the first inspection pass much faster.
+The repository had 404 scanned source files. Without srcly, the agent would have started with broad `rg` searches and file-size heuristics. srcly immediately gave a ranked list, with metric evidence, that made the first inspection pass much faster.
 
-This mattered because the user asked for "pressing issues" rather than a complete audit. Srcly's ranking was good enough to choose a practical top 3-5. The agent did not need to inspect every route, component, package, and doc.
+This mattered because the user asked for "pressing issues" rather than a complete audit. srcly's ranking was good enough to choose a practical top 3-5. The agent did not need to inspect every route, component, package, and doc.
 
 #### It correctly identified large TSX surfaces as important
 
-The Product Grid `AGENTS.md` explicitly says to aim for roughly `200-300` LOC per file and to proactively refactor before a file grows beyond that range. Srcly's TSX and size hotspots directly surfaced violations of that guidance.
+The Product Grid `AGENTS.md` explicitly says to aim for roughly `200-300` LOC per file and to proactively refactor before a file grows beyond that range. srcly's TSX and size hotspots directly surfaced violations of that guidance.
 
 Manual `wc -l` confirmed the risk was not a metric artifact:
 
@@ -85,11 +85,11 @@ Manual `wc -l` confirmed the risk was not a metric artifact:
 - `SpatialMapGridView.tsx`: 1,333 lines.
 - `DesignSystemOverview.tsx`: 2,247 lines.
 
-This is exactly the type of signal Srcly should produce for agentic refactor planning: not "this is a bug", but "start here; this file is probably carrying too much responsibility."
+This is exactly the type of signal srcly should produce for agentic refactor planning: not "this is a bug", but "start here; this file is probably carrying too much responsibility."
 
 #### The TSX-specific evidence was more useful than LOC alone
 
-`SpatialMapScene.tsx` was not just large. Srcly reported render branching, import coupling, parameter count, and nesting. That changed the interpretation from "large file" to "large UI state/render surface." That is more actionable.
+`SpatialMapScene.tsx` was not just large. srcly reported render branching, import coupling, parameter count, and nesting. That changed the interpretation from "large file" to "large UI state/render surface." That is more actionable.
 
 The same was true for `SpatialMapImages.tsx`: LOC plus 30 render branches and high import coupling made it a better candidate for responsibility extraction than a plain line-count report would have.
 
@@ -105,7 +105,7 @@ At about 6.8 KB, `.srcly/report.md` was token efficient. It included the summary
 
 For agents, this file is the right entry point.
 
-### Where Srcly Was Less Useful
+### Where srcly Was Less Useful
 
 #### The highest-ranked finding was not relevant to the user's intent
 
@@ -116,7 +116,7 @@ This caused two problems:
 - The top of the report looked less product-relevant than the rest of the list.
 - The agent had to mentally filter out local agent-skill documentation before reaching application code.
 
-This is a ranking/context problem, not an analyzer failure. Srcly did not know that `.agents/skills/` was lower-priority for this request. But in agent workflows, this kind of path-priority mismatch is common.
+This is a ranking/context problem, not an analyzer failure. srcly did not know that `.agents/skills/` was lower-priority for this request. But in agent workflows, this kind of path-priority mismatch is common.
 
 Recommended improvements:
 
@@ -124,9 +124,9 @@ Recommended improvements:
 - Add a default deprioritization rule for `.agents/`, generated docs, vendored examples, snapshots, and maybe `docs/idea/` unless the caller asks for documentation analysis.
 - Let report ranking separate "product code", "tooling/CLI", "docs", and "agent instructions" rather than mixing all nodes into one list.
 
-#### Srcly did not connect findings to local policy
+#### srcly did not connect findings to local policy
 
-The user specifically asked for issues against `AGENTS.md`. Srcly did not read or incorporate that file. The agent had to run additional searches for:
+The user specifically asked for issues against `AGENTS.md`. srcly did not read or incorporate that file. The agent had to run additional searches for:
 
 - `fetch(`
 - `<form`
@@ -229,7 +229,7 @@ Recommended improvements:
 
 #### Medium/low severity did not reflect caller urgency
 
-Srcly reported 0 high and 10 medium. That is probably defensible under generic code-quality scoring. But from the Product Grid repo's local guidance, 2,000-line TSX files and widespread legacy form-action transport are pressing because they directly contradict the repository's current engineering direction.
+srcly reported 0 high and 10 medium. That is probably defensible under generic code-quality scoring. But from the Product Grid repo's local guidance, 2,000-line TSX files and widespread legacy form-action transport are pressing because they directly contradict the repository's current engineering direction.
 
 This exposes a distinction:
 
@@ -242,11 +242,11 @@ Recommended improvements:
 - Let local policy matches promote findings.
 - Show both generic priority and policy priority in the report.
 
-#### Srcly did not identify absence-of-risk cases
+#### srcly did not identify absence-of-risk cases
 
 The final answer included a useful negative finding: spatial canvas safety looked okay. That mattered because the Product Grid `AGENTS.md` includes a specific warning about canvas filters and forced compositing.
 
-Srcly did not help prove this negative. The agent had to run `rg` searches for filter/compositing patterns.
+srcly did not help prove this negative. The agent had to run `rg` searches for filter/compositing patterns.
 
 Recommended improvements:
 
@@ -302,7 +302,7 @@ Rationale:
 
 ### Good Guidance
 
-Srcly's guidance was good at the "where to look" layer:
+srcly's guidance was good at the "where to look" layer:
 
 - It identified credible hotspots.
 - It attached metric evidence.
@@ -494,7 +494,7 @@ Reduce repetition in `findings.json` and `hotspots.json`:
 
 ### P2: Add Rule Checks for Known Modern Frontend Patterns
 
-Srcly can grow a set of non-framework-specific and framework-specific checks that are especially useful to agents:
+srcly can grow a set of non-framework-specific and framework-specific checks that are especially useful to agents:
 
 - React/Solid/Vue component file size thresholds.
 - TSX render branching and nested conditional density.
@@ -526,7 +526,7 @@ This helps avoid only reporting bad news and saves agents from doing manual proo
 
 Add multiple priority dimensions:
 
-- `metric_priority`: generic Srcly score.
+- `metric_priority`: generic srcly score.
 - `policy_priority`: severity against local guidance.
 - `change_risk`: likely risk of modifying this area.
 - `user_goal_relevance`: relevance when focus/path/policy is provided.
@@ -568,7 +568,7 @@ Add:
 - policy section in `report.md`.
 - negative/pass checks for explicitly recognized high-risk rules.
 
-Why third: this makes Srcly useful for repo-specific agent work rather than just generic hotspot scanning.
+Why third: this makes srcly useful for repo-specific agent work rather than just generic hotspot scanning.
 
 ### Iteration 4: Action Planning
 
@@ -580,11 +580,11 @@ Add:
 - migration hints for common patterns.
 - verification recommendations.
 
-Why fourth: this turns Srcly from a triage tool into an agent work planner.
+Why fourth: this turns srcly from a triage tool into an agent work planner.
 
 ## Proposed Success Criteria
 
-For a rerun on Product Grid, Srcly should be considered improved if:
+For a rerun on Product Grid, srcly should be considered improved if:
 
 - The top five production-code findings include the oversized spatial-map TSX files.
 - `.agents/skills/image-to-code/SKILL.md` is not the first pressing issue unless docs/skills are explicitly in focus.
@@ -596,6 +596,6 @@ For a rerun on Product Grid, Srcly should be considered improved if:
 
 ## Bottom Line
 
-Srcly delivered real value in this first production run. It found useful hotspots, kept the review grounded in measurable evidence, and made the agent faster. The core analyzer and report shape are viable.
+srcly delivered real value in this first production run. It found useful hotspots, kept the review grounded in measurable evidence, and made the agent faster. The core analyzer and report shape are viable.
 
-The next level of utility is context. Agents rarely need a generic list of complex files alone; they need a prioritized, local-rule-aware work queue. The Product Grid run showed that Srcly should keep the compact metric report, but add policy-aware checks, quieter output, path relevance controls, and more concrete action planning.
+The next level of utility is context. Agents rarely need a generic list of complex files alone; they need a prioritized, local-rule-aware work queue. The Product Grid run showed that srcly should keep the compact metric report, but add policy-aware checks, quieter output, path relevance controls, and more concrete action planning.

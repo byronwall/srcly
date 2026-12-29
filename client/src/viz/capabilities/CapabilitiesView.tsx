@@ -2122,7 +2122,7 @@ function NoMap(props: { map: CapMap }) {
           <a class={link} href={RECIPE_URL} target="_blank" rel="noreferrer">
             Drafting recipe
           </a>{" "}
-          for an agent to write the first map from Srcly's facts.
+          for an agent to write the first map from srcly's facts.
         </li>
         <li>
           Check a draft with <code>uvx srcly capabilities check .</code>

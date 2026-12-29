@@ -1,8 +1,8 @@
-# Intent: a curated navigation atlas for Srcly
+# Intent: a curated navigation atlas for srcly
 
 ## My read
 
-When landing in an unfamiliar repo, the raw tree is an accurate inventory but a poor explanation of what the product does. A developer or agent usually begins with a task, not a path: “Change how we review an earlier commit” or “What proves this operation handles partial results?” Srcly should give them a high-level starting point, then let them drill from a named capability to the exact code and the right check. The repo remains the source of truth.
+When landing in an unfamiliar repo, the raw tree is an accurate inventory but a poor explanation of what the product does. A developer or agent usually begins with a task, not a path: “Change how we review an earlier commit” or “What proves this operation handles partial results?” srcly should give them a high-level starting point, then let them drill from a named capability to the exact code and the right check. The repo remains the source of truth.
 
 ## What matters most
 

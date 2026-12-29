@@ -34,7 +34,7 @@ Capabilities (planned addition; Files stays available)
 
 **Source of truth:** Store a small maintainer-owned map in the repo; store generated facts separately and tie them to revision and extractor version. A claim can record observed behavior, approved intent, or unconfirmed inference. A source anchor and an approval are different things. When a receipt cannot be located at the selected revision, show the last checked revision and do not claim freshness.
 
-**Appetite:** One useful route and test link per capability, paired human/agent cards, and a repeatable drift check. Reuse the native Srcly report, tree, and resolved import graph. Reuse useful material from CODE_MAP rather than migrating it or making it generated in this slice. Do not build clustering into product navigation or add an LLM requirement to read the map. Roll back by removing the entry link or not passing the optional map: normal Srcly is unchanged.
+**Appetite:** One useful route and test link per capability, paired human/agent cards, and a repeatable drift check. Reuse the native srcly report, tree, and resolved import graph. Reuse useful material from CODE_MAP rather than migrating it or making it generated in this slice. Do not build clustering into product navigation or add an LLM requirement to read the map. Roll back by removing the entry link or not passing the optional map: normal srcly is unchanged.
 
 **First proof:** Can an unfamiliar person or agent find the right entry and verify a real cross-package change with fewer wrong turns?
 

@@ -65,7 +65,7 @@ async def lifespan(_app: FastAPI):
 
 
 app = FastAPI(
-    title="Srcly Server",
+    title="srcly Server",
     description="API for static code analysis and file serving.",
     version="1.0.0",
     lifespan=lifespan,
@@ -96,7 +96,7 @@ app.include_router(journeys.router)
 @app.get("/api-status")
 async def root():
     return {
-        "message": "Srcly server is running. Visit /docs for API documentation."
+        "message": "srcly server is running. Visit /docs for API documentation."
     }
 
 

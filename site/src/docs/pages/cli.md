@@ -1,6 +1,6 @@
 # Command-line reference
 
-Srcly has an interactive command and headless commands for scripts, agents, and CI. Run `uvx srcly --help` or `uvx srcly <command> --help` to see options in the version you installed.
+srcly has an interactive command and headless commands for scripts, agents, and CI. Run `uvx srcly --help` or `uvx srcly <command> --help` to see options in the version you installed.
 
 ## Open the interactive app
 
@@ -87,7 +87,7 @@ uvx srcly compare main pr:42 --json
 uvx srcly compare --dataflow
 ```
 
-Unavailable measurements stay null. If a file is measured on one side only, Srcly records a coverage change and does not count the missing value as a zero delta. A file absent from one dependency graph has unknown fan-in and fan-out.
+Unavailable measurements stay null. If a file is measured on one side only, srcly records a coverage change and does not count the missing value as a zero delta. A file absent from one dependency graph has unknown fan-in and fan-out.
 
 With a capabilities map, the output starts with **Capabilities touched** (`capabilities` in JSON): each one's promise, the share of its code the change edited, test lines per 100 LOC, and linked tests the change deleted. `changes` prints the same block.
 
@@ -116,11 +116,11 @@ uvx srcly findings . --rule duplicate-type --rule await-in-loop --format json
 
 It runs the same checks as `report` and shares their cache, so a second run on unchanged files is quick. The first run takes as long as all the checks, even with `--rule`. `--refresh` reruns them. `--summary` prints only the count per rule.
 
-A count is N/A, with the reason, when a checker that could report the rule failed, timed out, was configured but not run (no `node_modules/.bin` binary, or over the project limit) or checked no file. In JSON, `count` is then `null` and `found` holds what the other checkers reported. Only the rule's own checkers matter: Srcly's own rules and ast-grep rule ids are known, a `TS2322` rule belongs to tsc, an `F401` rule to ruff, and any other name to eslint. An ast-grep id may also name an eslint rule, so eslint must have run too. A ruff or eslint rule with no finding is N/A, because Srcly cannot tell whether the project switches the rule on; run that linter with the rule selected to prove a zero. The total without `--rule` needs every checker. A misspelled rule is named in a note (`unknown_rules`). The exit code is 0 either way, so read the count.
+A count is N/A, with the reason, when a checker that could report the rule failed, timed out, was configured but not run (no `node_modules/.bin` binary, or over the project limit) or checked no file. In JSON, `count` is then `null` and `found` holds what the other checkers reported. Only the rule's own checkers matter: srcly's own rules and ast-grep rule ids are known, a `TS2322` rule belongs to tsc, an `F401` rule to ruff, and any other name to eslint. An ast-grep id may also name an eslint rule, so eslint must have run too. A ruff or eslint rule with no finding is N/A, because srcly cannot tell whether the project switches the rule on; run that linter with the rule selected to prove a zero. The total without `--rule` needs every checker. A misspelled rule is named in a note (`unknown_rules`). The exit code is 0 either way, so read the count.
 
 ## Turn rules off
 
-`rules` lists every Srcly rule, what it finds and whether it is on. All are on by default. `off` and `on` save the choice in `srcly.toml` at the Git root:
+`rules` lists every srcly rule, what it finds and whether it is on. All are on by default. `off` and `on` save the choice in `srcly.toml` at the Git root:
 
 ```bash
 uvx srcly rules

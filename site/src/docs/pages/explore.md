@@ -1,8 +1,8 @@
 # Explore a codebase
 
-Use Srcly's linked views to move from a broad signal to the source behind it. This guide helps you choose a view, inspect its evidence, and decide whether the result needs follow-up.
+Use srcly's linked views to move from a broad signal to the source behind it. This guide helps you choose a view, inspect its evidence, and decide whether the result needs follow-up.
 
-<figure><a href="/srcly/screenshots/treemap.jpg" target="_blank" rel="noreferrer"><img src="/srcly/screenshots/treemap.jpg" alt="Srcly's treemap view of a scanned repository" width="1440" height="900" loading="lazy" /></a><figcaption>Treemap view of a repository in Srcly. Area represents LOC; color follows the selected metric.</figcaption></figure>
+<figure><a href="/srcly/screenshots/treemap.jpg" target="_blank" rel="noreferrer"><img src="/srcly/screenshots/treemap.jpg" alt="srcly's treemap view of a scanned repository" width="1440" height="900" loading="lazy" /></a><figcaption>Treemap view of a repository in srcly. Area represents LOC; color follows the selected metric.</figcaption></figure>
 
 ## Choose the view for your question
 
@@ -38,7 +38,7 @@ Open a row to focus the corresponding source. Check the metric definition and co
 
 The 2×2 view places files, functions, or supported components on two metric axes. Presets include activity, blast radius, component weight, comment noise, and findings. Choose the preset and cohort, then read the axis labels. Drag the cut-offs to explore how different thresholds change quadrant membership. Select a group or point to inspect its members.
 
-<figure><a href="/srcly/screenshots/quadrant.jpg" target="_blank" rel="noreferrer"><img src="/srcly/screenshots/quadrant.jpg" alt="Activity 2×2 for Srcly's own repository, with the Hot mess quadrant selected" width="1440" height="900" loading="lazy" /></a><figcaption>Activity 2×2 of Srcly's own repository: maximum complexity against commits. The selected Hot mess group lists files beyond both cut-offs.</figcaption></figure>
+<figure><a href="/srcly/screenshots/quadrant.jpg" target="_blank" rel="noreferrer"><img src="/srcly/screenshots/quadrant.jpg" alt="Activity 2×2 for srcly's own repository, with the Hot mess quadrant selected" width="1440" height="900" loading="lazy" /></a><figcaption>Activity 2×2 of srcly's own repository: maximum complexity against commits. The selected Hot mess group lists files beyond both cut-offs.</figcaption></figure>
 
 The cut-offs help you ask a question; they are not universal risk boundaries. A preset can omit unavailable points or show that it has no usable data. Read the selected metrics, cohort, and cut-offs before comparing groups. A point's position is not an overall quality grade.
 

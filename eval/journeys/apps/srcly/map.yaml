@@ -2,7 +2,7 @@
 # docs/journeys/srcly-ui.yaml at 197bb4c4, with their odds unchanged. The other four scenarios are written from the
 # client code, before the app was opened. The scanned repo is a small shop written by cases.ts.
 map: srcly
-title: Srcly on a small shop repo
+title: srcly on a small shop repo
 modalities: [click]
 groups:
   start: Before a scan

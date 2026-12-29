@@ -287,7 +287,7 @@ export default function CompareApp() {
       <header class="plc-topbar flex items-center gap-4 border-b px-4">
         <h1 class="flex shrink-0 items-center gap-2 text-[15px] font-semibold tracking-[-0.01em] text-[var(--plc-primary)]">
           <img src="/favicon.svg" alt="" class="h-5 w-5" />
-          Srcly
+          srcly
           <span class="font-normal text-[var(--plc-on-subtle)]">compare</span>
         </h1>
         <ComparePicker

@@ -1,6 +1,6 @@
 # User flow maps in srcly: how surfaces relate to capabilities
 
-**Recommendation:** keep surfaces as their own nodes (option a). A surface names the capability IDs and files it touches and claims no LOC. Srcly reads maps from `docs/journeys/*.yaml`, finds map-shaped YAML anywhere else under `docs/`, opens any other `.yaml` in the repo by path, and shows them in a **Journeys** view. Borrow one thing from guides (option c): a surface's `capability:` resolves against the capability map like a guide reference does, so a typo or a removed capability is named, and a repo without a capability map still loads the map.
+**Recommendation:** keep surfaces as their own nodes (option a). A surface names the capability IDs and files it touches and claims no LOC. srcly reads maps from `docs/journeys/*.yaml`, finds map-shaped YAML anywhere else under `docs/`, opens any other `.yaml` in the repo by path, and shows them in a **Journeys** view. Borrow one thing from guides (option c): a surface's `capability:` resolves against the capability map like a guide reference does, so a typo or a removed capability is named, and a repo without a capability map still loads the map.
 
 ## The decision
 

@@ -1,5 +1,5 @@
 ---
-title: "Srcly UX review follow-through: evidence and review continuity"
+title: "srcly UX review follow-through: evidence and review continuity"
 slug: "srcly-ux-review"
 phase: shape
 status: current

@@ -1,6 +1,6 @@
 // Browser smoke for the Capabilities view: a repo with docs/capabilities/*.yaml opens on its
 // capability treemap, a capability with no linked test is marked, a click shows its promise and
-// files, and a repo with no map keeps normal Srcly (no Capabilities switch).
+// files, and a repo with no map keeps normal srcly (no Capabilities switch).
 import { expect, test, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";

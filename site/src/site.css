@@ -2,7 +2,7 @@
 @import '@fontsource/ibm-plex-mono';
 @import '@fontsource/ibm-plex-mono/600.css';
 
-/* Tokens. Light follows Srcly's app (DESIGN.md, Precision Light Console); dark is ink. Metric color follows the calm plan: a warm field, red and yellow only where a value is worth a look. */
+/* Tokens. Light follows srcly's app (DESIGN.md, Precision Light Console); dark is ink. Metric color follows the calm plan: a warm field, red and yellow only where a value is worth a look. */
 :root {
   color-scheme: light dark;
   --canvas: #f4f6f9;

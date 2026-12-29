@@ -2,7 +2,7 @@
 
 Data flow traces how values move through supported source code. Use it to investigate where a request is handled, what a function does with an input, or where a value is written or returned. It is separate from the TypeScript and TSX import dependency graph.
 
-<figure><a href="/srcly/screenshots/data-flow.jpg" target="_blank" rel="noreferrer"><img src="/srcly/screenshots/data-flow.jpg" alt="Partial route trace for /notes/[id] in Srcly's included symbol-graph example" width="1440" height="900" loading="lazy" /></a><figcaption>The <code>/notes/[id]</code> route trace in the included symbol-graph example is anchored at <code>NotePage</code>. It is partial: one callback handoff has no call sites to pair its values. Inspect the unproven handoff before relying on the path.</figcaption></figure>
+<figure><a href="/srcly/screenshots/data-flow.jpg" target="_blank" rel="noreferrer"><img src="/srcly/screenshots/data-flow.jpg" alt="Partial route trace for /notes/[id] in srcly's included symbol-graph example" width="1440" height="900" loading="lazy" /></a><figcaption>The <code>/notes/[id]</code> route trace in the included symbol-graph example is anchored at <code>NotePage</code>. It is partial: one callback handoff has no call sites to pair its values. Inspect the unproven handoff before relying on the path.</figcaption></figure>
 
 ## Open a trace
 
@@ -12,7 +12,7 @@ Data flow traces how values move through supported source code. Use it to invest
 4. Select a graph item to inspect its source location and modeled relations.
 5. Read the outcome and any assumptions, stops, or unavailable reason.
 
-Depending on the anchor and language, Srcly can show a route, value-flow trace, or function effects. A route graph may show where a route's values move; an anchor graph starts from a selected symbol. The exact view depends on available code facts and supported language constructs.
+Depending on the anchor and language, srcly can show a route, value-flow trace, or function effects. A route graph may show where a route's values move; an anchor graph starts from a selected symbol. The exact view depends on available code facts and supported language constructs.
 
 ## Data-flow reports and findings
 
@@ -36,7 +36,7 @@ The bundled engine requires Node.js 18 or newer on `PATH`. Set `SRCLY_NODE` to c
 
 Python analysis has a different feature set from TypeScript. Python routes can open their handler in anchor mode; the TypeScript route graph does not apply to Python. Without project type configuration, some guarantees about null values are unavailable. Unsupported constructs and incomplete evidence can stop a trace early.
 
-If Node or the engine is unavailable, Srcly names the reason and leaves the rest of the scan available. An unavailable trace is not an empty proof. See [Configuration](../configuration/) for selecting Node and [Get started](../get-started/) for the base scan.
+If Node or the engine is unavailable, srcly names the reason and leaves the rest of the scan available. An unavailable trace is not an empty proof. See [Configuration](../configuration/) for selecting Node and [Get started](../get-started/) for the base scan.
 
 ## Read outcomes honestly
 
@@ -52,7 +52,7 @@ Trace outcomes distinguish different evidence states. The app may show no status
 | Stopped at budget | The app names the budget limit. The trace stopped before covering the full requested slice. |
 | Not analyzed | The app says “Data flow N/A” and gives a reason such as Node.js not found or a timeout. Do not treat it as zero edges. |
 
-The engine's graph is not a whole-program proof. It models selected language constructs and libraries. An empty graph, a missing edge, or a partial path does not prove that a value cannot flow. Check assumptions and source locations, then verify important conclusions in code and tests. See [Design decisions](../design/) for how Srcly keeps modeled data flow separate from imports.
+The engine's graph is not a whole-program proof. It models selected language constructs and libraries. An empty graph, a missing edge, or a partial path does not prove that a value cannot flow. Check assumptions and source locations, then verify important conclusions in code and tests. See [Design decisions](../design/) for how srcly keeps modeled data flow separate from imports.
 
 ## A review sequence
 

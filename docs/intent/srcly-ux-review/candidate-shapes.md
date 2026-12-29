@@ -1,5 +1,5 @@
 ---
-title: "Srcly UX review — candidate shapes"
+title: "srcly UX review — candidate shapes"
 slug: "srcly-ux-review"
 phase: intent
 status: candidate
@@ -11,7 +11,7 @@ last_updated: "2026-11-22"
 These are starting shapes, not implementation authorization. Fix existing trust breaks before adding interpretation.
 
 ```text
-Srcly UX review
+srcly UX review
 ├── Trust floor
 │   ├── Caller-owned effects and truthful uncertainty
 │   ├── Shared repository inventory (#440) and supported React demand parity (#441)

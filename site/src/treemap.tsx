@@ -131,7 +131,7 @@ export function layout(width: number, height: number, maxDepth: number, from = '
 }
 
 /**
- * A real treemap of Srcly's own source: area is LOC, red and yellow mark the units worth a look for the chosen metric, gray is N/A.
+ * A real treemap of srcly's own source: area is LOC, red and yellow mark the units worth a look for the chosen metric, gray is N/A.
  * Static HTML that the browser can recolor; `onHover` reports the tile under the pointer.
  */
 export function SourceTreemap(props: { width: number; height: number; depth: number; root?: string; class?: string; metric?: () => MapMetric; onHover?: (tile: Tile | undefined) => void }) {

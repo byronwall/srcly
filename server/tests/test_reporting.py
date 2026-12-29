@@ -199,7 +199,7 @@ def test_cli_scan_subcommand_writes_tree_json(
     main(["scan", str(root), "--out", str(out_path)])
 
     captured = capsys.readouterr()
-    assert "Wrote Srcly tree JSON" in captured.out
+    assert "Wrote srcly tree JSON" in captured.out
     payload = json.loads(out_path.read_text(encoding="utf-8"))
     assert payload["path"] == str(root)
 
@@ -242,7 +242,7 @@ def test_cli_report_subcommand_writes_report_artifacts(
 
     captured = capsys.readouterr()
     assert "Read first:" in captured.out
-    assert "Wrote Srcly report artifacts" not in captured.out
+    assert "Wrote srcly report artifacts" not in captured.out
     assert scan_kwargs["verbose"] is False
     assert (out_dir / "report.md").exists()
     assert (out_dir / "findings.json").exists()
@@ -270,7 +270,7 @@ def test_cli_report_verbose_prints_artifact_list(
     main(["report", str(root), "--out", str(out_dir), "--verbose"])
 
     captured = capsys.readouterr()
-    assert "Wrote Srcly report artifacts" in captured.out
+    assert "Wrote srcly report artifacts" in captured.out
     assert "Read first:" not in captured.out
     assert scan_kwargs["verbose"] is True
     assert (out_dir / "findings.top.json").exists()

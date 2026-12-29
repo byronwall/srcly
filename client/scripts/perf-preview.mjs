@@ -118,7 +118,7 @@ for (let g = 1; g <= groups; g++) {
           });
         }
       } else {
-        files.set(filePath, `# ${module.name} guide\n\nThis deterministic Markdown file is part of the Srcly performance fixture.\n\nIt gives the source viewer a real document alongside the generated TypeScript files.\n`);
+        files.set(filePath, `# ${module.name} guide\n\nThis deterministic Markdown file is part of the srcly performance fixture.\n\nIt gives the source viewer a real document alongside the generated TypeScript files.\n`);
       }
       module.children.push(fileNode);
       addChild(modulePath, { name, path: filePath, type: "file" });
@@ -216,6 +216,6 @@ const server = http.createServer((req, res) => {
 });
 
 server.listen(port, "127.0.0.1", () => {
-  console.log(`Srcly fixture at http://127.0.0.1:${port} (${nodeCount.toLocaleString()} nodes, ${fileCount.toLocaleString()} files)`);
+  console.log(`srcly fixture at http://127.0.0.1:${port} (${nodeCount.toLocaleString()} nodes, ${fileCount.toLocaleString()} files)`);
   console.log(`Serving ${dist}`);
 });

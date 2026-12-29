@@ -1,10 +1,10 @@
-# Srcly: distinctive code quality signals and explorer research
+# srcly: distinctive code quality signals and explorer research
 
 https://github.com/byronwall/srcly
 
 ## Mission
 
-Review Srcly's full metric portfolio and survey the code quality tool field. Recommend the smallest strong set of complementary signals and exploration workflows that maximizes useful, UNIQUE information per metric. Support a later Software Design Sleuth initiative plan, not application implementation. Be ambitious about insight and disciplined about cost and redundancy.
+Review srcly's full metric portfolio and survey the code quality tool field. Recommend the smallest strong set of complementary signals and exploration workflows that maximizes useful, UNIQUE information per metric. Support a later Software Design Sleuth initiative plan, not application implementation. Be ambitious about insight and disciplined about cost and redundancy.
 
 Baseline: commit `83dcbf40879ca06ab07cdfcf365b5c0ccb7608a4`. Codex integration branch: `codex/metrics-research`. The attached selected-source snapshot comes from that commit. Local research documents are separate additions. The packet is authoritative for baseline code when GitHub indexing is stale. It is not a runnable checkout.
 
@@ -14,8 +14,8 @@ Byron's goal: the best code quality explorer, with metrics that reveal different
 
 1. What does EVERY existing metric actually measure? Trace computation, node propagation, aggregation, ranking, and display. Which are correct, misleading, redundant, framework-specific, descriptive only, or valuable quality signals? Give each a keep/change/demote/remove/investigate disposition. Cover fields absent from selectors and distinguish operational metadata from quality metrics.
 2. Which additional signals provide distinct actionable information after existing signals and code size are accounted for? Compare against a broad, current tool survey. Recommend a compact default portfolio, optional diagnostic metrics, and deferred candidates.
-3. How should Srcly establish incremental information empirically? Define a feasible multi-repository, multi-language evaluation with stratification by node scope, language, size, generated/test code, and missing support. Consider Spearman/rank overlap, residual information after size adjustment, collinearity, nonlinear relationships, and complementary failure cases. Correlation alone must not disqualify a useful metric. Separate conceptual overlap, measured correlation, and unique decision value. Do not fabricate measured correlations or predictive validity.
-4. How do leading tools PRESENT and explain these signals? Study actual workflows, drilldown, treemaps, hotspots, trends, scatterplots, source evidence, dependency graphs, finding triage, and combined scoring. Recommend useful exploration interactions, honest uncertainty, and missing-data handling for Srcly's UI and headless reports.
+3. How should srcly establish incremental information empirically? Define a feasible multi-repository, multi-language evaluation with stratification by node scope, language, size, generated/test code, and missing support. Consider Spearman/rank overlap, residual information after size adjustment, collinearity, nonlinear relationships, and complementary failure cases. Correlation alone must not disqualify a useful metric. Separate conceptual overlap, measured correlation, and unique decision value. Do not fabricate measured correlations or predictive validity.
+4. How do leading tools PRESENT and explain these signals? Study actual workflows, drilldown, treemaps, hotspots, trends, scatterplots, source evidence, dependency graphs, finding triage, and combined scoring. Recommend useful exploration interactions, honest uncertainty, and missing-data handling for srcly's UI and headless reports.
 5. What staged, repo-grounded initiatives should Codex shape from the findings? Separate semantic correctness, portfolio selection/evaluation, and new data sources or UX when justified. Propose a first proof, rejection rule, cost, dependencies, and cut line for each. Codex will own final skill artifacts.
 
 ## Access and stop gates

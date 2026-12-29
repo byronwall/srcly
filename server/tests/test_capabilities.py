@@ -120,7 +120,7 @@ def test_clean_map_passes_and_loc_adds_up(repo):
     loc = r["loc"]
     assert loc["invariant_holds"]
     nodes = {n["id"]: n for n in r["nodes"]}
-    group = 13  # non-blank lines of group.ts in Srcly's scan
+    group = 13  # non-blank lines of group.ts in srcly's scan
     board = 3
     # group.ts has two claimants, so each gets half; legacy.ts is existing unclaimed code.
     assert nodes["board"]["loc"]["total"] == pytest.approx(board + group / 2, abs=1)

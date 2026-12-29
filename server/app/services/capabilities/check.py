@@ -22,7 +22,7 @@ Rules (see ``docs/capabilities.md``):
 - ``not-code`` / ``not-a-test`` (warning): a code role names a file that is not code, or ``tests``
   names a file that is not a test.
 
-Sizing: each eligible code file (in Srcly's scan, file class ``code``) gives ``LOC / k`` to each of
+Sizing: each eligible code file (in srcly's scan, file class ``code``) gives ``LOC / k`` to each of
 its ``k`` direct claimants ("allocated LOC"); tests and docs add no area. A parent's total is its own
 allocation plus its children's. The roots' totals plus Unclaimed equal the eligible LOC, and the
 check asserts it. Summed complexity, functions and files are allocated the same way (``MEASURES``).
@@ -271,14 +271,14 @@ def _area_texts(tree: Tree) -> Dict[str, str]:
     return {p: text for p in sorted(tree.files) if is_area_file(p) and (text := tree.read(p)) is not None}
 
 
-# What a capability box can be sized by. Each is a per-file count from Srcly's scan, allocated the
+# What a capability box can be sized by. Each is a per-file count from srcly's scan, allocated the
 # same way: a file gives ``value / k`` to each of its ``k`` claimants, so every measure adds up.
 MEASURES = ("loc", "complexity", "functions", "files")
 Sizes = Dict[str, Dict[str, Optional[int]]]  # path → measure → value; None: the scan did not measure it
 
 
 def eligible_sizes(root: Path, verbose: bool = False) -> Sizes:
-    """Repo-relative path → its measures, for every file in Srcly's scan whose file class is ``code``."""
+    """Repo-relative path → its measures, for every file in srcly's scan whose file class is ``code``."""
     from app.services import cache
     from app.services.reporting import load_or_scan
 

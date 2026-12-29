@@ -69,7 +69,7 @@ def _srcly_executable(argv0: str) -> tuple[str, str]:
     if resolved:
         # Tools like uv run add srcly to the server's PATH only for that process.
         return shlex.quote(resolved), f"This path starts the same srcly ({version}) that served this tab."
-    return "srcly", f"Srcly {version}."
+    return "srcly", f"srcly {version}."
 
 
 def restart_command(port: Optional[int] = None) -> Dict[str, Any]:

@@ -2,7 +2,7 @@
 # jobs walked through it. Files are the client files behind each surface, so `srcly journeys check` flags
 # this map when one of them changes. The loop: docs/journeys/README.md.
 map: srcly-ui
-title: Srcly app surfaces
+title: srcly app surfaces
 subtitle: Every screen of the srcly app and the clicks between them
 modalities: [click, proposed]
 groups:

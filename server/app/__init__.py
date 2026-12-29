@@ -1,5 +1,5 @@
 """
-Srcly FastAPI application package.
+srcly FastAPI application package.
 
 This file marks the `app` directory as a Python package so that the
 `app.cli:main` console script entry point works correctly when the

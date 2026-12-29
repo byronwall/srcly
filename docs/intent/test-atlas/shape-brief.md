@@ -29,7 +29,7 @@ Suggested data: stable claim ID; source revision/path/line/test name; execution 
 
 ## Study basis
 
-- [Srcly pinned source](https://github.com/byronwall/srcly/tree/dd1885ce6a93974f149d4aef33d6fef867b5e99f): Changes/revision evidence and Data Flow/availability, plus support lanes.
+- [srcly pinned source](https://github.com/byronwall/srcly/tree/dd1885ce6a93974f149d4aef33d6fef867b5e99f): Changes/revision evidence and Data Flow/availability, plus support lanes.
 - [Draftably pinned source](https://github.com/byronwall/draftably/tree/04650908b0f17fa4b9bc09a46e268b96577507b4): theme/host, translation, and packaged consumption as transfer slices.
 - [Manual trial](pilot/README.md): 29 witnessed checks, four views, two controls, 11 author walkthrough prompts. No measured user comprehension speed.
 

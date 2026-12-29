@@ -18,11 +18,11 @@ Common measurements include:
 | Comment noise | Selected comment patterns | Check the flagged lines; this heuristic is not a style verdict. |
 | Git activity | Commit count and churn in a selected history window | Add history to code structure when repository history is available. |
 
-Other metrics include file size, imports, exports, TODOs, type signals, and language-specific measures. The [reference table](/srcly/#reference) lists every metric with its rollup, languages, and definition, straight from Srcly's metric catalog. Detail metrics can provide context without being ranked as risk. See [Findings](../findings/) for checker results, which are separate evidence.
+Other metrics include file size, imports, exports, TODOs, type signals, and language-specific measures. The [reference table](/srcly/#reference) lists every metric with its rollup, languages, and definition, straight from srcly's metric catalog. Detail metrics can provide context without being ranked as risk. See [Findings](../findings/) for checker results, which are separate evidence.
 
 ## Example: a maximum with a witness
 
-Suppose three functions in a folder have CCN values 2, 4, and 8. The folder's complexity is 8 because the rule is maximum, not sum. Srcly names the function with CCN 8 as the witness. The value means “this is the most complex measured function in the folder”; it does not mean the folder has total complexity 8 or that the function is defective.
+Suppose three functions in a folder have CCN values 2, 4, and 8. The folder's complexity is 8 because the rule is maximum, not sum. srcly names the function with CCN 8 as the witness. The value means “this is the most complex measured function in the folder”; it does not mean the folder has total complexity 8 or that the function is defective.
 
 This example is illustrative. Use the displayed witness and metric definition for your actual scan. The witness gives you a source location to inspect. If the file or folder has no measured function for a metric, the result may be N/A instead of a numeric value.
 
@@ -30,7 +30,7 @@ This example is illustrative. Use the displayed witness and metric definition fo
 
 A measured zero is evidence that the metric applies and its measured value is zero. N/A means the metric does not apply, its analyzer did not measure it, or required data was unavailable. For example, component metrics do not apply to a file with no detected component. Git activity can be unavailable without suitable Git history. A checker metric can be unavailable when a required tool is missing or fails.
 
-Srcly preserves this difference in the UI, reports, and comparisons. If a value is N/A, look for its reason. Do not turn it into zero when ranking or comparing. If the metric is important to your review, use [Configuration](../configuration/) to address supported setup gaps or accept that the scan cannot answer that question.
+srcly preserves this difference in the UI, reports, and comparisons. If a value is N/A, look for its reason. Do not turn it into zero when ranking or comparing. If the metric is important to your review, use [Configuration](../configuration/) to address supported setup gaps or accept that the scan cannot answer that question.
 
 ## Interpret comparisons carefully
 

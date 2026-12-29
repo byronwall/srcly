@@ -1,16 +1,16 @@
 ---
-title: "Srcly UX review follow-through"
+title: "srcly UX review follow-through"
 slug: "srcly-ux-review"
 phase: intent
 status: current
 last_updated: "2026-11-23"
 ---
 
-# Srcly UX review follow-through
+# srcly UX review follow-through
 
 ## My read
 
-A developer can ask a focused question about a repository or a change, reach source-backed evidence, and tell what the evidence does and does not establish. The UX review found that Srcly is especially useful when the graph assembles evidence that would otherwise take several manual searches. Preserve that advantage; don't add another way to make a hairball.
+A developer can ask a focused question about a repository or a change, reach source-backed evidence, and tell what the evidence does and does not establish. The UX review found that srcly is especially useful when the graph assembles evidence that would otherwise take several manual searches. Preserve that advantage; don't add another way to make a hairball.
 
 ## What matters most
 

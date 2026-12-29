@@ -1,4 +1,4 @@
-"""Build and benchmark four Srcly navigation maps from a checkout."""
+"""Build and benchmark four srcly navigation maps from a checkout."""
 import collections as co
 import hashlib as hs
 import json

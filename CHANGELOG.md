@@ -563,7 +563,7 @@
 
 ### Features
 
-* **capabilities:** capability treemap view in Srcly ([#503](https://github.com/byronwall/srcly/issues/503)) ([2432577](https://github.com/byronwall/srcly/commit/24325776b7fbabc6e6e84a2f70fa57faaad0f45e))
+* **capabilities:** capability treemap view in srcly ([#503](https://github.com/byronwall/srcly/issues/503)) ([2432577](https://github.com/byronwall/srcly/commit/24325776b7fbabc6e6e84a2f70fa57faaad0f45e))
 * **capabilities:** check and size docs/capabilities area files ([#502](https://github.com/byronwall/srcly/issues/502)) ([0c8db8b](https://github.com/byronwall/srcly/commit/0c8db8b5033560452214be7e87423abb775ddccc))
 * **capabilities:** Color by Changes shows how much of each capability changed since main ([#508](https://github.com/byronwall/srcly/issues/508)) ([7039368](https://github.com/byronwall/srcly/commit/7039368ada1014213217b10f526f4bd6a98a60b1))
 * **capabilities:** one breadcrumb, drill into files, grouped file lists and test outlines ([#507](https://github.com/byronwall/srcly/issues/507)) ([e623b8f](https://github.com/byronwall/srcly/commit/e623b8f171a0efa23e8e9d0065739507d76a21e8))
@@ -583,7 +583,7 @@
 ### Documentation
 
 * retire the checker-bound symbol index plan ([#496](https://github.com/byronwall/srcly/issues/496)) ([77dc8cf](https://github.com/byronwall/srcly/commit/77dc8cfb6bb26f5190ea7204a3b663216a963306))
-* shape the Srcly capability atlas ([dd1885c](https://github.com/byronwall/srcly/commit/dd1885ce6a93974f149d4aef33d6fef867b5e99f))
+* shape the srcly capability atlas ([dd1885c](https://github.com/byronwall/srcly/commit/dd1885ce6a93974f149d4aef33d6fef867b5e99f))
 
 ## [1.14.0](https://github.com/byronwall/srcly/compare/v1.13.0...v1.14.0) (2026-11-28)
 
@@ -636,7 +636,7 @@
 * **flow:** name a field's producer on the trace question ([#474](https://github.com/byronwall/srcly/issues/474)) ([acad344](https://github.com/byronwall/srcly/commit/acad344f3de9e9c66940b44b321f6470be7a98d3))
 * **flow:** show producer candidates with caveats instead of a proven claim ([#475](https://github.com/byronwall/srcly/issues/475)) ([d4c6129](https://github.com/byronwall/srcly/commit/d4c6129785909a0ff9a098c40e1060666d4f74d2))
 * **server:** Change Lens engine, API and srcly changes ([#408](https://github.com/byronwall/srcly/issues/408)) ([0db5cec](https://github.com/byronwall/srcly/commit/0db5cec91a59c495123b7cc71979c77c43156d1a))
-* **site:** redesign the landing page around Srcly's own treemap ([#391](https://github.com/byronwall/srcly/issues/391)) ([744216f](https://github.com/byronwall/srcly/commit/744216f71fcbde58a419730ac3973a71f4ad776a))
+* **site:** redesign the landing page around srcly's own treemap ([#391](https://github.com/byronwall/srcly/issues/391)) ([744216f](https://github.com/byronwall/srcly/commit/744216f71fcbde58a419730ac3973a71f4ad776a))
 * **site:** search, an interactive hero and agent files ([#392](https://github.com/byronwall/srcly/issues/392)) ([c5f1434](https://github.com/byronwall/srcly/commit/c5f1434a2c5a3a0d871116465338bab94b71b4ec))
 * srcly report --dataflow, data-flow metrics and code-viewer marks ([#399](https://github.com/byronwall/srcly/issues/399)) ([f0d3384](https://github.com/byronwall/srcly/commit/f0d3384fff865016b82225e5be2c6d7e979e0812))
 
@@ -671,7 +671,7 @@
 ### Documentation
 
 * **agents:** add a library intake rule for the data-flow engine ([#428](https://github.com/byronwall/srcly/issues/428)) ([7bf5957](https://github.com/byronwall/srcly/commit/7bf59573890f4a6d343f8d61da7407f9ac879497))
-* capture initial intent from the Srcly UX review ([#447](https://github.com/byronwall/srcly/issues/447)) ([283d8bd](https://github.com/byronwall/srcly/commit/283d8bd9874411ac7a4ca6b5b0c81e22e10efec9))
+* capture initial intent from the srcly UX review ([#447](https://github.com/byronwall/srcly/issues/447)) ([283d8bd](https://github.com/byronwall/srcly/commit/283d8bd9874411ac7a4ca6b5b0c81e22e10efec9))
 * data-flow reports in the skill, site and code map ([#400](https://github.com/byronwall/srcly/issues/400)) ([e17633f](https://github.com/byronwall/srcly/commit/e17633fba9a88c940977074bdb0bb0dcdd9446fe))
 * **dataflow:** retire the library models intent plan ([#439](https://github.com/byronwall/srcly/issues/439)) ([a4d2a8e](https://github.com/byronwall/srcly/commit/a4d2a8e04b4b4f1a346695c3daa56240e6a57716))
 * **dataflow:** retire the robustness and JS/React/Solid intent plans ([#464](https://github.com/byronwall/srcly/issues/464)) ([7399bbe](https://github.com/byronwall/srcly/commit/7399bbef77e61dee760973bcd5641eb5a4c52f3f))

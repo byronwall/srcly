@@ -10,7 +10,7 @@ test("every guide has readable static HTML and valid local links", async ({ brow
   for (const slug of guides) {
     const response = await page.goto(`http://127.0.0.1:18588/srcly/docs/${slug}/`);
     expect(response?.status()).toBe(200);
-    await expect(page.locator(".markdown")).toContainText("Srcly");
+    await expect(page.locator(".markdown")).toContainText("srcly");
     await expect(page.locator(".markdown h2").first()).toBeVisible();
     expect(await page.locator('link[rel="canonical"]').getAttribute("href")).toBe(`https://byronwall.github.io/srcly/docs/${slug === "overview" ? "" : `${slug}/`}`);
     for (const image of await page.locator(".markdown img").all()) {
@@ -80,7 +80,7 @@ test("site search, the hero metric switch and the agent files work", async ({ pa
   for (const path of ["llms.txt", "llms-full.txt", "metrics.md", "docs/cli/index.md", "docs/index.md"]) {
     const response = await request.get(path);
     expect(response.status(), path).toBe(200);
-    expect(await response.text(), path).toContain("Srcly");
+    expect(await response.text(), path).toContain("srcly");
   }
   const index = await (await request.get("llms.txt")).text();
   for (const link of index.match(/https:\/\/byronwall\.github\.io\/srcly\/[^)\s]+/g) ?? []) {

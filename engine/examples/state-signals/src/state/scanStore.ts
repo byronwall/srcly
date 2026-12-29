@@ -1,6 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- kept as the original file has it */
 import { createSignal } from "solid-js";
-// Srcly client/src/state/scanStore.ts at 11254fc1 (TASK-0102): Rule B, activityLoading STUCK (not reset by start).
+// srcly client/src/state/scanStore.ts at 11254fc1 (TASK-0102): Rule B, activityLoading STUCK (not reset by start).
 import {
   cancelScan,
   emptySnapshot,

@@ -5,7 +5,7 @@ Related audit: `docs/design-audits/2026-05-03-srcly-design-audit.md`
 
 ## Purpose
 
-This pass addressed the largest mismatch from the design audit: the app was visually anchored in a dark IDE-style interface while `DESIGN.md` defines Srcly as a compact, data-heavy, light-mode professional console.
+This pass addressed the largest mismatch from the design audit: the app was visually anchored in a dark IDE-style interface while `DESIGN.md` defines srcly as a compact, data-heavy, light-mode professional console.
 
 The goal was not to finish every screen. The goal was to move the primary product frame and reusable UI primitives onto a light token foundation so later work can proceed from the right baseline.
 
@@ -31,7 +31,7 @@ Updated `client/src/App.tsx` to use the light shell foundation:
 
 - Root app shell moved from dark `#121212` styling to `plc-app-shell`.
 - Top bar moved to the white 48px `plc-topbar` treatment.
-- The Srcly title and status copy now use design-system text tokens.
+- The srcly title and status copy now use design-system text tokens.
 - Empty, loading, error, and initial analysis-choice states now render as light console surfaces with bordered panels and compact typography.
 - The split-pane drag handle now uses border/accent tokens instead of dark gray/blue literals.
 

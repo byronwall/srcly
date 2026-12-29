@@ -160,7 +160,7 @@ export function ConnectionStatus() {
               <X size={14} aria-hidden="true" />
             </button>
             <Show when={kind() === "lost"}>
-              <h2 class="cx-title cx-title-lost">The Srcly server stopped answering</h2>
+              <h2 class="cx-title cx-title-lost">The srcly server stopped answering</h2>
               <p>
                 <Show
                   when={liveness()?.state === "no-answer"}
@@ -233,7 +233,7 @@ export function PendingView(props: { what: string; match: RegExp; resumes?: bool
       </p>
       <Show
         when={mine().length}
-        fallback={<p class="cx-muted">{phase() === "lost" ? "The Srcly server stopped answering; this loads when it's back." : `Loading the ${props.what} view…`}</p>}
+        fallback={<p class="cx-muted">{phase() === "lost" ? "The srcly server stopped answering; this loads when it's back." : `Loading the ${props.what} view…`}</p>}
       >
         <ul class="cx-list">
           <For each={mine()}>
@@ -295,12 +295,12 @@ function RecoverNotice(props: { name: string; err: unknown; reset: () => void; o
   );
   const message = (): JSX.Element => {
     if (network() && phase() !== "online")
-      return <>Couldn't load {props.name}: the Srcly server isn't answering. It loads by itself when the server is back.</>;
+      return <>Couldn't load {props.name}: the srcly server isn't answering. It loads by itself when the server is back.</>;
     if (stale())
-      return <>Srcly was updated since this tab opened, so this tab's copy of {props.name} is gone. Reload to get the new one; the address keeps your place.</>;
+      return <>srcly was updated since this tab opened, so this tab's copy of {props.name} is gone. Reload to get the new one; the address keeps your place.</>;
     if (stuck())
       return <>Couldn't load {props.name}: the server is answering, but this tab can't load the code for it again. Reload to get it; the address keeps your place.</>;
-    if (network() === null) return <>Couldn't load {props.name}. Checking whether the Srcly server is answering…</>;
+    if (network() === null) return <>Couldn't load {props.name}. Checking whether the srcly server is answering…</>;
     return <>Couldn't load {props.name}: {props.err instanceof Error ? props.err.message : String(props.err)}</>;
   };
   const actions = () => (

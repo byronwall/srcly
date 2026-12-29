@@ -1,7 +1,7 @@
 {
   "schema_version": "0.5.0",
   "initiative": {
-    "title": "Srcly UX review follow-through",
+    "title": "srcly UX review follow-through",
     "slug": "srcly-ux-review",
     "scale": "program",
     "current_phase": "shape",
@@ -43,7 +43,7 @@
     {
       "id": "study",
       "type": "doc",
-      "location": "November 22 Srcly UX evaluation package (private; repository-safe synthesis in study-crosswalk.md)",
+      "location": "November 22 srcly UX evaluation package (private; repository-safe synthesis in study-crosswalk.md)",
       "anchor": "S01–S20, UX-001–UX-018, R01–R10.",
       "authority": "research"
     },
@@ -71,7 +71,7 @@
     {
       "id": "retest-qa",
       "type": "qa",
-      "location": "November 23 pinned Srcly follow-up bundle (private; synthesis in shape-brief.md)",
+      "location": "November 23 pinned srcly follow-up bundle (private; synthesis in shape-brief.md)",
       "anchor": "S02/S09/S12/S15/S18, C01–C04, F01–F03; pinned clean source build at 2e0bce2.",
       "authority": "research"
     }

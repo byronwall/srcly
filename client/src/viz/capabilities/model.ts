@@ -975,14 +975,14 @@ export const RECIPE_URL = "https://github.com/byronwall/srcly/blob/main/skills/s
 
 /** The prompt that asks a fresh agent to draft the first capability map of the repo at `root` (#873). */
 export function draftPrompt(root: string, loc?: CapMap["loc"]): string {
-  const size = loc ? ` Srcly counts ${loc.eligible.toLocaleString("en-US")} LOC of code to map in ${loc.eligible_files.toLocaleString("en-US")} ${loc.eligible_files === 1 ? "file" : "files"}.` : "";
+  const size = loc ? ` srcly counts ${loc.eligible.toLocaleString("en-US")} LOC of code to map in ${loc.eligible_files.toLocaleString("en-US")} ${loc.eligible_files === 1 ? "file" : "files"}.` : "";
   return [
     `Draft the first capability map for the repository at ${root}. Work in that folder.${size}`,
     "",
     "A capability map names what the product does and points each promise at its code and tests. It lives in docs/capabilities/*.yaml.",
     `Follow the drafting recipe step by step: ${RECIPE_URL} (section "Draft a first map"). The schema and rules: ${SCHEMA_URL}`,
     "",
-    "- Gather Srcly's facts first (uvx srcly report, explain and refs, as the recipe shows), then read the README, docs, routes and test names.",
+    "- Gather srcly's facts first (uvx srcly report, explain and refs, as the recipe shows), then read the README, docs, routes and test names.",
     "- Write promises as observable behavior in the user's words. Point each node at real code and the tests that prove it; do not invent a capability to claim a file.",
     "- Validate with: uvx srcly capabilities check . --no-base",
     "- Fix every error. The check prints PASS with warnings, so name each remaining warning with a reason.",

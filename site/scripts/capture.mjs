@@ -1,4 +1,4 @@
-// Captures the site's screenshots and data from a real Srcly run on Srcly's own source.
+// Captures the site's screenshots and data from a real srcly run on srcly's own source.
 //
 //   cd site && node scripts/capture.mjs [name,name… | data] [--ref <git ref>]   (data: no screenshots)
 //
@@ -39,7 +39,10 @@ const fixture = join(clone, "engine/examples/symbol-graph");
 const env = { ...process.env, SRCLY_CACHE_DIR: join(root, "cache"), SRCLY_ENGINE_DEV: "1" };
 execFileSync("git", ["clone", "-q", repo, clone]);
 const commit = execFileSync("git", ["-C", repo, "rev-parse", ref], { encoding: "utf8" }).trim();
-execFileSync("git", ["-C", clone, "checkout", "-q", "--detach", commit]);
+// `main` at the captured commit, here and as the remote's default, so the Changes shot does not name this checkout's branch.
+execFileSync("git", ["-C", clone, "checkout", "-q", "--no-track", "-B", "main", commit]);
+execFileSync("git", ["-C", clone, "update-ref", "refs/remotes/origin/main", commit]);
+execFileSync("git", ["-C", clone, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"]);
 const sha = execFileSync("git", ["-C", clone, "rev-parse", "--short=8", "HEAD"], { encoding: "utf8" }).trim();
 const date = execFileSync("git", ["-C", clone, "log", "-1", "--format=%cs"], { encoding: "utf8" }).trim();
 console.log(`source ${sha} (${date}) in ${clone}`);
@@ -143,12 +146,12 @@ const views = [
     steps: async (page) => page.getByText("Risk metrics", { exact: true }).first().waitFor(),
   },
   {
-    // Change Lens over the 30 commits before the captured revision: the range moves with --ref, so a rerun always has edits.
-    name: "changes", url: app(clone, { view: "changes", cw: "custom", cbase: "HEAD~30", cm: "net", cs: "client/src/viz/treemap/components/TreemapCanvas.tsx::TreemapCanvas.paint" }),
+    // Change Lens over the 30 commits before the captured revision: the range moves with --ref, so a rerun always has edits. Pick a selected chunk that the range edited.
+    name: "changes", url: app(clone, { view: "changes", cw: "custom", cbase: "HEAD~30", cm: "net", cs: "engine/python/srcly_pyfacts.py::BodyWalker.expr_Call" }),
     ready: '[data-change-lens][data-lens-state="ready"]', delay: 1500,
   },
-  { name: "findings", url: app(clone, { view: "findings" }), delay: 2500 },
-  { name: "journeys", url: app(clone, { view: "journeys", jmap: "docs/journeys/srcly-ui.yaml", jmode: "graph" }), delay: 2500 },
+  { name: "findings", url: app(clone, { view: "findings" }), ready: "[data-findings-shown]", delay: 2500, timeout: 600_000 },
+  { name: "journeys", url: app(clone, { view: "journeys", jmap: "docs/journeys/srcly-ui.yaml", jmode: "graph" }), ready: "[data-journey-canvas]", delay: 2500 },
   { name: "flows", url: app(clone, { view: "flows" }), delay: 2500 },
   { name: "symbols", url: app(fixture, { view: "graph", symbols: "src/routes/notes/[id].tsx#NotePage" }), delay: 4000 },
   { name: "data-flow", url: app(fixture, { view: "graph", anchor: "src/routes/notes/[id].tsx@NotePage:6", dir: "forward" }), ready: "text=Where the trace stops", delay: 2000 },
@@ -179,5 +182,6 @@ try {
 } finally {
   await browser.close();
   stop();
-  await rm(root, { recursive: true, force: true });
+  // The stopped servers can still write for a moment, so retry.
+  await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
 }

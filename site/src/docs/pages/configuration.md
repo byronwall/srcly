@@ -1,6 +1,6 @@
 # Configuration
 
-Most users can start Srcly without a configuration file. Use this page when you need to choose a scan root, add TypeScript entry points, enable optional rules, or understand why a check is unavailable.
+Most users can start srcly without a configuration file. Use this page when you need to choose a scan root, add TypeScript entry points, enable optional rules, or understand why a check is unavailable.
 
 ## Choose the scan root
 
@@ -11,13 +11,13 @@ uvx srcly /path/to/repository
 uvx srcly report /path/to/repository --out .srcly
 ```
 
-Without a path, Srcly uses the enclosing Git repository or the current directory when no repository contains it. In a Git repository, discovery includes tracked files and nonignored untracked files. Srcly follows Git ignore rules and skips common generated, hidden, dependency, and build paths. Start at a subdirectory when you want a narrower review.
+Without a path, srcly uses the enclosing Git repository or the current directory when no repository contains it. In a Git repository, discovery includes tracked files and nonignored untracked files. srcly follows Git ignore rules and skips common generated, hidden, dependency, and build paths. Start at a subdirectory when you want a narrower review.
 
 The interactive server binds to `127.0.0.1` by default and chooses an available port. Use `--host` or `--port` when you need to change those settings. The local app reads repository files through this server; keep the default local interface unless you have a specific reason to bind elsewhere.
 
 ## Configure TypeScript reachability entries
 
-Srcly detects common TypeScript entry points from routes, package metadata, scripts, and configuration. If your application uses another entry pattern, add globs to `srcly.toml` at the Git root. Patterns are relative to that file:
+srcly detects common TypeScript entry points from routes, package metadata, scripts, and configuration. If your application uses another entry pattern, add globs to `srcly.toml` at the Git root. Patterns are relative to that file:
 
 ```toml
 [reachability]
@@ -32,7 +32,7 @@ uvx srcly report . --refresh --out .srcly
 
 ## Override file classes
 
-Srcly gives each file a class from its path: `code`, `test`, `docs`, `style`, `fixture`, `generated`, `vendored`, `config` or `data`. Only `code` files are ranked as findings, sized in the capability map and held to the size budget. When the built-in rules miss your layout, for example a `tools/` folder of scripts that are not product code, set the class by glob in `srcly.toml`:
+srcly gives each file a class from its path: `code`, `test`, `docs`, `style`, `fixture`, `generated`, `vendored`, `config` or `data`. Only `code` files are ranked as findings, sized in the capability map and held to the size budget. When the built-in rules miss your layout, for example a `tools/` folder of scripts that are not product code, set the class by glob in `srcly.toml`:
 
 ```toml
 [classes]
@@ -40,7 +40,7 @@ config = ["tools/**", "infra/*.ts"]
 fixture = ["demo/**"]
 ```
 
-Globs are relative to the Git root. `*` matches inside one folder and `**` matches across folders. A matching glob wins over the built-in rules, and the first match in file order wins. The reason Srcly shows for the file names the glob, for example `srcly.toml [classes] config = "tools/**"`. The override applies in reports, findings, the size budget, the Change lens and the capabilities check.
+Globs are relative to the Git root. `*` matches inside one folder and `**` matches across folders. A matching glob wins over the built-in rules, and the first match in file order wins. The reason srcly shows for the file names the glob, for example `srcly.toml [classes] config = "tools/**"`. The override applies in reports, findings, the size budget, the Change lens and the capabilities check.
 
 ## Declare import boundaries
 
@@ -67,13 +67,13 @@ A rule may set `stakes = "bug"` when a break throws or does the wrong thing at r
 
 Layer order is not a rule by itself: `[layers]` order only says which glob wins, and two layers may import each other by design. Write each direction you want checked as a rule. Test files (`*.test.ts`, `__tests__/`, `tests/`) are never `from` files, because a test may import what its subject may not.
 
-A target that matches no file, that no file imports and that no `package.json` declares is likely a typo (`fastapii`) or a stale path. The rule's other targets are still checked, so the count stands, and `srcly findings` adds a note that names the target: `Note on boundary: "jobs touch no database": pgg is imported by no file and declared in no package.json, so that target checks nothing`. A rule whose `from` matches no file checks nothing, so Srcly names it as not checked instead of clean. A `layer:<name>` that `[layers]` does not have is a config error.
+A target that matches no file, that no file imports and that no `package.json` declares is likely a typo (`fastapii`) or a stale path. The rule's other targets are still checked, so the count stands, and `srcly findings` adds a note that names the target: `Note on boundary: "jobs touch no database": pgg is imported by no file and declared in no package.json, so that target checks nothing`. A rule whose `from` matches no file checks nothing, so srcly names it as not checked instead of clean. A `layer:<name>` that `[layers]` does not have is a config error.
 
-Srcly follows its import graph, so tsconfig paths, workspace packages and barrels resolve as in the Imports view. An import whose names are used only as types is not followed, with or without the `type` keyword, because the build drops it. A file that starts with `"use server"` is not followed either: its imports stay on the server. In a file whose functions say `"use server"`, such as SolidStart's `query(async () => { "use server"; ... })`, a `reach` rule does not follow an import that only those functions (and helpers only they call) use; the other imports are followed. An `import` rule still reports such an import, because the file imports it. A worker URL, `new URL("./x.worker.ts", import.meta.url)`, is followed when it names a code file. A reach finding sits on the import where the path first lands on a target and names the whole path, for example `analysis.ts → lib/dsl/compile.ts → charts/registry.ts:8 (react)`; a target behind that import, such as `@prisma/client` behind `server/db.ts`, is listed in the same finding, because the same cut removes it. Imports of one forbidden file are one finding, on the first importer, that lists every importer: nine UI files that import `server/lib/markdown.ts` are one fix, to move that file. The finding still counts on every importer it lists: `srcly explain --at` on any of them shows it, and so do the file's finding count and its code view. The file is the first forbidden one the import names, a barrel before the files it passes through; an import of two forbidden files is in both findings. A match on a package name or a written subpath only, such as `react` or `exploreda/analysis`, is one finding per import. An import that Srcly cannot resolve could lead anywhere, so the rule is named as not fully checked, with the import, instead of clean. Srcly never guesses boundaries: without a `[boundaries]` table there are no `boundary` findings.
+srcly follows its import graph, so tsconfig paths, workspace packages and barrels resolve as in the Imports view. An import whose names are used only as types is not followed, with or without the `type` keyword, because the build drops it. A file that starts with `"use server"` is not followed either: its imports stay on the server. In a file whose functions say `"use server"`, such as SolidStart's `query(async () => { "use server"; ... })`, a `reach` rule does not follow an import that only those functions (and helpers only they call) use; the other imports are followed. An `import` rule still reports such an import, because the file imports it. A worker URL, `new URL("./x.worker.ts", import.meta.url)`, is followed when it names a code file. A reach finding sits on the import where the path first lands on a target and names the whole path, for example `analysis.ts → lib/dsl/compile.ts → charts/registry.ts:8 (react)`; a target behind that import, such as `@prisma/client` behind `server/db.ts`, is listed in the same finding, because the same cut removes it. Imports of one forbidden file are one finding, on the first importer, that lists every importer: nine UI files that import `server/lib/markdown.ts` are one fix, to move that file. The finding still counts on every importer it lists: `srcly explain --at` on any of them shows it, and so do the file's finding count and its code view. The file is the first forbidden one the import names, a barrel before the files it passes through; an import of two forbidden files is in both findings. A match on a package name or a written subpath only, such as `react` or `exploreda/analysis`, is one finding per import. An import that srcly cannot resolve could lead anywhere, so the rule is named as not fully checked, with the import, instead of clean. srcly never guesses boundaries: without a `[boundaries]` table there are no `boundary` findings.
 
 ## Turn rules off
 
-Every Srcly rule is on by default. Turn one off when it finds too much, or too little of use, in your project:
+Every srcly rule is on by default. Turn one off when it finds too much, or too little of use, in your project:
 
 ```bash
 uvx srcly rules
@@ -88,7 +88,7 @@ uvx srcly rules on await-in-loop
 off = ["await-in-loop"]
 ```
 
-Srcly rewrites only that list. When it cannot do so safely, such as when the list holds a comment, it changes nothing and prints the line to write.
+srcly rewrites only that list. When it cannot do so safely, such as when the list holds a comment, it changes nothing and prints the line to write.
 
 A rule that is off is off in `srcly findings`, the report, the app and `srcly fix`. `srcly findings` names each one on an `Off:` line, with the command that turns it on again. The `boundary` rule is on that list until you declare a boundary. Metrics do not change: a data-flow rule that is off still counts in its metric column.
 
@@ -98,17 +98,17 @@ The rules of `tsc`, ESLint, Ruff and ast-grep are not part of this list. Turn th
 
 Three rules check how a screen looks:
 
-- `weight-on-select`: the font weight changes only in the selected, active, current or checked state. Bolder text is wider, so a selection can move the items beside it. Srcly skips breadcrumbs and items whose own classes fix their width, such as `w-full`.
+- `weight-on-select`: the font weight changes only in the selected, active, current or checked state. Bolder text is wider, so a selection can move the items beside it. srcly skips breadcrumbs and items whose own classes fix their width, such as `w-full`.
 - `all-caps-label`: text drawn in capitals with `uppercase` or `text-transform: uppercase`.
-- `left-accent`: a colored left border of 2px or more on an element with no full border. Srcly skips gray ones, such as tree guides.
+- `left-accent`: a colored left border of 2px or more on an element with no full border. srcly skips gray ones, such as tree guides.
 
-Srcly reads Tailwind classes, CSS and SCSS files, and style objects and props in JS and TS files. It does not read styles in tagged templates or in Vue, Svelte and Astro files. When the project has such component files, `srcly findings` adds a note with their number.
+srcly reads Tailwind classes, CSS and SCSS files, and style objects and props in JS and TS files. It does not read styles in tagged templates or in Vue, Svelte and Astro files. When the project has such component files, `srcly findings` adds a note with their number.
 
 A rule reads source, not the page, so it cannot tell whether something really moves. To keep one place as it is, put a comment with `srcly: ui-ok` and the reason on that line or the line above.
 
 ## Add ast-grep rules
 
-Put ast-grep YAML rules under `.srcly/rules/` in the project. Srcly discovers `.yml` and `.yaml` files there. Install ast-grep in the project or on `PATH`, or select it with `SRCLY_AST_GREP`. If the binary is unavailable, Srcly reports the check as unavailable rather than reporting zero matches.
+Put ast-grep YAML rules under `.srcly/rules/` in the project. srcly discovers `.yml` and `.yaml` files there. Install ast-grep in the project or on `PATH`, or select it with `SRCLY_AST_GREP`. If the binary is unavailable, srcly reports the check as unavailable rather than reporting zero matches.
 
 See the [rule-pack examples](https://github.com/byronwall/srcly/tree/main/docs/rule-packs) for syntax and sample rules. Rerun the scan after adding rules or changing the checker environment.
 

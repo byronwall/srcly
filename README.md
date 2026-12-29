@@ -1,6 +1,6 @@
-# Srcly
+# srcly
 
-Srcly maps a codebase as a treemap. It reads a repository into folders, files, functions and nested scopes, measures size, complexity, change history, findings and data flow, and shows where the code needs a look. It runs on your machine: no account, no upload.
+srcly maps a codebase as a treemap. It reads a repository into folders, files, functions and nested scopes, measures size, complexity, change history, findings and data flow, and shows where the code needs a look. It runs on your machine: no account, no upload.
 
 ```bash
 uvx srcly
@@ -38,7 +38,7 @@ The Graph view has three modes. **Imports** draws TypeScript and Python imports,
 
 **Changes** shows the code chunks that a branch or a time window edited, with before → after complexity and what to review first. **Compare** diffs two refs, a PR (`pr:<n>`) or a worktree, and says which risk metrics got worse or better. A file measured on one side only is a coverage change, never an improvement.
 
-![The Changes view over the last 30 commits, with TreemapCanvas.paint selected](site/public/screenshots/changes.jpg)
+![The Changes view over the last 30 commits, with BodyWalker.expr_Call selected](site/public/screenshots/changes.jpg)
 
 ![Compare mode: risk metrics and changed files](site/public/screenshots/compare.jpg)
 
@@ -50,7 +50,7 @@ A grid of every entry function against the files its static call tree reaches. A
 
 ### Journeys
 
-A journey map is a YAML file in `docs/journeys/` that names an app's screens, the moves between them and the jobs people do on them. Srcly draws it, scores each step, and checks it against the code it links. A `part_of` field frames a screen's parts inside its page. `srcly journeys check` fails when a linked file changed since the map was stamped.
+A journey map is a YAML file in `docs/journeys/` that names an app's screens, the moves between them and the jobs people do on them. srcly draws it, scores each step, and checks it against the code it links. A `part_of` field frames a screen's parts inside its page. `srcly journeys check` fails when a linked file changed since the map was stamped.
 
 ![The Journeys view of srcly's own screens](site/public/screenshots/journeys.jpg)
 
@@ -64,7 +64,7 @@ The **Findings** view lists every finding of the scan in one ranked list, in the
 
 ![The Findings view of srcly's own scan](site/public/screenshots/findings.jpg)
 
-A finding comes from a checker or from srcly's own rules. Srcly runs `tsc` and `eslint` when the project has them, `ruff` for Python (bundled), and its own rules for dead exports, unreachable files, duplicate types and helpers, import cycles and unsafe TypeScript. On a TypeScript project, `report` and the app also run data-flow facts and implicit-state checks (Node.js 18 or newer; `report --no-dataflow` skips them). A checker that is missing, fails or times out leaves its files N/A with the reason, never 0.
+A finding comes from a checker or from srcly's own rules. srcly runs `tsc` and `eslint` when the project has them, `ruff` for Python (bundled), and its own rules for dead exports, unreachable files, duplicate types and helpers, import cycles and unsafe TypeScript. On a TypeScript project, `report` and the app also run data-flow facts and implicit-state checks (Node.js 18 or newer; `report --no-dataflow` skips them). A checker that is missing, fails or times out leaves its files N/A with the reason, never 0.
 
 ```bash
 uvx srcly findings . --summary            # a count per rule
