@@ -2,7 +2,7 @@
 
 The **Changes** view shows the code a window of Git history edited. Use it after a coding session to answer three questions: where did the work happen, what changed in the shape of the code, and what should you review first. A window changes which code is visible. It does not recolor a map of the whole repository.
 
-<figure><a href="/srcly/screenshots/changes.jpg" target="_blank" rel="noreferrer"><img src="/srcly/screenshots/changes.jpg" alt="The Changes view of srcly's own repository, with parseLocation selected" width="1440" height="900" loading="lazy" /></a><figcaption>The commits that built Change Lens. The map shows only edited chunks, grouped by folder and file. <code>parseLocation</code> is selected: its complexity went from 47 to 52, so it is in <b>Already complex and changed</b>.</figcaption></figure>
+<figure><a href="/srcly/screenshots/changes.jpg" target="_blank" rel="noreferrer"><img src="/srcly/screenshots/changes.jpg" alt="The Changes view of srcly's own repository, with BodyWalker.expr_Call selected" width="1440" height="900" loading="lazy" /></a><figcaption>The 30 commits before revision <code>6aa2b944</code>. The map shows only edited chunks, grouped by folder and file. <code>BodyWalker.expr_Call</code> is selected: its complexity went from 114 to 121, so it is in <b>Already complex and changed</b>.</figcaption></figure>
 
 ## Open the view
 

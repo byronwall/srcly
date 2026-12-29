@@ -8,7 +8,7 @@ Choose **Findings** in the view switch to read every finding of the scan in one 
 
 Pick a rule and the tree beside the list gets a column for it. Each finding counts once in a folder, so the folder counts match `srcly findings --summary`. You can also open the view from a Hot Spots row, from the 2×2 and from the code view. The header names the checks that ran and the checks that did not, so a missing check never reads as zero.
 
-<figure><a href="/srcly/screenshots/findings.jpg" target="_blank" rel="noreferrer"><img src="/srcly/screenshots/findings.jpg" alt="The Findings view of srcly's own scan: rules grouped Bug, Dead and Style, ranked rows with full messages" width="1440" height="900" loading="lazy" /></a><figcaption>The Findings view on srcly's own source. srcly runs at most 6 <code>tsc</code> projects per scan, and its repository has about 17 example projects, so the header says 22 not checked.</figcaption></figure>
+<figure><a href="/srcly/screenshots/findings.jpg" target="_blank" rel="noreferrer"><img src="/srcly/screenshots/findings.jpg" alt="The Findings view of srcly's own scan: rules grouped Bug, Dead and Style, ranked rows with full messages" width="1440" height="900" loading="lazy" /></a><figcaption>The Findings view on srcly's own source. srcly runs at most 6 <code>tsc</code> projects per scan, and its repository has about 18 example projects, so the header says 25 not checked.</figcaption></figure>
 
 ## Check coverage before reading the queue
 

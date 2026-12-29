@@ -38,7 +38,7 @@ The Graph view has three modes. **Imports** draws TypeScript and Python imports,
 
 **Changes** shows the code chunks that a branch or a time window edited, with before → after complexity and what to review first. **Compare** diffs two refs, a PR (`pr:<n>`) or a worktree, and says which risk metrics got worse or better. A file measured on one side only is a coverage change, never an improvement.
 
-![The Changes view over the last 30 commits, with TreemapCanvas.paint selected](site/public/screenshots/changes.jpg)
+![The Changes view over the last 30 commits, with BodyWalker.expr_Call selected](site/public/screenshots/changes.jpg)
 
 ![Compare mode: risk metrics and changed files](site/public/screenshots/compare.jpg)
 
