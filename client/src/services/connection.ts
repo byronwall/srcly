@@ -1,4 +1,4 @@
-// Is the Srcly server there, and what is this tab waiting on?
+// Is the srcly server there, and what is this tab waiting on?
 //
 // Every same-origin `/api` fetch passes through `installConnectionWatch()`, which only observes it: the request,
 // its response and its error reach the caller unchanged. A network error (or a 5xx, which is what a dev proxy

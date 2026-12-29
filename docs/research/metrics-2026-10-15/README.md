@@ -1,4 +1,4 @@
-# Better information from Srcly metrics
+# Better information from srcly metrics
 
 Start by making existing measurements trustworthy. Then test which signals change useful decisions beyond complexity and size.
 

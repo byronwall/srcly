@@ -3,7 +3,7 @@
 ## Option 1 - Runner / CI terrain
 
 **Core move:** “What runs where?”
-**Makes easier:** Caught Draftably's conditional edit lane and Srcly's wheel gate.
+**Makes easier:** Caught Draftably's conditional edit lane and srcly's wheel gate.
 **Main catch:** See the trial limitations in the manual report.
 **Best fit:** Keep as a compact orientation strip.
 

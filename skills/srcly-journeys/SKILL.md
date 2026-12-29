@@ -1,11 +1,11 @@
 ---
 name: srcly-journeys
-description: Draft or update a repo's user flow map (docs/journeys/*.yaml) with Srcly, keep it passing `srcly journeys check`, and open it in the Journeys view. Use when asked to map a product's user flows, screens or journeys, write scenarios, propose changes and score them, or fix a failing journeys check after a code change. Pair with srcly-capabilities when the repo also needs a capabilities map.
+description: Draft or update a repo's user flow map (docs/journeys/*.yaml) with srcly, keep it passing `srcly journeys check`, and open it in the Journeys view. Use when asked to map a product's user flows, screens or journeys, write scenarios, propose changes and score them, or fix a failing journeys check after a code change. Pair with srcly-capabilities when the repo also needs a capabilities map.
 ---
 
-# Srcly journeys
+# srcly journeys
 
-A journeys map names an app's **surfaces** (screens and panels), the **moves** between them, and **scenarios**: a named person's job walked step by step, today and as proposed, with an estimate of the chance that a read-in person gets each step right. Srcly checks it against the code it links and draws it in the Journeys view. The schema, the rules table and a full example are in Srcly's `docs/journeys/README.md`. Read it first.
+A journeys map names an app's **surfaces** (screens and panels), the **moves** between them, and **scenarios**: a named person's job walked step by step, today and as proposed, with an estimate of the chance that a read-in person gets each step right. srcly checks it against the code it links and draws it in the Journeys view. The schema, the rules table and a full example are in srcly's `docs/journeys/README.md`. Read it first.
 
 Every command is `srcly journeys <command> <repo> --map docs/journeys/<file>.yaml` (`uvx srcly journeys …` without an install). `show` and `check` end with the view URL.
 
@@ -54,7 +54,7 @@ Odds measure finding a control. They cannot say "the button exists and gives the
 
 `p` is the chance that a **read-in person** picks right: someone who uses the app regularly and has been told about each feature once. Score today's paths and proposed paths the same way. A proposal scored by someone who has read it, against today's paths scored cold, makes every proposal look better than it is.
 
-- Take each `p` from the odds table in Srcly's `docs/journeys/README.md` ("Odds"). Name the row, or the test that beat it, in `why`.
+- Take each `p` from the odds table in srcly's `docs/journeys/README.md` ("Odds"). Name the row, or the test that beat it, in `why`.
 - Give the same control the same `p` on every path. When the screen around it changed, say what changed in `why`.
 - Mark a move the screen gives no sign of with `hidden:` (`shortcut`, `hover`, `drag`, `right-click`, `unmarked`) and `told:` (how the person learned it, `true`, or `false`). A shortcut nothing shows is about 0.2, not 0.9. `check` warns `hidden-without-told` when `told` is missing. Count a hint as told only when the person meets it while doing the step; a tooltip on another control is not one.
 - A proposed feature is told only if the proposal tells people: a hint on screen, an onboarding step, training. Put that in the step's `adds`, so it lands on the build list.
@@ -71,7 +71,7 @@ Odds measure finding a control. They cannot say "the button exists and gives the
   told: "the 'in <function>' link's tooltip names Shift+Enter"
 ```
 
-Walk a job twice when the app has shortcuts, a context menu or a command palette. Give the second path `user: power` and score a shortcut the person knows at 0.9. Srcly compares power paths apart, so a power path never lifts the regular figures. Rules: "A power user's walk" in the README.
+Walk a job twice when the app has shortcuts, a context menu or a command palette. Give the second path `user: power` and score a shortcut the person knows at 0.9. srcly compares power paths apart, so a power path never lifts the regular figures. Rules: "A power user's walk" in the README.
 
 ### 6. The "data forces the break" pass
 

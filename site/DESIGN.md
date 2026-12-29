@@ -1,11 +1,11 @@
 # Public site
 
-The site serves developers who want to try Srcly on their own code, and readers who want to know how it works.
-Its look comes from Srcly itself: a real scan of Srcly's own source is the one strong visual on the page.
+The site serves developers who want to try srcly on their own code, and readers who want to know how it works.
+Its look comes from srcly itself: a real scan of srcly's own source is the one strong visual on the page.
 
 ## Layout
 
-- The hero is a real treemap of Srcly's own source at the captured revision, with the headline in a label block cut into it. It is the only framed section.
+- The hero is a real treemap of srcly's own source at the captured revision, with the headline in a label block cut into it. It is the only framed section.
 - Every other section is a heading, an optional one-sentence lead, and its content. Do not frame a section or name the source files behind it: a visitor can't act on that.
 - Blocks inside a section share 1px rules like treemap tiles (`.steps`, `.views`, `.workflows`). Do not use floating cards with gaps or shadows, and do not nest frames.
 - Say each fact once. A view gets one or two sentences and a link to its guide.
@@ -29,7 +29,7 @@ Its look comes from Srcly itself: a real scan of Srcly's own source is the one s
 
 ## Docs pages
 
-- Navigation groups: Discover, Use Srcly, and Automate & configure.
+- Navigation groups: Discover, Use srcly, and Automate & configure.
 - Keep the page title, summary, and edit link in one heading area.
 - Search results show matching text and link to the matching section.
 - Screenshot figures open at full size; the image link still works without JavaScript.

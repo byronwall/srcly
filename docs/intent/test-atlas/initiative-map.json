@@ -1,7 +1,7 @@
 {
   "schema_version": "0.5.0",
   "initiative": {
-    "title": "Srcly Test Atlas",
+    "title": "srcly Test Atlas",
     "slug": "test-atlas",
     "scale": "capability",
     "current_phase": "plan",
@@ -37,7 +37,7 @@
       "id": "maintainer",
       "type": "conversation",
       "location": "November 29 maintainer requests (private; not embedded)",
-      "anchor": "Investigate a visual map of testing, do a manual pass on Srcly and Draftably, and preserve intent and evidence in a PR.",
+      "anchor": "Investigate a visual map of testing, do a manual pass on srcly and Draftably, and preserve intent and evidence in a PR.",
       "authority": "user"
     },
     {
@@ -157,7 +157,7 @@
     ],
     "first_proof": {
       "question": "Do fresh readers avoid wrong proof claims faster than raw search and equivalent cards?",
-      "artifact": "Counterbalanced unseen-task ledger across Srcly and Draftably.",
+      "artifact": "Counterbalanced unseen-task ledger across srcly and Draftably.",
       "decision_rule": "Choose matrix only when it improves boundary answers without hurting straightforward lookups."
     },
     "rabbit_holes": [
@@ -201,7 +201,7 @@
       },
       {
         "id": "entry",
-        "title": "Optional Srcly entry",
+        "title": "Optional srcly entry",
         "outcome": "Open the right test and workflow from a behavior.",
         "proof": "Prove navigation and usability versus the static output.",
         "dependencies_introduced": [],

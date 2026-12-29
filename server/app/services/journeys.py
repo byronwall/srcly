@@ -1,7 +1,7 @@
 """
 User flow maps ("journeys"): an app's surfaces, the moves between them, and scenarios walked step by step.
 
-A map is one schema v0 YAML file (``docs/intent/user-flow-maps/shape-brief.md``). Srcly lists the maps in
+A map is one schema v0 YAML file (``docs/intent/user-flow-maps/shape-brief.md``). srcly lists the maps in
 ``docs/journeys/*.yaml`` and opens any other ``.yaml`` file in the repo by path, so a throwaway map works too.
 Surfaces are their own nodes: a surface names capability IDs and files and claims no LOC
 (``docs/intent/user-flow-maps/srcly-integration.md``).

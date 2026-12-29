@@ -19,7 +19,7 @@ Freeze these cards. Give fresh readers or fresh agent sessions ordinary changes 
 
 Support claim IDs, execution phases, Git anchors, conditions, and optional run receipts for the small pilot. Auto-enumeration can seed paths, runners and workflow references; maintainers or cited analysis author behavior links and proof limits. Render human/agent views with no separate hand-maintained taxonomy. No network calls or automatic repo writes.
 Test freshness before broadening. A renamed case should propose a rebind; a changed assertion, fake response, selected job, or fixture should invalidate the related claim receipt. An unrelated edit should be a no-op. A failed rebind or unsupported runner stays unknown, and raw repo search remains visible.
-## Milestone 3: Optional Srcly entry
+## Milestone 3: Optional srcly entry
 
 ### Desired end state
 

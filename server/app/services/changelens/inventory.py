@@ -148,7 +148,7 @@ def payload(built: Built) -> LensChangedPaths:
             elif diffs and all(d.old_sha == d.new_sha and d.old_mode != d.new_mode for d in diffs):
                 reason = "File mode changed without a source edit."
             elif is_skipped(row.path):
-                reason = "This path is excluded by Srcly's structural scan rules."
+                reason = "This path is excluded by srcly's structural scan rules."
             else:
                 reason = next((c.na_reason for c in chunks if c and c.na_reason), "No structural metrics were measured for this path.")
         rows.append(LensChangedPath(

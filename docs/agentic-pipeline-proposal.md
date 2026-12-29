@@ -1,8 +1,8 @@
-# Srcly Agentic Pipeline Proposal
+# srcly Agentic Pipeline Proposal
 
 ## Goal
 
-Expose Srcly's analysis data as a non-interactive agent step, not only as an interactive treemap UI.
+Expose srcly's analysis data as a non-interactive agent step, not only as an interactive treemap UI.
 
 The target workflow is:
 
@@ -12,9 +12,9 @@ uvx srcly report [path] --out .srcly
 
 An agent can run that command, read stable artifact files, and use a companion skill file to decide where to inspect, refactor, test, or split follow-up work. The UI remains useful for humans, but it should no longer be the only practical way to consume the tree and metrics.
 
-## Why This Fits Srcly
+## Why This Fits srcly
 
-Srcly already produces a rich hierarchical model:
+srcly already produces a rich hierarchical model:
 
 - Folders, files, functions, nested scopes, and body fragments.
 - Core metrics such as LOC, complexity, file count, file size, comments, TODOs, nesting, parameters, classes, and function counts.
@@ -249,7 +249,7 @@ Example:
 A human and agent readable executive summary:
 
 ```markdown
-# Srcly Code Quality Report
+# srcly Code Quality Report
 
 ## Summary
 
@@ -288,7 +288,7 @@ This file prevents agents from guessing what a metric means.
 
 ### `agent-skill.md`
 
-Generate a reusable skill file that teaches an agent how to consume Srcly artifacts.
+Generate a reusable skill file that teaches an agent how to consume srcly artifacts.
 
 The generated skill should be stable enough to copy into an agent's skill directory, but it can include the local artifact paths from the report run.
 
@@ -308,9 +308,9 @@ The skill should tell an agent:
 Example skill body:
 
 ```markdown
-# Srcly Code Quality Skill
+# srcly Code Quality Skill
 
-Use this skill when asked to review, prioritize, or improve a codebase using Srcly artifacts.
+Use this skill when asked to review, prioritize, or improve a codebase using srcly artifacts.
 
 ## Workflow
 
@@ -443,7 +443,7 @@ Agent steps:
 
 ## Non-Goals
 
-- Do not make Srcly auto-refactor code.
+- Do not make srcly auto-refactor code.
 - Do not present metric findings as confirmed bugs.
 - Do not require the UI server for headless usage.
 - Do not include full source text in default artifacts.

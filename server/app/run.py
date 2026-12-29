@@ -252,7 +252,7 @@ def _headless_parser() -> argparse.ArgumentParser:
     """Every headless command. `srcly --help` and `srcly commands` list them from here."""
     parser = argparse.ArgumentParser(
         prog="srcly",
-        description="Headless Srcly analysis commands for agents and CI.",
+        description="Headless srcly analysis commands for agents and CI.",
     )
     subparsers = parser.add_subparsers(dest="command", required=True)
 
@@ -1022,7 +1022,7 @@ def _dispatch(args) -> None:
             target_path, out_path, refresh=args.refresh, activity_window=args.activity_window, verbose=args.verbose
         )
         if str(args.out) != "-":
-            print(f"Wrote Srcly tree JSON to {out_path}")
+            print(f"Wrote srcly tree JSON to {out_path}")
         return
 
     if args.command == "report":
@@ -1086,7 +1086,7 @@ def _dispatch(args) -> None:
             )
             written = reporting.write_artifacts(payload, out_dir, output_format=output_format)
             if args.verbose:
-                print(f"Wrote Srcly report artifacts to {out_dir}")
+                print(f"Wrote srcly report artifacts to {out_dir}")
                 for path in written.values():
                     print(f"- {path}")
             else:
@@ -1286,7 +1286,7 @@ def _format_quiet_report_summary(
 
     names = ", ".join(path.name for path in written.values())
     read_first = written.get("report") or written["findings_top"]
-    lines = [f"Wrote {len(written)} Srcly artifacts to {out_dir}: {names}", f"Read first: {read_first}"]
+    lines = [f"Wrote {len(written)} srcly artifacts to {out_dir}: {names}", f"Read first: {read_first}"]
     findings = payload["findings"]["findings"]
     top = [f for f in findings if f["priority"] in ("high", "medium")][:REPORT_PRINTED_FINDINGS]
     if top:
@@ -1320,7 +1320,7 @@ def _enforce_fail_on_payload(data: dict, fail_on: str) -> None:
         if priorities.get(finding.get("priority", "low"), 0) >= threshold
     ]
     if offenders:
-        raise SystemExit(f"Srcly found {len(offenders)} findings at priority {fail_on} or higher.")
+        raise SystemExit(f"srcly found {len(offenders)} findings at priority {fail_on} or higher.")
 
 
 if __name__ == "__main__":

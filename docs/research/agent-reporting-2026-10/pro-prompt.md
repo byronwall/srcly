@@ -1,4 +1,4 @@
-# Srcly agent reporting: audit and redesign
+# srcly agent reporting: audit and redesign
 
 https://github.com/byronwall/srcly
 
@@ -6,9 +6,9 @@ Baseline: `aa56155c9268ce9da3a54180cb6a77ae6635d190` (1.8.0). Mode: Design, grou
 
 ## Mission
 
-What should Srcly's CLI reporting become so an agent can audit a repository and plan safe refactoring with the best possible evidence at repository, folder, file, and symbol levels? Audit what exists and how well it works, then recommend a radically better end-to-end design and a buildable refactoring plan. The owner wants ambitious 10x structural improvement and 100x attention to output quality, completeness, and edge cases. Favor concise, actionable evidence over extra output. This is a plan for future implementation, not a request to edit the repository.
+What should srcly's CLI reporting become so an agent can audit a repository and plan safe refactoring with the best possible evidence at repository, folder, file, and symbol levels? Audit what exists and how well it works, then recommend a radically better end-to-end design and a buildable refactoring plan. The owner wants ambitious 10x structural improvement and 100x attention to output quality, completeness, and edge cases. Favor concise, actionable evidence over extra output. This is a plan for future implementation, not a request to edit the repository.
 
-Act as a senior developer-tools designer and static-analysis engineer. Be candid about what works, defects, tradeoffs, rejected options, and uncertainty. Consider removing or consolidating features as well as adding them. Srcly is a personal project: prefer direct designs over enterprise infrastructure or compatibility scaffolding.
+Act as a senior developer-tools designer and static-analysis engineer. Be candid about what works, defects, tradeoffs, rejected options, and uncertainty. Consider removing or consolidating features as well as adding them. srcly is a personal project: prefer direct designs over enterprise infrastructure or compatibility scaffolding.
 
 ## Access check
 

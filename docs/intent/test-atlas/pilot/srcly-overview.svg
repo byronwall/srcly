@@ -1,9 +1,9 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 550" role="img" aria-labelledby="title desc">
-<title id="title">Srcly test overview</title>
+<title id="title">srcly test overview</title>
 <desc id="desc">Start by behavior. Follow a test to its real and substituted seams.</desc>
 <rect width="1080" height="550" rx="14" fill="#f4f6f4"/>
 <text x="32" y="45" font-family="system-ui,sans-serif" font-size="14" font-weight="700" fill="#376d68">TEST ATLAS   /   MANUAL PILOT</text>
-<text x="32" y="93" font-family="system-ui,sans-serif" font-size="39" font-weight="700" fill="#1c2d36">Srcly</text>
+<text x="32" y="93" font-family="system-ui,sans-serif" font-size="39" font-weight="700" fill="#1c2d36">srcly</text>
 <text x="32" y="126" font-family="system-ui,sans-serif" font-size="19" font-weight="400" fill="#1c2d36">Start by behavior. Follow a test to its real and substituted seams.</text>
 <text x="214" y="174" font-family="system-ui,sans-serif" font-size="14" font-weight="650" fill="#52616a">A WITNESS</text>
 <text x="497" y="174" font-family="system-ui,sans-serif" font-size="14" font-weight="650" fill="#52616a">ANOTHER BOUNDARY</text>

@@ -1,8 +1,8 @@
-# Implementation plan: Srcly capability atlas
+# Implementation plan: srcly capability atlas
 
 ## Plan at a glance
 
-Start with a checked-in map of just three capabilities and a local command that renders both a small human guide and an agent entry card. Today’s experiment supports trying that shape, not adding a service, a new browser mode, or a generation budget. Verify the guide on unfamiliar tasks against the way Srcly is already used, including CODE_MAP and normal search. If the paired guide and recipes improve the result, prove they survive a change of revision before making the UI more elaborate.
+Start with a checked-in map of just three capabilities and a local command that renders both a small human guide and an agent entry card. Today’s experiment supports trying that shape, not adding a service, a new browser mode, or a generation budget. Verify the guide on unfamiliar tasks against the way srcly is already used, including CODE_MAP and normal search. If the paired guide and recipes improve the result, prove they survive a change of revision before making the UI more elaborate.
 
 The first useful intermediate system is a checked map with exact links and no new runtime. The second adds actionable drift review without trusting file changes as semantic changes. Only then consider Capabilities as a UI entry point. Each stage can stop without stranding data or making anything outside the atlas unavailable.
 
@@ -12,7 +12,7 @@ The first useful intermediate system is a checked map with exact links and no ne
 - **Primary seam:** A small optional versioned map plus a read-only facts adapter returning a revision, anchor resolution, coverage, and dependency identities. Use current report and tree/symbol services where their contracts fit. Keep author input, extracted evidence, and renderer separate.
 - **Fast local loop:** Re-run [the existing experiment](experiment/README.md) today. For the first implementation PR, use the planned command `cd server && uv run pytest -q tests/test_atlas.py` to prove the fixture contract before running the full repo browser checks.
 - **Local dependencies:** Git worktrees, fixed report snapshots and local pinned files. No external provider, hosted index, or LLM in the critical path. Add a real-checkout integration proof after the fixture passes.
-- **Rollout:** Start as an opt-in local renderer, writing only to an explicit output directory. Check mode is read-only. No auto-commit, no automatic publication, and no CI gate until noise is understood. Omit the map to fall back to existing Srcly.
+- **Rollout:** Start as an opt-in local renderer, writing only to an explicit output directory. Check mode is read-only. No auto-commit, no automatic publication, and no CI gate until noise is understood. Omit the map to fall back to existing srcly.
 
 ## Milestone 1: Three capabilities with evidence you can open
 
@@ -23,7 +23,7 @@ The first useful intermediate system is a checked map with exact links and no ne
 ### Desired end state
 
 - Three versioned cards and two deterministic views from one input.
-- An exact-source and verification test on the fixture, plus a walk on real Srcly.
+- An exact-source and verification test on the fixture, plus a walk on real srcly.
 - A publish-free decision to expand, change the taxonomy, or stop.
 
 ## Milestone 2: Drift that prompts a useful review
@@ -38,7 +38,7 @@ The first useful intermediate system is a checked map with exact links and no ne
 - No automatic doc edit or new freshness claim from a missing witness.
 - The existing guide and the last reviewed version remain usable when a check fails.
 
-## Milestone 3: Give people a place to start in Srcly
+## Milestone 3: Give people a place to start in srcly
 
 - **Change:** If the docs proof wins, test a small opt-in Capabilities entry alongside Files. Reuse location resolution and code opening in `client/src/navigation/location.ts`, `resolveTree.ts`, and the existing Explorer/CodeModal path. Start with role-labelled cards, a clear unmapped state, and **View in Files**. No separate graph canvas, no second tree or ownership model.
 - **Proof:** Compare the same accepted receipts in the static guide and browser surface. Verify selection, copyable pinned links, keyboard use, and relevant test links after Back and a repo/revision switch. A missing map must leave the current navigation unchanged.

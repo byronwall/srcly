@@ -513,7 +513,7 @@ function AppContent(props: { active: boolean }) {
       <header class="plc-topbar flex items-center gap-2 border-b pl-4 pr-2">
         <h1 class="mr-2 flex shrink-0 items-center gap-2 text-[15px] font-semibold tracking-[-0.01em] text-[var(--plc-primary)]">
           <img src="/favicon.svg" alt="" class="h-5 w-5" />
-          Srcly
+          srcly
         </h1>
         <Show
           when={scanOwnsLocation() && visualizationData()}
@@ -607,7 +607,7 @@ function AppContent(props: { active: boolean }) {
                         return (
                           <EmptyState
                             title="Map a codebase"
-                            description="Srcly sizes every file and function by lines of code and colors it by the metric you choose. Pick a folder, or type any path above."
+                            description="srcly sizes every file and function by lines of code and colors it by the metric you choose. Pick a folder, or type any path above."
                             actions={
                               <div class="flex w-full max-w-xl flex-col gap-3 text-left">
                                 <AnalyzeTarget

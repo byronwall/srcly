@@ -1,4 +1,4 @@
-// Captures the site's screenshots and data from a real Srcly run on Srcly's own source.
+// Captures the site's screenshots and data from a real srcly run on srcly's own source.
 //
 //   cd site && node scripts/capture.mjs [name,name… | data] [--ref <git ref>]   (data: no screenshots)
 //

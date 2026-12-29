@@ -40,7 +40,7 @@ export function Landing(props: { base: string }) {
           <SourceTreemap width={390} height={460} depth={8} class="map-narrow" metric={metric} onHover={setHovered}/>
           <div class="hero-label">
             <h1 id="hero-title">See where the code gets hard.</h1>
-            <p class="hero-deck">Srcly draws a repository as a map of its folders, files and functions, and marks the few worth a look.</p>
+            <p class="hero-deck">srcly draws a repository as a map of its folders, files and functions, and marks the few worth a look.</p>
             <div class="hero-actions">
               <CopyCommand text="uvx srcly"/>
               <a class="button" href="#start">Get started <ArrowRight size={15}/></a>
@@ -50,7 +50,7 @@ export function Landing(props: { base: string }) {
         </div>
         <footer class="hero-legend">
           <p class="readout">
-            <Show when={hovered()} fallback={<>Srcly's own code. Area is lines of code.</>}>
+            <Show when={hovered()} fallback={<>srcly's own code. Area is lines of code.</>}>
               {tile => <><code class="readout-path">{tile().path}{tile().folder ? '/' : ''}</code><span class="readout-num">{num(tile().node.l)} LOC</span><For each={MAP_METRICS}>{m => <span class="readout-num">{tile().node[m.key] === undefined ? `${m.unit} N/A` : `${num(tile().node[m.key]!)} ${m.unit}`}</span>}</For></>}
             </Show>
           </p>
@@ -62,20 +62,20 @@ export function Landing(props: { base: string }) {
       </section>
 
       <Scope id="start" title="Install and first run"
-        lead={<>Run Srcly with <a href="https://docs.astral.sh/uv/" target="_blank" rel="noreferrer">uv</a>, which also gets Python 3.13 if you need it.</>}>
+        lead={<>Run srcly with <a href="https://docs.astral.sh/uv/" target="_blank" rel="noreferrer">uv</a>, which also gets Python 3.13 if you need it.</>}>
         <ol class="steps">
           <li>
             <h3>Run it in a repository</h3>
             <pre><code>{'uvx srcly\nuvx srcly .\nuvx srcly ~/code/app'}</code></pre>
-            <p>With no path, Srcly scans the whole Git repository. <code>.</code> scans only the current folder.</p>
+            <p>With no path, srcly scans the whole Git repository. <code>.</code> scans only the current folder.</p>
           </li>
           <li>
             <h3>Use the browser tab it opens</h3>
-            <p>Keep the terminal open. <code>Ctrl+C</code> stops Srcly. <code>--port</code> and <code>--host</code> change the address.</p>
+            <p>Keep the terminal open. <code>Ctrl+C</code> stops srcly. <code>--port</code> and <code>--host</code> change the address.</p>
           </li>
           <li>
             <h3>Wait for one scan</h3>
-            <p>Srcly saves the result in your user cache folder, never in the repository. It scans again only when a file changes.</p>
+            <p>srcly saves the result in your user cache folder, never in the repository. It scans again only when a file changes.</p>
             <p>A repository of {num(meta.files)} files takes about ten seconds on a laptop.</p>
           </li>
         </ol>
@@ -107,23 +107,23 @@ export function Landing(props: { base: string }) {
       <Scope id="views" title="The views">
         <div class="views">
           <View shot={shot('treemap')} title="Treemap and explorer" guide={doc('explore')}
-            alt="Srcly's treemap of its own repository, colored by maximum complexity, beside the explorer tree.">
+            alt="srcly's treemap of its own repository, colored by maximum complexity, beside the explorer tree.">
             <p>The explorer lists the same tree as the map, with sortable columns for each metric.</p>
           </View>
           <View shot={shot('hotspots')} title="Hot Spots" guide={doc('explore')}
-            alt="The Hot Spots list ranking Srcly's files by complexity beside the treemap.">
+            alt="The Hot Spots list ranking srcly's files by complexity beside the treemap.">
             <p>Ranks files and functions worst first by the metrics you pick.</p>
           </View>
           <View shot={shot('quadrant')} title="2×2" guide={doc('explore')}
-            alt="The Activity 2×2 of Srcly's files, complexity against commits, with the Hot mess quadrant selected.">
+            alt="The Activity 2×2 of srcly's files, complexity against commits, with the Hot mess quadrant selected.">
             <p>Plots two metrics against each other and names the four quadrants. Drag a cut-off line to move items between quadrants.</p>
           </View>
           <View shot={shot('code-inspector')} title="Code viewer" guide={doc('findings')}
-            alt="The code viewer showing buildViewModel, the most complex function in Srcly, with its metrics and marked lines.">
+            alt="The code viewer showing buildViewModel, the most complex function in srcly, with its metrics and marked lines.">
             <p>Shows the source with its metrics and findings. Click a metric to mark its lines in the code, such as each branch that adds to complexity.</p>
           </View>
           <View shot={shot('graph')} title="Graph: imports" guide={doc('explore')}
-            alt="The import graph centered on Srcly's treemap folder, with importers on the left and imports on the right.">
+            alt="The import graph centered on srcly's treemap folder, with importers on the left and imports on the right.">
             <p>Shows what imports a folder or file on the left, and what it imports on the right. Reads TypeScript and Python.</p>
           </View>
           <View shot={shot('symbols')} title="Graph: symbols" guide={doc('explore')}
@@ -135,7 +135,7 @@ export function Landing(props: { base: string }) {
             <p>Traces how a value moves through calls, forward or backward, from a route, a function or one expression.</p>
           </View>
           <View shot={shot('compare')} title="Compare" guide={doc('reports')}
-            alt="Compare mode for Srcly pull request 354: 6 risk metrics worse, 1 better, with the changed files and SymbolInspector.tsx selected.">
+            alt="Compare mode for srcly pull request 354: 6 risk metrics worse, 1 better, with the changed files and SymbolInspector.tsx selected.">
             <p>Shows which metrics a PR, branch or worktree made worse or better, file by file. Step through a PR one commit at a time.</p>
           </View>
         </div>
@@ -161,7 +161,7 @@ export function Landing(props: { base: string }) {
           <Workflow title="Clean up exports nobody uses">
             <li>Run <code>uvx srcly fix .</code> to print a diff of the safe fixes.</li>
             <li>Add <code>--write</code> to apply them.</li>
-            <li>Srcly lists unreachable files and never deletes them. A framework can load a file with no import. Reachability follows imports from the entries Srcly finds, plus any you add in <code>srcly.toml</code>.</li>
+            <li>srcly lists unreachable files and never deletes them. A framework can load a file with no import. Reachability follows imports from the entries srcly finds, plus any you add in <code>srcly.toml</code>.</li>
           </Workflow>
         </div>
       </Scope>
@@ -224,15 +224,15 @@ export function Landing(props: { base: string }) {
       <Scope id="built" title="How I built it" class="built">
         <div class="built-grid">
           <div class="prose">
-            <p>I started Srcly in 2025 because I wanted to look at a codebase as a whole: where the code is, how complex it is, how often it changes, and how the pieces connect. A file list can't show that. A map can.</p>
+            <p>I started srcly in 2025 because I wanted to look at a codebase as a whole: where the code is, how complex it is, how often it changes, and how the pieces connect. A file list can't show that. A map can.</p>
             <p>It is a FastAPI server and a SolidJS client. The scan runs Lizard for broad language coverage, and tree-sitter analyzers where I want more than a function count. Everything lands in one tree of folders, files, functions and scopes, and the metrics roll up that tree so any level can be sorted, colored and ranked. The data-flow engine is TypeScript, so it runs as a Node process that starts only when you open that view.</p>
             <p>A few things I learned on the way:</p>
             <ul>
               <li>A measured 0 and "not measured" are different answers. If a missing value shows as 0, code where nothing ran looks clean. So N/A is its own state everywhere: hatched on the map, named in reports, and counted as lost coverage in compare.</li>
               <li>Show the lines behind a number. The overlay that marks them exposed a nesting bug that had inflated hotspot scores for long <code>else if</code> chains.</li>
-              <li>The dependency graph took six rounds of before-and-after screenshots to read well. I tried ELK for layout and dropped it, because I couldn't steer its packing and edge bundling. Srcly now uses its own grid and router, and boxes never move after layout.</li>
+              <li>The dependency graph took six rounds of before-and-after screenshots to read well. I tried ELK for layout and dropped it, because I couldn't steer its packing and edge bundling. srcly now uses its own grid and router, and boxes never move after layout.</li>
             </ul>
-            <p>The longer story is on <a href="https://byroni.us/projects/srcly" target="_blank" rel="noreferrer">the Srcly project page <ExternalLink size={12}/></a>, with posts on <a href="https://byroni.us/blog/making-srclys-dependency-graph-readable" target="_blank" rel="noreferrer">the dependency graph</a>, <a href="https://byroni.us/blog/showing-the-lines-behind-srclys-metrics" target="_blank" rel="noreferrer">the metric overlay</a> and <a href="https://byroni.us/blog/srcly-compare-what-a-pr-did-to-the-codebase" target="_blank" rel="noreferrer">compare</a>.</p>
+            <p>The longer story is on <a href="https://byroni.us/projects/srcly" target="_blank" rel="noreferrer">the srcly project page <ExternalLink size={12}/></a>, with posts on <a href="https://byroni.us/blog/making-srclys-dependency-graph-readable" target="_blank" rel="noreferrer">the dependency graph</a>, <a href="https://byroni.us/blog/showing-the-lines-behind-srclys-metrics" target="_blank" rel="noreferrer">the metric overlay</a> and <a href="https://byroni.us/blog/srcly-compare-what-a-pr-did-to-the-codebase" target="_blank" rel="noreferrer">compare</a>.</p>
           </div>
           <figure class="arch">
             <Architecture/>

@@ -1,11 +1,11 @@
 ---
 name: srcly-capabilities
-description: Draft or update a repo's capabilities files (docs/capabilities/*.yaml) from Srcly's facts, and keep them passing `srcly capabilities check`. Use when asked to map what a product does, write a first capabilities map for a repo, or fix a failing capabilities check after a code change.
+description: Draft or update a repo's capabilities files (docs/capabilities/*.yaml) from srcly's facts, and keep them passing `srcly capabilities check`. Use when asked to map what a product does, write a first capabilities map for a repo, or fix a failing capabilities check after a code change.
 ---
 
-# Srcly capabilities
+# srcly capabilities
 
-A capabilities map says, in human words, what the product does, and points at the code and tests behind each promise. The schema and the check's rules are in Srcly's `docs/capabilities.md`. Read it first.
+A capabilities map says, in human words, what the product does, and points at the code and tests behind each promise. The schema and the check's rules are in srcly's `docs/capabilities.md`. Read it first.
 
 ## Update the map in a PR (every code change)
 
@@ -28,7 +28,7 @@ The goal is a map a person can read in 10 minutes and say "yes, that is the prod
 
 ### 1. Gather the facts
 
-Run these from the repository root. Each one reuses Srcly's saved analysis.
+Run these from the repository root. Each one reuses srcly's saved analysis.
 
 ```bash
 uvx srcly report . --out .srcly --format both     # folders, sizes, file classes ("Not ranked as code")
@@ -98,7 +98,7 @@ When the user asks how one subsystem works ("how is a note saved?"), write a gui
 uvx srcly describe . --out tmp/describe-pack.md     # add --capability <id> for one area
 ```
 
-Read the pack and write `tmp/describe-answers.json`: one `{path, hash, summary}` per file, `path` and `hash` copied from the pack, `summary` one or two plain sentences on what the file does. Then store it with `uvx srcly describe . --apply tmp/describe-answers.json`. The summaries live in Srcly's cache, not the repo, and show as generated. Do not write summaries into the area files.
+Read the pack and write `tmp/describe-answers.json`: one `{path, hash, summary}` per file, `path` and `hash` copied from the pack, `summary` one or two plain sentences on what the file does. Then store it with `uvx srcly describe . --apply tmp/describe-answers.json`. The summaries live in srcly's cache, not the repo, and show as generated. Do not write summaries into the area files.
 
 ### 8. Draft layers (optional)
 

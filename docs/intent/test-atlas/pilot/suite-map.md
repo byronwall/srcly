@@ -1,8 +1,8 @@
 # Suite terrain: orient in one minute
 
-## Srcly
+## srcly
 
-![Srcly test overview](srcly-overview.svg)
+![srcly test overview](srcly-overview.svg)
 
 **Default change loop:** client and engine `pnpm test` within their directories; server `uv run --locked pytest`. Use a focused selector before a whole suite. Client model tests do not start a server. Server tests range from direct service functions to ASGI requests that start a real local Node subprocess. Look at the case, not just the directory.
 

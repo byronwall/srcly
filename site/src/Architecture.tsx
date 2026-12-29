@@ -1,4 +1,4 @@
-/** Srcly's architecture, left to right: entry points, the scan, its cache, and what reads it. */
+/** srcly's architecture, left to right: entry points, the scan, its cache, and what reads it. */
 export function Architecture() {
   const box = (x: number, y: number, w: number, h: number, title: string, lines: string[], tone = '') =>
     <g class={`arch-box ${tone}`}>
@@ -8,7 +8,7 @@ export function Architecture() {
     </g>;
   const arrow = (d: string) => <path class="arch-edge" d={d} marker-end="url(#arch-head)"/>;
   return <svg class="arch-svg" viewBox="0 0 640 380" role="img" aria-labelledby="arch-title arch-desc">
-    <title id="arch-title">How Srcly fits together</title>
+    <title id="arch-title">How srcly fits together</title>
     <desc id="arch-desc">The uvx srcly command starts a FastAPI server. A scan runs Lizard and tree-sitter analyzers in worker processes, builds one tree with rolled-up metrics, and saves it in the user cache. Checkers run beside the scan. The SolidJS app and the headless commands read the same scan. A Node data-flow engine starts only when the data-flow view needs it.</desc>
     <defs>
       <marker id="arch-head" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse">

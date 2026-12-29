@@ -4,7 +4,7 @@ Use `report` to scan a repository and write a Markdown summary plus JSON artifac
 
 ## Create a report for a review
 
-From a checkout that has Srcly installed, this command reports on the included `solid-route` example:
+From a checkout that has srcly installed, this command reports on the included `solid-route` example:
 
 ```bash
 uvx srcly report engine/examples/solid-route --out tmp/solid-route-report --profile frontend --limit 5
@@ -28,7 +28,7 @@ The default report writes these artifacts:
 | `report.md` | What did the scan find, what ranked highest, and what should I inspect first? |
 | `manifest.json` | Which revision, scan state, checkers, and coverage details produced this report? |
 | `findings.top.json` | What evidence should an agent load first from the findings queue? |
-| `action-plan.md` | What review tasks did Srcly derive from the ranked evidence? Inspect the cited source before acting. |
+| `action-plan.md` | What review tasks did srcly derive from the ranked evidence? Inspect the cited source before acting. |
 | `tree.summary.json` | Which folders and files make up the compact repository summary? |
 | `findings.json` | What are the machine-readable ranked findings up to `--limit`, with their evidence? |
 | `hotspots.json` | Which files or functions rank highest for the selected single metric? |
@@ -39,11 +39,11 @@ The default report writes these artifacts:
 
 The manifest identifies artifact paths and scan provenance. `report.md` is a practical first read; the JSON files support targeted tools and agent workflows. Use `--include-tree` to include the full raw tree or `--include-dependencies` to include the TypeScript and TSX import graph. Use `--dataflow` to add `dataflow.md` and a Data flow section in `report.md`; it needs Node 18 or newer and takes minutes on a large app.
 
-If you add `--quadrant <preset>`, Srcly also writes `quadrants.json` with the full member lists for the selected 2×2. The report's Markdown section gives a compact readable summary.
+If you add `--quadrant <preset>`, srcly also writes `quadrants.json` with the full member lists for the selected 2×2. The report's Markdown section gives a compact readable summary.
 
 ## Choose a profile and ranking metric
 
-The findings queue uses one profile: `general`, `frontend`, `backend`, `typescript`, `python`, or `docs`. Profiles weight available risk-related metrics to suggest a review order. The top files and functions tables rank by one metric. If you omit `--metric`, Srcly chooses the profile's lead metric. Specify one when you need consistent rankings across runs:
+The findings queue uses one profile: `general`, `frontend`, `backend`, `typescript`, `python`, or `docs`. Profiles weight available risk-related metrics to suggest a review order. The top files and functions tables rank by one metric. If you omit `--metric`, srcly chooses the profile's lead metric. Specify one when you need consistent rankings across runs:
 
 ```bash
 uvx srcly report . --profile frontend --metric complexity --limit 20 --out .srcly
@@ -61,7 +61,7 @@ Presets include `activity`, `blast_radius`, `component_weight`, `comment_noise`,
 
 ## Check freshness and coverage
 
-Srcly reuses cached analysis when the files and checker signatures are unchanged. Use `--refresh` to rescan and rerun checks; use `--verbose` for per-file progress on stderr:
+srcly reuses cached analysis when the files and checker signatures are unchanged. Use `--refresh` to rescan and rerun checks; use `--verbose` for per-file progress on stderr:
 
 ```bash
 uvx srcly report . --refresh --out .srcly --verbose

@@ -1,4 +1,4 @@
-# Srcly Design Audit Against DESIGN.md
+# srcly Design Audit Against DESIGN.md
 
 Date: 2026-05-03
 Scope: `DESIGN.md`, `client/src` styling architecture, and `docs/00-main.png`

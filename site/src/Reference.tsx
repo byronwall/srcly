@@ -32,7 +32,7 @@ const analyzers: [string, string, string][] = [
   ['Python', 'tree-sitter', 'Functions, classes and nested scopes, complexity, cognitive complexity, nesting, comment noise'],
   ['CSS, SCSS', 'tree-sitter', 'Each rule and at-rule block as a scope'],
   ['Markdown', 'tree-sitter', 'Heading sections, code blocks and block quotes as scopes, data URL count'],
-  ['Jupyter notebooks', 'Srcly\'s notebook reader', 'Each cell as a scope; LOC counts cell source, never outputs'],
+  ['Jupyter notebooks', 'srcly\'s notebook reader', 'Each cell as a scope; LOC counts cell source, never outputs'],
   ['Go, Java, C, C++, C#, PHP and the rest Lizard reads', 'Lizard', 'Functions, complexity, parameters'],
   ['YAML, shell, HTML and other text', 'line count only', 'LOC and size; other metrics are N/A'],
 ];
@@ -40,7 +40,7 @@ const analyzers: [string, string, string][] = [
 const checkers: [string, string][] = [
   ['tsc', 'The project\'s own tsc --noEmit for each tsconfig, when node_modules/.bin has it'],
   ['eslint', 'The project\'s eslint and its config, when it has both'],
-  ['ruff', 'Bundled with Srcly. Uses the project\'s ruff config, or bug-finding rules (E9, E722, F, B, PLE) labelled "srcly defaults"'],
+  ['ruff', 'Bundled with srcly. Uses the project\'s ruff config, or bug-finding rules (E9, E722, F, B, PLE) labelled "srcly defaults"'],
   ['srcly TS rules', 'TS files no project tool covers: explicit any, @ts-ignore without a reason, @ts-nocheck, chains of non-null assertions, a comment that only repeats the next line (low rank)'],
   ['srcly reachability', 'Unreachable files and unused exports, walking imports from detected entries'],
   ['srcly Solid rules, await-in-loop', 'Solid cleanups returned from onMount or createEffect, and await inside a loop'],
@@ -94,7 +94,7 @@ export function Reference(props: { doc: (slug: string) => string }) {
 
     <details class="ref-block" id="ref-languages">
       <summary>Languages and analyzers</summary>
-      <p>Srcly picks an analyzer by file extension. Git-ignored files and folders such as <code>node_modules</code> and <code>dist</code> are skipped.</p>
+      <p>srcly picks an analyzer by file extension. Git-ignored files and folders such as <code>node_modules</code> and <code>dist</code> are skipped.</p>
       <div class="table-scroll">
         <table class="table">
           <thead><tr><th>Files</th><th>Analyzer</th><th>What it adds</th></tr></thead>
@@ -113,7 +113,7 @@ export function Reference(props: { doc: (slug: string) => string }) {
 
     <details class="ref-block" id="ref-config">
       <summary>Configuration</summary>
-      <p>Most projects need none. Two files at the Git root change what Srcly checks. <a href={props.doc('configuration')}>Configuration guide</a></p>
+      <p>Most projects need none. Two files at the Git root change what srcly checks. <a href={props.doc('configuration')}>Configuration guide</a></p>
       <pre><code>{'# srcly.toml: extra entry points for reachability\n[reachability]\nentries = ["app/scripts/**/*.ts"]\n\n# srcly.toml: file classes by glob (they win over the built-in rules)\n[classes]\nconfig = ["tools/**"]\n\n# .srcly/rules/*.yml: ast-grep rules reported beside tsc, eslint and ruff'}</code></pre>
       <table class="table env">
         <tbody><For each={env}>{([name, text]) => <tr><td><code>{name}</code></td><td>{text}</td></tr>}</For></tbody>

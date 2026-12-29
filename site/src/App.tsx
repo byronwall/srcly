@@ -8,24 +8,24 @@ import { ScreenshotViewer } from './ScreenshotViewer';
 import { docs } from './docsSource';
 
 export const pages = [
-  { slug: 'overview', title: 'Overview', description: 'Choose a path through Srcly, from a quick tour to your first local analysis.' },
+  { slug: 'overview', title: 'Overview', description: 'Choose a path through srcly, from a quick tour to your first local analysis.' },
   { slug: 'tour', title: 'Product tour', description: 'See how the explorer connects repository structure, code, and analysis.' },
-  { slug: 'design', title: 'Design decisions', description: 'Learn what Srcly measures, how it presents evidence, and where its limits are.' },
-  { slug: 'get-started', title: 'Get started', description: 'Install Srcly and analyze your first codebase.' },
+  { slug: 'design', title: 'Design decisions', description: 'Learn what srcly measures, how it presents evidence, and where its limits are.' },
+  { slug: 'get-started', title: 'Get started', description: 'Install srcly and analyze your first codebase.' },
   { slug: 'explore', title: 'Explore a codebase', description: 'Navigate the treemap, hotspots, explorer, and code view.' },
   { slug: 'changes', title: 'Review changes', description: 'See the code a branch or a time window edited, and what to review first.' },
   { slug: 'metrics', title: 'Metrics', description: 'Understand metric values, scope, and coverage.' },
-  { slug: 'findings', title: 'Findings', description: 'Read checker findings and understand what Srcly measured.' },
+  { slug: 'findings', title: 'Findings', description: 'Read checker findings and understand what srcly measured.' },
   { slug: 'data-flow', title: 'Data flow', description: 'Trace TypeScript, JavaScript, and Python values through the codebase.' },
   { slug: 'reports', title: 'Reports', description: 'Write compact, reviewable analysis artifacts.' },
-  { slug: 'cli', title: 'Command line', description: 'Use Srcly commands in scripts and agent workflows.' },
+  { slug: 'cli', title: 'Command line', description: 'Use srcly commands in scripts and agent workflows.' },
   { slug: 'configuration', title: 'Configuration', description: 'Set project rules, ignores, and analysis options.' },
   { slug: 'changelog', title: 'Changelog', description: 'What shipped in each release, newest first.' },
 ];
 
 const groups = [
   { title: 'Discover', slugs: ['overview', 'tour', 'design', 'changelog'] },
-  { title: 'Use Srcly', slugs: ['get-started', 'explore', 'changes', 'metrics', 'findings', 'data-flow'] },
+  { title: 'Use srcly', slugs: ['get-started', 'explore', 'changes', 'metrics', 'findings', 'data-flow'] },
   { title: 'Automate & configure', slugs: ['reports', 'cli', 'configuration'] },
 ];
 const base = import.meta.env.BASE_URL;

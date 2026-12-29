@@ -751,7 +751,7 @@ def render_markdown_report(
     copies = sum(len(finding["copies"]) for finding in findings)
     metric, label = files["metric"], files["label"]
     lines = [
-        "# Srcly Code Quality Report",
+        "# srcly Code Quality Report",
         "",
         "## Summary",
         "",
@@ -963,9 +963,9 @@ def _checks_line(info: dict[str, Any] | None) -> str:
 
 
 def render_agent_skill() -> str:
-    return """# Srcly Code Quality Skill
+    return """# srcly Code Quality Skill
 
-Use this skill when asked to review, prioritize, or improve a codebase using Srcly artifacts.
+Use this skill when asked to review, prioritize, or improve a codebase using srcly artifacts.
 
 ## Workflow
 
@@ -1000,7 +1000,7 @@ def render_action_plan(
     *, findings: list[dict[str, Any]], profile: str, rule_rows: list[dict[str, Any]] = (), not_checked: list[str] = ()
 ) -> str:
     lines = [
-        "# Srcly Action Plan",
+        "# srcly Action Plan",
         "",
         f"Profile: `{profile}`",
         "",

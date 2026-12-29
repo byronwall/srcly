@@ -1,6 +1,6 @@
 # Journeys: user flow maps
 
-A journey map is one YAML file in this folder (or anywhere under `docs/` with top-level `surfaces:` and `transitions:`). It names an app's **surfaces** (the screens and panels a person reaches), the **transitions** between them (what they press), and **scenarios**: a named person's job walked step by step, today and as proposed, with an estimated chance that a read-in person gets each step right (see [Odds](#odds)). Srcly draws it in the Journeys view and checks it against the code it links. Schema v0 is in `docs/intent/user-flow-maps/shape-brief.md`; this page is the working loop and the rules.
+A journey map is one YAML file in this folder (or anywhere under `docs/` with top-level `surfaces:` and `transitions:`). It names an app's **surfaces** (the screens and panels a person reaches), the **transitions** between them (what they press), and **scenarios**: a named person's job walked step by step, today and as proposed, with an estimated chance that a read-in person gets each step right (see [Odds](#odds)). srcly draws it in the Journeys view and checks it against the code it links. Schema v0 is in `docs/intent/user-flow-maps/shape-brief.md`; this page is the working loop and the rules.
 
 Run every command from `server/` as `uv run srcly journeys <command> ..` (or `srcly journeys …` from an installed srcly, with the repo as the path). Without `--map`, a command covers every map srcly finds; pass `--map <file>` (repo-relative or absolute) to work on one.
 

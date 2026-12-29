@@ -1,11 +1,11 @@
 """
 Generated plain-English summaries for claimed files that state no description of their own (#533).
 
-Srcly holds no model keys, so it never writes a summary itself. ``srcly describe .`` prints a prompt
+srcly holds no model keys, so it never writes a summary itself. ``srcly describe .`` prints a prompt
 pack: each claimed code file with no description and no current summary, with its path, content
 hash and text. An agent answers it, and ``srcly describe . --apply answers.json`` stores the answers.
 
-The store lives in Srcly's cache, never in the repo: ``<cache>/summaries/<root key>.json``, one
+The store lives in srcly's cache, never in the repo: ``<cache>/summaries/<root key>.json``, one
 entry per path with the summary and the hash of the text it describes. A summary is shown marked as
 generated, and as "may be stale" when the file's current hash differs from the stored one: the file
 changed after the summary was written. The hash is SHA-256 of the file's bytes, read by one function
@@ -182,7 +182,7 @@ def render_pack(root: Path, files: List[Tuple[str, List[str]]]) -> str:
         '[{"path": "src/example.ts", "hash": "<hash>", "summary": "One or two sentences."}]',
         "```",
         "",
-        f"Then store the answers: `{command} --apply <answers.json>`. Srcly keeps them in its own cache, not in the repo.",
+        f"Then store the answers: `{command} --apply <answers.json>`. srcly keeps them in its own cache, not in the repo.",
     ]
     if not files:
         head += ["", "Every claimed code file has a description or a current summary. Nothing to write."]

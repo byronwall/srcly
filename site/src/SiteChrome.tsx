@@ -3,7 +3,7 @@ import { SiteSearch } from './SiteSearch';
 
 export function Header(props: { base: string; active?: 'tour' | 'docs' }) {
   return <header class="site-header">
-    <a class="brand" href={props.base} aria-label="Srcly home"><Mark/><span>srcly</span></a>
+    <a class="brand" href={props.base} aria-label="srcly home"><Mark/><span>srcly</span></a>
     {props.active === 'tour' ? <SiteSearch base={props.base}/> : null}
     <nav aria-label="Main navigation">
       {props.active === 'docs' ? <a href={props.base}>Guide</a> : null}

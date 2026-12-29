@@ -1,11 +1,11 @@
 ---
 name: srcly-code-quality
-description: Use Srcly headless reports to triage code quality hotspots, inspect repository structure, and prioritize safe refactors from compact metrics artifacts.
+description: Use srcly headless reports to triage code quality hotspots, inspect repository structure, and prioritize safe refactors from compact metrics artifacts.
 ---
 
-# Srcly Code Quality
+# srcly Code Quality
 
-Use this skill when asked to review a codebase, find refactor targets, prioritize technical debt, explain code quality risks, or plan agentic follow-up work using Srcly.
+Use this skill when asked to review a codebase, find refactor targets, prioritize technical debt, explain code quality risks, or plan agentic follow-up work using srcly.
 
 ## Core Workflow
 
@@ -168,7 +168,7 @@ When reporting back:
 
 ## Safety Rules
 
-- Do not claim Srcly findings are bugs without reading the code.
+- Do not claim srcly findings are bugs without reading the code.
 - Do not paste large JSON artifacts into chat.
 - Do not edit based only on metric rank; inspect implementation and tests first.
 - After code changes, rerun the command. The saved analysis is checked against every file and rescanned when anything changed; `--refresh` forces a rescan and fresh lint and type checks.

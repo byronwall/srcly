@@ -7,7 +7,7 @@ Map quality: warnings that say a valid map is not yet a good one, and the next f
   claim, directly or through one file (the static import graph; the hop lets an integration test
   reach the code through the server or module it drives). A borrowed test makes the coverage numbers lie. End-to-end tests
   (``e2e/``, ``playwright/``, ``cypress/``) drive the app, not its files, so they are left out, and
-  so is a test that imports no repo file or whose imports Srcly cannot read. An import through a
+  so is a test that imports no repo file or whose imports srcly cannot read. An import through a
   barrel counts for the barrel as well as the file that defines the name.
 - ``shared-file``: a code file claimed whole by several nodes. Narrow it with ``only:``, or give it
   to the parent. A file every owner narrows with ``only:`` is shared on purpose.

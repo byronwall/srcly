@@ -30,7 +30,7 @@ These checks establish inventory coverage, not the correctness of every prose as
 ## External claims independently checked
 
 - The [creator's 2007 CRAP article](https://www.artima.com/weblogs/viewpost.jsp?thread=215899) confirms Savoia/Evans, the formula, basis-path coverage, and experimental thresholds. Arithmetic checks passed for C=5/q=0, C=10/q=.5 and C=31/q=1.
-- [CodeScene's documentation](https://docs.enterprise.codescene.io/latest/guides/technical/hotspots.html) supports combining activity context with structural investigation. Its benefit claims do not establish Srcly effectiveness.
+- [CodeScene's documentation](https://docs.enterprise.codescene.io/latest/guides/technical/hotspots.html) supports combining activity context with structural investigation. Its benefit claims do not establish srcly effectiveness.
 - [coverage.py's branch documentation](https://coverage.readthedocs.io/en/latest/branch.html) distinguishes branch destinations, exclusions, and opportunity counts.
 - [typescript-eslint](https://typescript-eslint.io/rules/no-unsafe-assignment/) confirms that unsafe assignment analysis needs type information. Counting explicit `any` cannot substitute for it.
 - The [Git log manual](https://git-scm.com/docs/git-log) supports explicit history traversal and warns that `--follow` handles a single file.

@@ -2,7 +2,7 @@
 
 These observations concern the pinned sources, not this proposal's future product. Timings are one local pass on Linux, Node 24.22.3, Python 3.13.5 and provisioned dependencies, not general budgets. Concurrent process load and caches can change them. Where Chromium was required I used local Chromium 158.0.8127.0 via the Playwright executable slot because the normal browser download failed in this environment. No app sources, workflows or test selectors were changed to make the results pass.
 
-## Srcly
+## srcly
 
 | Command (from indicated directory) | Observation |
 |---|---|
@@ -11,7 +11,7 @@ These observations concern the pinned sources, not this proposal's future produc
 | `client: pnpm e2e` | 42 passed, 1 intentionally skipped (return latency requires `SRCLY_MEASURE=1`); 2m20s including build/start, no retries. Selected case times: Touched/Net 2.6s, history open 1.9s, failed new anchor 3.2s, live source refresh 3.6s. **These case times exclude startup.** |
 | `bash build-srcly.sh` then `uv run --no-project --python 3.13 --with ./server/dist/srcly-*.whl pytest -q scripts/test_package.py` | Build 26.0 s, 3 installed tests passed in 9.4 s wall including setup. Only known tree-sitter warnings. |
 
-Survey and full non-browser package suites weren't run as part of this manual study. No assertion of complete Srcly CI coverage.
+Survey and full non-browser package suites weren't run as part of this manual study. No assertion of complete srcly CI coverage.
 
 ## Draftably
 

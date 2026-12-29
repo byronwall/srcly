@@ -552,7 +552,7 @@ export default function JourneysView(props: { rootPath: string; onOpenAt: (at: s
             }>
               <p class="jr-empty">
                 {isOutageError(loaded.error)
-                  ? "This map could not be read: the Srcly server isn't answering. It loads again when the server is back."
+                  ? "This map could not be read: the srcly server isn't answering. It loads again when the server is back."
                   : `This map could not be read: ${String(loaded.error?.message ?? loaded.error)}`}
               </p>
             </Show>

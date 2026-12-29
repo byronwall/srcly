@@ -2,7 +2,7 @@
 
 The **Changes** view shows the code a window of Git history edited. Use it after a coding session to answer three questions: where did the work happen, what changed in the shape of the code, and what should you review first. A window changes which code is visible. It does not recolor a map of the whole repository.
 
-<figure><a href="/srcly/screenshots/changes.jpg" target="_blank" rel="noreferrer"><img src="/srcly/screenshots/changes.jpg" alt="The Changes view of Srcly's own repository, with parseLocation selected" width="1440" height="900" loading="lazy" /></a><figcaption>The commits that built Change Lens. The map shows only edited chunks, grouped by folder and file. <code>parseLocation</code> is selected: its complexity went from 47 to 52, so it is in <b>Already complex and changed</b>.</figcaption></figure>
+<figure><a href="/srcly/screenshots/changes.jpg" target="_blank" rel="noreferrer"><img src="/srcly/screenshots/changes.jpg" alt="The Changes view of srcly's own repository, with parseLocation selected" width="1440" height="900" loading="lazy" /></a><figcaption>The commits that built Change Lens. The map shows only edited chunks, grouped by folder and file. <code>parseLocation</code> is selected: its complexity went from 47 to 52, so it is in <b>Already complex and changed</b>.</figcaption></figure>
 
 ## Open the view
 
@@ -22,14 +22,14 @@ The view reads the checked-out branch. Staged and unstaged edits are included as
 
 ### Off the default branch
 
-When the checkout is on another branch, or on the default branch but behind its upstream, the status row names the branch and how far it is behind and ahead of the default branch (`origin/main` when it exists and is not behind local `main`). A time window then gets a **History** toggle: **Branch** reads the checked-out branch, and **origin/main** reads the default branch's commits. Srcly reads Git objects only. It never checks out a branch or touches the working tree, so main history leaves out uncommitted edits.
+When the checkout is on another branch, or on the default branch but behind its upstream, the status row names the branch and how far it is behind and ahead of the default branch (`origin/main` when it exists and is not behind local `main`). A time window then gets a **History** toggle: **Branch** reads the checked-out branch, and **origin/main** reads the default branch's commits. srcly reads Git objects only. It never checks out a branch or touches the working tree, so main history leaves out uncommitted edits.
 
 When the branch has no commits in a time window, the window reads the default branch and a note says so. Pick **Branch** to go back. When a window on the branch is empty and the default branch has commits in the same time (the last 7 days for **This branch**), the empty view offers a button that shows them. **This branch** always compares the branch with its merge base.
 - **Custom** takes two revisions, a time range, or both.
 
-Srcly reads one history: the first-parent log of the branch. A merge commit counts once, as its diff against its first parent, so merged work is never counted twice and other branches never mix in. A merge of the default branch into your branch is listed but not read, because those are upstream changes. A note names it. When the base is older than such a merge, "before" is the base with that merge's changes applied, so upstream work never reads as yours. If the merge overlaps your own earlier edits, the base stays as it is and a note says so. On the default branch itself, no merge is an upstream merge.
+srcly reads one history: the first-parent log of the branch. A merge commit counts once, as its diff against its first parent, so merged work is never counted twice and other branches never mix in. A merge of the default branch into your branch is listed but not read, because those are upstream changes. A note names it. When the base is older than such a merge, "before" is the base with that merge's changes applied, so upstream work never reads as yours. If the merge overlaps your own earlier edits, the base stays as it is and a note says so. On the default branch itself, no merge is an upstream merge.
 
-A window keeps its newest 200 commits. A time window reads at most the newest 5,000 commits to find its start, and a note says when that cuts it short. In a shallow clone, Srcly never reads past the oldest commit the clone holds, and a note says so. Binary files and files that Srcly's ignore rules skip (lockfiles, `.json`, images) are left out, and a note gives their count.
+A window keeps its newest 200 commits. A time window reads at most the newest 5,000 commits to find its start, and a note says when that cuts it short. In a shallow clone, srcly never reads past the oldest commit the clone holds, and a note says so. Binary files and files that srcly's ignore rules skip (lockfiles, `.json`, images) are left out, and a note gives their count.
 
 ## Touched and Net
 
@@ -39,7 +39,7 @@ The two differ when work was tried and put back. A function that a commit change
 
 ## What a chunk is
 
-A chunk is the unit the map draws. Srcly parses each changed file on both sides with the same analyzer the scan uses, then groups hunks this way:
+A chunk is the unit the map draws. srcly parses each changed file on both sides with the same analyzer the scan uses, then groups hunks this way:
 
 - A hunk belongs to the innermost named function, method or class that holds its lines. A callback or object literal with no name belongs to the named scope around it. Nested names are qualified, such as `Class.method`.
 - Comment and decorator lines right above a function or method belong to it, not to the class around it.
@@ -49,7 +49,7 @@ A chunk is the unit the map draws. Srcly parses each changed file on both sides 
 - A generated or vendored file is one chunk and is not analyzed. So is an empty file that was added or deleted.
 - A file that does not parse at the base or the head gets no symbols. Its chunks say **Syntax error**, and a note names the file.
 
-Srcly never invents a symbol. A chunk with no analyzer says **not measured**, never 0. So do heading and file-level chunks: no code metric applies to them.
+srcly never invents a symbol. A chunk with no analyzer says **not measured**, never 0. So do heading and file-level chunks: no code metric applies to them.
 
 Head and base chunks pair by path and name. When Git reports a renamed file, they pair by name across the two paths. Two scopes with the same name in one file pair by body: identical first, then closest. A symbol that left one file and appeared in another with a near-identical body is **moved**. A weaker guess is labeled **uncertain**, and so is a Markdown heading that was reworded above the same text. A file added in the window has no base, even when a renamed file held that path before. A line-number overlap alone is never a match. A pure rename with an unchanged body has equal before and after values: it is not an improvement or a regression.
 

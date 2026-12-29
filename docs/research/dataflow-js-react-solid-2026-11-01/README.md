@@ -1,4 +1,4 @@
-# Srcly gaps across JavaScript, React, and SolidJS
+# srcly gaps across JavaScript, React, and SolidJS
 
 Fix incorrect value paths and project access before expanding library name lists. Strengthen existing fixture assertions first. Keep offline observation packets optional until they add a justified finding beyond direct assertions.
 

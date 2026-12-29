@@ -2,7 +2,7 @@
  * Turns the repository's CHANGELOG.md (written by release-please) into a docs page.
  * The site reads that file when it builds, so each release updates the page with no manual step.
  */
-const intro = 'Every release of Srcly, newest first. This page is built from [`CHANGELOG.md`](https://github.com/byronwall/srcly/blob/main/CHANGELOG.md), which release-please writes when a release PR merges.';
+const intro = 'Every release of srcly, newest first. This page is built from [`CHANGELOG.md`](https://github.com/byronwall/srcly/blob/main/CHANGELOG.md), which release-please writes when a release PR merges.';
 
 export function changelogMarkdown(raw: string): string {
   const out = ['# Changelog', '', intro, ''];

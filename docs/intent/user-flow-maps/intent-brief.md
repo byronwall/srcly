@@ -12,7 +12,7 @@ last_updated: "2026-12-15"
 
 A flow map shows what an application contains, how screens connect and how a person completes a task.
 
-Srcly should render it beside its capability machinery: capabilities say what a product does and point at the code and tests behind each promise, and a flow map says how a person uses those capabilities, with a picture of each step where one exists. A standalone template shell runs alongside it, for maps made on the spot and thrown away.
+srcly should render it beside its capability machinery: capabilities say what a product does and point at the code and tests behind each promise, and a flow map says how a person uses those capabilities, with a picture of each step where one exists. A standalone template shell runs alongside it, for maps made on the spot and thrown away.
 
 ## What matters most
 
@@ -56,7 +56,7 @@ Srcly should render it beside its capability machinery: capabilities say what a 
 - The prototype's visual grammar works: graph, scenario panel, step pictures.
 - Graph first is the more common start (documenting how an app works); scenario first (can a user do X?) is also supported.
 - Two renderers of one data model: a standalone template shell like the prototype, and srcly, which Byron prefers long term as his home for repo-specific docs.
-- Srcly ties it fairly tightly to capabilities; changing the capabilities schema is allowed, since nobody depends on it yet.
+- srcly ties it fairly tightly to capabilities; changing the capabilities schema is allowed, since nobody depends on it yet.
 
 ## Open for shaping
 
@@ -65,8 +65,8 @@ Srcly should render it beside its capability machinery: capabilities say what a 
 
 ## Current reality that matters
 
-- Srcly capabilities already have `state: planned | built`, `entry` refs to page files, `order` for journey steps, guides as ordered walkthroughs, and a check that fails on stale pointers.
-- Srcly already uses "Flows" for static call-graph flows; a user-flow feature needs a name that does not collide.
+- srcly capabilities already have `state: planned | built`, `entry` refs to page files, `order` for journey steps, guides as ordered walkthroughs, and a check that fails on stale pointers.
+- srcly already uses "Flows" for static call-graph flows; a user-flow feature needs a name that does not collide.
 - A separate `.diagram` DSL ("User Flow Workbench", `type application` / `flow` / `wireframe`) exists as a skill; its relation to this is unknown.
 - Each app needs its own capture harness.
 

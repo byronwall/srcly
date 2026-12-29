@@ -224,7 +224,7 @@ def claim(root: Path, cid: str, folder: str, tests: Optional[str] = None) -> str
     prefix = m.folder(folder)
     inside = [p for p in m.under(prefix) if p in m.sizes]
     if not inside:
-        raise SystemExit(f"{folder} holds no code files that Srcly counts")
+        raise SystemExit(f"{folder} holds no code files that srcly counts")
     code = [p for p in inside if p not in m.owners]
     elsewhere = [p for p in inside if p in m.owners and cid not in m.owners[p]]
     test_files: List[str] = []
@@ -258,7 +258,7 @@ def file_declarations(root: Path, path: str) -> Dict[str, Any]:
     by name through ``only:``, or the whole file. For the inspector's assign action."""
     m = _Map(root)
     if path not in m.sizes:
-        raise SystemExit(f"{path} is not a code file that Srcly counts")
+        raise SystemExit(f"{path} is not a code file that srcly counts")
     if not anchors.supported(path):
         raise SystemExit("only: works in TS, JS and Python files")
     found = anchors.declarations(m.root, [path]).get(path, {})
@@ -285,7 +285,7 @@ def claim_names(root: Path, cid: str, path: str, names: List[str]) -> str:
     n = m.node(cid)
     path = m.folder(path)
     if path not in m.sizes:
-        raise SystemExit(f"{path} is not a code file that Srcly counts")
+        raise SystemExit(f"{path} is not a code file that srcly counts")
     if not anchors.supported(path):
         raise SystemExit("only: works in TS, JS and Python files")
     refs = [r for r in n.refs if r.role in CODE_ROLES and r.path == path]

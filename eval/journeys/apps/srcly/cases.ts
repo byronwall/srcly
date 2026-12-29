@@ -12,7 +12,7 @@ export const app: App = {
   commit: "197bb4c449cd2303475536c4f49497f27c5864a2",
   // The engine binds TypeScript names. Without it, the symbol index misses each call inside a template string.
   setup: ["cd client && pnpm install --frozen-lockfile && pnpm build", "cd engine && pnpm install --frozen-lockfile && pnpm bundle", "cd server && uv sync --locked"],
-  about: "Srcly is a web app that reads a code repository and shows how big, tangled and connected its files and functions are. A small shop's repository is open in it.",
+  about: "srcly is a web app that reads a code repository and shows how big, tangled and connected its files and functions are. A small shop's repository is open in it.",
   told: [
     "It can put files in order from the most complicated down, and it knows which function makes a file complicated.",
     "It can show the code of any file or function.",

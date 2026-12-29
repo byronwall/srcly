@@ -99,7 +99,7 @@ Why one place: when the command and srcly each picked tests, the run used both l
 
 ## R15's exception
 
-R15 ([recommendations](research/metrics-2026-10-15/originals/recommendations.md), [reconciliation](research/metrics-2026-10-15/reconciliation.md)) says "do not launch mutation suites from Srcly". On 2026-12-06 Byron allowed one exception, with these limits:
+R15 ([recommendations](research/metrics-2026-10-15/originals/recommendations.md), [reconciliation](research/metrics-2026-10-15/reconciliation.md)) says "do not launch mutation suites from srcly". On 2026-12-06 Byron allowed one exception, with these limits:
 
 - A person or an agent starts it, on one symbol, on the functions one diff changed (widened from one symbol on 2026-12-10), or on the edits of one change (`--undo`). No scan, `report`, `findings`, `explain` or ranking runs it or reads its results.
 - Survivors are leads. The output gives no mutation score and no survivor rate. A survivor can be equivalent: no input that callers can give tells it apart.

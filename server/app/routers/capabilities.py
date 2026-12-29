@@ -24,7 +24,7 @@ router = APIRouter(prefix="/api/capabilities", tags=["capabilities"])
 
 @router.get("")
 def get_capabilities(path: str) -> Dict[str, Any]:
-    """`status` is `checked`, `no-map` (the repo has no area files: show normal Srcly), or `unavailable` with a `reason`."""
+    """`status` is `checked`, `no-map` (the repo has no area files: show normal srcly), or `unavailable` with a `reason`."""
     root = Path(path)
     if not root.is_dir():
         raise HTTPException(status_code=404, detail="Path not found")

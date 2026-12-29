@@ -98,7 +98,7 @@
       },
       {
         "id": "C3",
-        "statement": "Srcly renders it, tied fairly tightly to capabilities; altering the capabilities schema is allowed.",
+        "statement": "srcly renders it, tied fairly tightly to capabilities; altering the capabilities schema is allowed.",
         "kind": "hypothesis",
         "sources": [
           "S1",
@@ -299,7 +299,7 @@
           },
           {
             "n": 13,
-            "question": "Srcly only or standalone too?",
+            "question": "srcly only or standalone too?",
             "answer": "Parallel paths: a common shell like the prototype you fill with data, and srcly integration, which he prefers long term.",
             "effect": "Two renderers of one data model."
           },

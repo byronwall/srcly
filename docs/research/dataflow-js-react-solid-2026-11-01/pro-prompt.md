@@ -1,4 +1,4 @@
-# Srcly gaps across vanilla JavaScript, React, and SolidJS
+# srcly gaps across vanilla JavaScript, React, and SolidJS
 
 https://github.com/byronwall/srcly
 
@@ -92,7 +92,7 @@ Show alternatives and why you rejected them. Do not reduce the answer to adding 
 - Every recommendation needs repository evidence or a primary source, plus a reason it matters to srcly.
 - Include counterexamples and uncertainty. Missing types, unresolved symbols, unavailable roots, and unexecuted paths remain named unknowns.
 - Keep Python outside this mission except when a shared contract constrains the design.
-- Srcly uses a TypeScript engine, a Python server, and a Solid client. Use pnpm for JavaScript commands and uv for Python. Do not propose a framework rewrite.
+- srcly uses a TypeScript engine, a Python server, and a Solid client. Use pnpm for JavaScript commands and uv for Python. Do not propose a framework rewrite.
 - New language rules need annotated fixtures in `engine/examples/value-flow-basics/src/`. Analysis/corpus changes require `pnpm survey-gate`. Respect existing invocation pairing, generation consistency, named non-analysis outcomes, and centralized kind traits.
 - Any proposed real-repo Program measurement uses one process at a time with `node --max-old-space-size=4096`. Do not design concurrent multi-repo runs.
 - Do not commit, push, merge, or change srcly. Codex owns implementation and repository integration.

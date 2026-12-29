@@ -1,15 +1,15 @@
-# Srcly navigation atlas experiment
+# srcly navigation atlas experiment
 
 **Result:** keep a small curated capability graph and generate task recipes from it. Use folders as a comprehensive fallback and resolved import clusters as corroborating evidence, not as the navigation taxonomy.
 
-Studied public Srcly main `77dc8cfb6bb26f5190ea7204a3b663216a963306`. No product source, GitHub PR, settings, or user data were changed. The prototype is offline HTML with GitHub links pinned to that revision.
+Studied public srcly main `77dc8cfb6bb26f5190ea7204a3b663216a963306`. No product source, GitHub PR, settings, or user data were changed. The prototype is offline HTML with GitHub links pinned to that revision.
 
 ## What was built
 
 | Approach | Concrete result | Where it fits |
 | --- | --- | --- |
 | Folder + symbol index | 96 folder cards using the 1,681 tracked paths; named Python/TS-family declarations augment path lookup | Reliable base layer, especially for precise UI and navigation questions. It cannot explain what belongs together across the client and server. |
-| Resolved import communities | Srcly's own export yielded 1,124 tracked graph files and 2,942 distinct directed internal file-to-file pairs after collapsing symbol endpoints. Louvain grouped 892 connected files into 34 groups; 232 isolated graph files were left out of clusters. | Useful to discover coupling and check a proposed grouping. No direct client/server file import edges in this export; an HTTP contract is invisible to this view. |
+| Resolved import communities | srcly's own export yielded 1,124 tracked graph files and 2,942 distinct directed internal file-to-file pairs after collapsing symbol endpoints. Louvain grouped 892 connected files into 34 groups; 232 isolated graph files were left out of clusters. | Useful to discover coupling and check a proposed grouping. No direct client/server file import edges in this export; an HTTP contract is invisible to this view. |
 | Capability atlas | 13 named, overlapping capabilities, 72 distinct implementation/test paths, guides linked separately. Nothing claims ownership of unmapped files. | Best starting surface in this run. Source, test, and guide roles keep cross-folder navigation actionable. |
 | Task recipes | 8 focused change guides with an entry path, guardrail, and verification command | Strongest for known jobs. It is not the source of truth and misses work not yet covered by a recipe. |
 
@@ -43,7 +43,7 @@ Next: move from path dependencies to symbol/contract/test dependencies for revie
 
 ## Replay
 
-This archive includes `capabilities.tsv`, `recipes.tsv`, `tasks.tsv`, `atlas.py`, `drift.py`, `render.py`, the HTML, and both result JSON files. Example from fresh public Srcly checkout with working Python, uv, node/pnpm:
+This archive includes `capabilities.tsv`, `recipes.tsv`, `tasks.tsv`, `atlas.py`, `drift.py`, `render.py`, the HTML, and both result JSON files. Example from fresh public srcly checkout with working Python, uv, node/pnpm:
 
 ```sh
 git clone https://github.com/byronwall/srcly.git srcly

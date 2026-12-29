@@ -1,10 +1,10 @@
-# Srcly reference
+# srcly reference
 
 Deep notes on how the headless commands and the analysis engine behave. The [README](../README.md) is the short tour; the [CLI guide](https://byronwall.github.io/srcly/docs/cli/) lists each command. Metric definitions are on the site's [Reference](https://byronwall.github.io/srcly/#reference), generated from srcly's own metric catalog.
 
 ## Headless commands in depth
 
-Srcly can also run without opening the UI and emit agent-ready artifacts:
+srcly can also run without opening the UI and emit agent-ready artifacts:
 
 ```bash
 uvx srcly report . --out .srcly
@@ -106,9 +106,9 @@ The backend lives in the `server/app` package and is exposed as a FastAPI app.
     - Linux: `$XDG_CACHE_HOME/srcly/analysis` (default `~/.cache/srcly/analysis`)
     - Windows: `%LOCALAPPDATA%\srcly\Cache\analysis`
     - Set `SRCLY_CACHE_DIR` to use another location.
-  - Entries are keyed by the resolved path and checked against a fingerprint of every file's path, modification time and size (skipping `node_modules`, `.git` and the other ignored directories) plus the Srcly version. Any change triggers a fresh scan; reopening an unchanged repo loads instantly.
+  - Entries are keyed by the resolved path and checked against a fingerprint of every file's path, modification time and size (skipping `node_modules`, `.git` and the other ignored directories) plus the srcly version. Any change triggers a fresh scan; reopening an unchanged repo loads instantly.
   - The 20 most recent repos are kept on disk (gzipped), and the last 2 also in memory. Delete the folder to clear it.
-  - The symbol index that `srcly refs`, `path` and `mutate` read is saved beside it, in `derived/` (about 12 MB for a 1,200-file TypeScript repo, 20 kept). It is used again while the fingerprint, the Srcly code, every tsconfig and `package.json` the resolver read (also outside the repo) and the `node_modules` install markers are unchanged.
+  - The symbol index that `srcly refs`, `path` and `mutate` read is saved beside it, in `derived/` (about 12 MB for a 1,200-file TypeScript repo, 20 kept). It is used again while the fingerprint, the srcly code, every tsconfig and `package.json` the resolver read (also outside the repo) and the `node_modules` install markers are unchanged.
   - `POST /api/analysis/refresh` or `POST /api/scans` with `"force": true` ignores the cache and rescans.
 
 ### API surface (used by the UI)
