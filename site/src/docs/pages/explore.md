@@ -11,8 +11,13 @@ Use srcly's linked views to move from a broad signal to the source behind it. Th
 | Where is code concentrated? | Treemap | Open the largest folder or file, then inspect its children. |
 | Which files or functions rank highest for one signal? | Hot Spots | Check the metric, cohort, value, and witness. |
 | Which items have two signals at once? | 2×2 | Read the axis names and cut-offs; select points to inspect members. |
-| What imports this TypeScript or TSX module? | Dependency graph | Follow direct import relationships and their source locations. |
+| What imports this TypeScript or Python module? | Graph: Imports | Follow direct import relationships and their source locations. |
 | How does a modeled value move through supported code? | Data flow | Read the outcome, assumptions, and stop points. |
+| What did a branch or a week of work change? | [Changes](../changes/) | Start with the chunks listed for review. |
+| Which files must I read to follow one entry point? | Flows | Pick a flow, then read its call tree. |
+| What did the checks report? | [Findings](../findings/) | Read the rule and the source line. |
+| How does a person get a job done in this app? | [Journeys](../journeys/) | Open a scenario and find its hardest step. |
+| Which code and tests stand behind a feature? | Capabilities | Open a capability and read its tests. |
 
 These views are not interchangeable. The dependency graph describes imports; it does not establish runtime calls or value movement. Data flow traces selected modeled relations and has different language coverage. See [Data-flow analysis](../data-flow/) before interpreting a trace.
 
@@ -46,7 +51,19 @@ The cut-offs help you ask a question; they are not universal risk boundaries. A 
 
 Select a file or function from a tile or row to open the code viewer. Review the source, metric values, checker findings, and line evidence together. For a folder maximum, follow its witness function. For a checker finding, note the rule and tool that produced it. Some file classes, such as tests, docs, fixtures, generated, or vendored files, may be counted but left out of a default findings rank; see [Findings](../findings/).
 
-Use the dependency graph to understand direct TypeScript and TSX imports, including nearby path aliases and external packages when available. Use Data flow for modeled routes, values, or function effects. A missing edge is not proof that no relationship exists. The dependency graph may not cover other languages; data flow can stop at unsupported constructs. See [Configuration](../configuration/) for setup limits.
+Use the dependency graph to understand direct TypeScript, JavaScript and Python imports, including nearby path aliases and external packages when available. Use Data flow for modeled routes, values, or function effects. A missing edge is not proof that no relationship exists. The dependency graph may not cover other languages; data flow can stop at unsupported constructs. See [Configuration](../configuration/) for setup limits.
+
+## Follow an entry point in Flows
+
+A flow is an entry function and the files that its static calls reach, up to four calls deep. The **Flows** view draws one row for each flow and one column for each file. A full column is shared code. A lone square is a file that only one flow needs. Pick a flow to read its call tree in order.
+
+<figure><a href="/srcly/screenshots/flows.jpg" target="_blank" rel="noreferrer"><img src="/srcly/screenshots/flows.jpg" alt="The Flows grid: entry functions as rows, the files they read as columns" width="1440" height="900" loading="lazy" /></a><figcaption>The Flows view of srcly's own repository.</figcaption></figure>
+
+With no setup, the entries are functions that nothing calls. To name your own groups, such as jobs or API routes, see [Configuration](../configuration/#name-flows-and-layers).
+
+## See what the product does in Capabilities
+
+A capabilities map is a set of YAML files in `docs/capabilities/`. Each entry states one promise your product makes, and lists the code and tests behind it. When a repository has a map, the **Capabilities** view draws it and shows how much test code each promise has. See the [capabilities guide](https://github.com/byronwall/srcly/blob/main/docs/capabilities.md).
 
 ## A practical review sequence
 

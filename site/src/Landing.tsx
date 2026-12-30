@@ -139,7 +139,7 @@ export function Landing(props: { base: string }) {
             <p>Shows which metrics a PR, branch or worktree made worse or better, file by file. Step through a PR one commit at a time.</p>
           </View>
         </div>
-        <p class="aside">The app also has <a href={doc('findings')}>Findings</a>, <a href={doc('changes')}>Changes</a>, Flows and Journeys views.</p>
+        <p class="aside">The app also has <a href={doc('findings')}>Findings</a>, <a href={doc('changes')}>Changes</a>, <a href={doc('explore')}>Flows</a>, <a href={doc('explore')}>Capabilities</a> and <a href={doc('journeys')}>Journeys</a> views.</p>
       </Scope>
 
       <Scope id="workflows" title="Common workflows">
@@ -152,6 +152,16 @@ export function Landing(props: { base: string }) {
           <Workflow title="Review what a pull request did">
             <li>Click <b>Compare</b> and pick the PR, or run <code>uvx srcly compare main pr:42</code>.</li>
             <li>Read the risk metrics that got worse, then the changed files. The <b>Dependencies</b> tab shows the import graph before and after.</li>
+          </Workflow>
+          <Workflow title="Check that tests cover a change">
+            <li>Run <code>uvx srcly mutate --changed --base main -- pnpm vitest run</code> with your own test runner.</li>
+            <li>srcly breaks each statement you changed, one at a time, and lists the breaks that no test noticed.</li>
+            <li>Add a test, then run the printed ID with <code>--replay</code>. The <a href={doc('mutation')}>mutation testing guide</a> explains the result.</li>
+          </Workflow>
+          <Workflow title="See what a change can reach">
+            <li>Run <code>uvx srcly impact src/format.ts --symbol formatPrice</code> before you change a function, field or prop.</li>
+            <li>Read the status first. <i>partial</i> means that some paths stop before the proof is complete.</li>
+            <li>Read the places it reaches, then run the tests it lists. The <a href={doc('data-flow')}>data flow guide</a> explains the result.</li>
           </Workflow>
           <Workflow title="Stop big files from getting bigger">
             <li><code>report</code> writes <code>size_budget.json</code>: each code file over 5,000 tokens (bytes ÷ 4).</li>

@@ -27,6 +27,9 @@ By default, `uvx srcly report` writes compact artifacts intended to be safe for 
 - `findings.json` — machine-readable code-quality findings with metric evidence and agent prompts.
 - `tree.summary.json` — compressed tree for quick agent context.
 - `hotspots.json` — ranked metric hotspots.
+- `findings.top.json` and `action-plan.md` — the first findings to load, and the review tasks they suggest.
+- `manifest.json` — the revision, scan state and checker coverage behind the report.
+- `size_budget.json` — the baseline that `srcly check --ratchet` reads.
 - `metrics.schema.json` — metric definitions and interpretation hints.
 - `agent-skill.md` — reusable guidance for agents consuming the report.
 
@@ -38,7 +41,7 @@ uvx srcly report . --out .srcly --quadrant activity
 
 **Findings** (`finding_count`, `error_count`) come from lint and type checkers, with no setup. If the project has `node_modules/.bin/tsc` and a tsconfig, srcly runs `tsc --noEmit` per project, and it runs `eslint` when the project has eslint and a config. Python files always get `ruff`, which ships with srcly. It uses the project's ruff config when there is one, otherwise a small set of bug-finding rules labelled "srcly defaults". Every TS file gets srcly's own rules: explicit `any`, `@ts-ignore` without a reason, `@ts-nocheck`, and chains of non-null assertions. A project eslint with the matching rule on reports the same place under its own rule name too. Each tool runs in the background with a timeout. A tool that is missing, fails or times out leaves its files N/A with the reason, never 0. The code viewer lists each finding with its rule and the tool that reported it.
 
-**Data flow** (routes, value flow, function effects) runs srcly's bundled engine with Node.js 18 or newer from your PATH (set `SRCLY_NODE` to pick one). Without Node it shows N/A with the reason; the rest of srcly works without it. `srcly report` and the app also run the data-flow facts (dropped promises, impossible defenses, repeated forks, outside writes, I/O sites, implicit state) for TypeScript projects. `srcly report --no-dataflow` skips them, and `SRCLY_DATAFLOW_AUTO=0` turns off the app's background check.
+**Data flow** (routes, value flow, function effects) runs srcly's bundled engine with Node.js 18 or newer from your PATH (set `SRCLY_NODE` to pick one). Without Node it shows N/A with the reason; the rest of srcly works without it. `srcly report` and the app also run the data-flow facts (dropped promises, impossible defenses, repeated forks, outside writes, I/O sites, implicit state) for TypeScript projects. `srcly report --dataflow` adds the render-path report, `dataflow.md` (minutes on a big app). `srcly report --no-dataflow` skips them all, and `SRCLY_DATAFLOW_AUTO=0` turns off the app's background check.
 
 `report` is quiet by default and prints a compact summary: the artifacts, the top findings and the `Analysis:` line. Add `--verbose` when you want per-file scan progress on stderr:
 
@@ -64,9 +67,19 @@ Machine-readable output (`report --stdout`, `--format json`, `scan --out -`, `co
 
 `uvx srcly refs <name>` lists every declaration of a name and what references each one (`file::symbol` picks one). Use it to find every caller before you move or delete a symbol. It ends with the capabilities that claim those files and the tests to run, each with its reason (`srcly impact` ends the same way).
 
-`uvx srcly mutate --at <file>:<symbol> -- <test command>` changes one function's branches one at a time (negate a condition, drop a guard, `<` to `<=`, `&&` to `||`) in a scratch copy and runs the tests that import its file on each. A change that no test notices is a lead: behavior no test checks. It is the only command that runs your tests, and only when you ask ([docs/mutation.md](docs/mutation.md)). `srcly mutate --undo -- <test command>` puts each edit of your change (uncommitted, `--base <ref>` or `--undo <commit>`) back to its old text instead, and lists the edits whose tests still pass.
+`uvx srcly mutate --at <file>:<symbol> -- <test command>` changes one function's branches one at a time (negate a condition, drop a guard, `<` to `<=`, `&&` to `||`) in a scratch copy and runs the tests that import its file on each. A change that no test notices is a lead: behavior no test checks. It is the only command that runs your tests, and only when you ask ([mutation.md](mutation.md)). `srcly mutate --changed --base <ref> -- <test command>` does this for every function the diff changed, and mutates only the statements the change touches (`--whole-function` for all of them). It runs Vitest, pytest, `node --test` and `bun test`; `--replay <id>` runs one survivor again. `srcly mutate --undo -- <test command>` puts each edit of your change (uncommitted, `--base <ref>` or `--undo <commit>`) back to its old text instead, and lists the edits whose tests still pass.
 
-`uvx srcly findings --rule duplicate-type` lists one rule's findings as `path:line rule message`, then the count. Repeat `--rule` for more rules, leave it out for all of them, or add `--format json`. Run it before and after a cleanup: the count reads N/A, with the reason, when a checker that could report the rule did not run, and for a ruff or eslint rule with no finding.
+`uvx srcly trace <file> --symbol <name>` prints where a value comes from, where it goes and what stops the proof (`--effects` for what a function reads, writes and calls). `uvx srcly impact <file> --symbol <name>` prints what a change to a function, field or prop can reach, then the tests to run. `uvx srcly state` lists implicit state in TypeScript: clusters, stuck busy flags, overloaded status fields and late answers. All three need Node.js 18 or newer ([dataflow-engine.md](dataflow-engine.md)).
+
+`uvx srcly path <name> "<question>"` prints what a function or an MCP tool calls, nearest first, and the call chains that best match the question.
+
+`uvx srcly journeys check` lints the user flow maps in `docs/journeys/` and fails when linked code changed since the last `stamp`. `show`, `diff`, `stamp`, `record`, `files` and `gestures` read and maintain them; `gestures` lists the clicks, keys and drags a React or Solid app handles, with or without a map ([journeys/README.md](journeys/README.md)).
+
+`uvx srcly capabilities check` does the same for the capabilities map; `suggest`, `claim`, `footprint` and `shape` help to write it and to size a change, and `uvx srcly describe` prints a prompt for the files that have no description ([capabilities.md](capabilities.md)).
+
+`uvx srcly explain --packages` prints one row per package: entries, test runner, check scripts, TypeScript and install state.
+
+`uvx srcly findings --rule duplicate-type` lists one rule's findings as `path:line rule message`, then the count. Repeat `--rule` for more rules, leave it out for all of them, or add `--format json`. Run it before and after a cleanup: the count reads N/A, with the reason, when a checker that could report the rule did not run, and for a ruff or eslint rule with no finding. The data-flow findings (`dropped-promise`, `impossible-defense`, `repeated-fork`, `context-relay`, `broad-prop-bundle`) are in `report` and the app, not in this command.
 
 `uvx srcly rules` lists every srcly rule, what it finds and whether it is on. All are on by default. `uvx srcly rules off <rule>` turns one off for the project, and `on` turns it on again: the choice is `[rules] off = [...]` in `srcly.toml`. tsc, eslint, ruff and ast-grep rules stay in their own configs.
 
@@ -76,7 +89,7 @@ Each finding has a confidence tier (`[high]`, `[medium]` or `[low]`, and `confid
 
 `srcly report` also writes `size_budget.json`: each code file over 5,000 tokens (bytes / 4), with a baseline that only goes down. `uvx srcly check --ratchet` exits 1 when one of those files grows, or a new file goes over the budget, so a pre-commit or CI step can stop big files from getting bigger.
 
-Your own lint rules: put ast-grep YAML rules in `.srcly/rules/`, and srcly reports their matches beside tsc, eslint and ruff (see [docs/rule-packs](docs/rule-packs/README.md)).
+Your own lint rules: put ast-grep YAML rules in `.srcly/rules/`, and srcly reports their matches beside tsc, eslint and ruff (see [rule-packs](rule-packs/README.md)).
 
 
 ## How the analysis engine works

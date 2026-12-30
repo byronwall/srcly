@@ -3,7 +3,8 @@ import { For, Show, createMemo, createSignal, onCleanup, onMount } from 'solid-j
 import catalog from './data/catalog.json';
 import { COMMANDS } from './commands';
 
-import { CHANGELOG_KEY, docs } from './docsSource';
+import { repoDocs } from './repoDocs';
+import { CHANGELOG_KEY, docs, docsVersion, loadRepoDocs } from './docsSource';
 
 type Entry = { title: string; kind: string; href: string; text: string };
 
@@ -17,14 +18,14 @@ function buildIndex(base: string): Entry[] {
     ['How to read the treemap', 'read', 'area color hatching N/A folders rollup zoom'],
     ['The views', 'views', 'treemap explorer hot spots 2x2 code viewer graph imports symbols data flow compare'],
     ['Common workflows', 'workflows', 'refactor pull request ratchet size budget fix unused exports'],
-    ['Command line', 'cli', 'headless report explain hotspots compare fix check scan'],
+    ['Command line', 'cli', 'headless report explain hotspots compare changes fix check scan mutate trace impact journeys'],
     ['For coding agents', 'agents', 'agent skill llms.txt report explain json stdout'],
     ['Reference', 'reference', 'metrics languages analyzers checkers configuration environment variables'],
     ['How I built it', 'built', 'architecture fastapi solidjs lizard tree-sitter node engine'],
   ].map(([title, id, text]) => ({ title, kind: 'Guide', href: `${base}#${id}`, text }));
   for (const [path, source] of Object.entries(docs)) {
     const slug = path.match(/([\w-]+)\.md$/)![1];
-    const page = source.match(/^# (.+)$/m)?.[1] ?? slug;
+    const page = repoDocs.find(doc => doc.slug === slug)?.title ?? source.match(/^# (.+)$/m)?.[1] ?? slug;
     const href = `${base}docs/${slug === 'overview' ? '' : `${slug}/`}`;
     const parts = source.split(/^##+ (.+)$/m);
     entries.push({ title: page, kind: 'Docs', href, text: plain(parts[0]) });
@@ -65,11 +66,11 @@ function snippet(text: string, query: string) {
 
 /** The header search: `/` focuses it, arrows move, Enter opens, Esc closes. Results float over the page. */
 export function SiteSearch(props: { base: string }) {
-  const index = buildIndex(props.base);
+  const index = createMemo(() => { docsVersion(); return buildIndex(props.base); });
   const [query, setQuery] = createSignal('');
   const [active, setActive] = createSignal(0);
   const [open, setOpen] = createSignal(false);
-  const results = createMemo(() => rank(index, query()));
+  const results = createMemo(() => rank(index(), query()));
   let input!: HTMLInputElement;
   let box!: HTMLDivElement;
 
@@ -105,7 +106,7 @@ export function SiteSearch(props: { base: string }) {
     <input ref={input} type="search" placeholder="Search docs, metrics, commands" aria-label="Search the site" data-site-search
       role="combobox" aria-expanded={open() && !!query()} aria-controls="site-search-results" aria-autocomplete="list"
       value={query()} onInput={event => { setQuery(event.currentTarget.value); setActive(0); setOpen(true); }}
-      onFocus={() => setOpen(true)} onKeyDown={onKeyDown}/>
+      onFocus={() => { setOpen(true); void loadRepoDocs(); }} onKeyDown={onKeyDown}/>
     <kbd aria-hidden="true">/</kbd>
     <Show when={open() && query()}>
       <div class="site-results" id="site-search-results" role="listbox">

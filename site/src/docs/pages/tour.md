@@ -32,7 +32,7 @@ Ask what the evidence supports. A complexity value describes branching structure
 
 ## 4. Follow a relationship when the question needs it
 
-Use the dependency graph to inspect TypeScript and TSX import relationships. It answers which modules import or use other modules. It is not a call graph and does not show where a particular runtime value goes.
+Use the dependency graph to inspect TypeScript, JavaScript and Python import relationships. It answers which modules import or use other modules. It is not a call graph and does not show where a particular runtime value goes.
 
 The graph also has **Symbols** mode for symbol-level references. It centers one symbol, shows referrers on the left and referenced symbols on the right, and frames the focus by file and class. Press `/` to find a symbol. Select a box to inspect references and source lines. Shift-click a box or press `E` to open that symbol's hop in place. Kind filters and the Tests control help narrow the view. These are static references; check the displayed resolution and source locations before treating a link as exact.
 
@@ -46,9 +46,9 @@ Use Data flow when you have a supported route or symbol and want to follow model
 
 After a coding session, select **Changes** and pick **This branch**, **24 hours** or **7 days**. The map shows only the functions, sections and line ranges that the window edited, grouped by folder and file. Tile area is changed lines, so one edited handler in a 2,000-line file gets the footprint of that handler. The panel lists what to review first by plain rules: chunks that were already complex and changed, and chunks that crossed the complexity line. Select a chunk to see its before → after values and the commits that touched it, then open its diff.
 
-<figure><a href="/srcly/screenshots/changes.jpg" target="_blank" rel="noreferrer"><img src="/srcly/screenshots/changes.jpg" alt="The Changes view of srcly's own repository, with parseLocation selected" width="1440" height="900" loading="lazy" /></a><figcaption>The Changes view over the commits that built it. <code>parseLocation</code> went from complexity 47 to 52 and leads the review list.</figcaption></figure>
+<figure><a href="/srcly/screenshots/changes.jpg" target="_blank" rel="noreferrer"><img src="/srcly/screenshots/changes.jpg" alt="The Changes view of srcly's own repository, with BodyWalker.expr_Call selected" width="1440" height="900" loading="lazy" /></a><figcaption>The Changes view over 30 commits. <code>BodyWalker.expr_Call</code> went from complexity 114 to 121 and leads the review list.</figcaption></figure>
 
-Switch **Touched** to **Net** to drop work that was tried and put back. See [Review changes](../changes/) for the window and chunk rules.
+Switch **Touched** to **Net** to drop work that was tried and put back. See [Review changes](../changes/) for the window and chunk rules. To learn whether tests check what the branch changed, run `srcly mutate --changed --base main`; see [Mutation testing](../mutation/).
 
 ## 6. Repeat the investigation in a terminal
 

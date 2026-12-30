@@ -85,7 +85,7 @@ srcly runs four runners, because it must read the command to know which tests ru
 
 The runner can come after `env A=b`, `corepack`, `pnpm` or `pnpm exec`, `npm exec --`, `npx`, `bunx` or `uv run` (not `uv run --directory`: the tests would run in another folder from the one srcly's paths start in). A package script runs as its own command: `pnpm test`, `pnpm run <name>`, `npm test` or `npm run <name>` (also after `corepack`) whose script is one plain command (no `&&`, `|`, `;` or `$`) runs as `pnpm exec <script>` or `npm exec -- <script>`, with leading `A=b` words as `env A=b`. `bun run <name>` runs as `bunx <script>`, or as the script itself when it starts with `bun` or `bunx`. `bun test` is Bun's test runner, never the package's `test` script. The report's `Ran as` line shows it.
 
-srcly stops before it runs anything when it cannot read the command ("srcly runs Vitest, pytest or node --test"), or when the command picks tests itself ("the command picks tests itself ... Name the tests with --tests"). These words pick tests:
+srcly stops before it runs anything when it cannot read the command ("srcly runs Vitest, pytest, node --test or bun test"), or when the command picks tests itself ("the command picks tests itself ... Name the tests with --tests"). These words pick tests:
 
 - a path, glob or name filter after the runner (`vitest run src/zz/a`, `pytest tests/x.py::t`, a script's `node --test '*.test.*'`), and a Vitest mode other than `run` (`vitest related`);
 - `--` after the runner (`pnpm test -- <file>`, which runs `vitest run -- <file>`);

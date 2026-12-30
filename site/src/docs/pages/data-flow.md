@@ -1,6 +1,6 @@
 # Data-flow analysis
 
-Data flow traces how values move through supported source code. Use it to investigate where a request is handled, what a function does with an input, or where a value is written or returned. It is separate from the TypeScript and TSX import dependency graph.
+Data flow traces how values move through supported source code. Use it to investigate where a request is handled, what a function does with an input, or where a value is written or returned. It is separate from the import graph.
 
 <figure><a href="/srcly/screenshots/data-flow.jpg" target="_blank" rel="noreferrer"><img src="/srcly/screenshots/data-flow.jpg" alt="Partial route trace for /notes/[id] in srcly's included symbol-graph example" width="1440" height="900" loading="lazy" /></a><figcaption>The <code>/notes/[id]</code> route trace in the included symbol-graph example is anchored at <code>NotePage</code>. It is partial: one callback handoff has no call sites to pair its values. Inspect the unproven handoff before relying on the path.</figcaption></figure>
 
@@ -16,19 +16,46 @@ Depending on the anchor and language, srcly can show a route, value-flow trace, 
 
 ## Data-flow reports and findings
 
-For a repository summary or an agent workflow, add `--dataflow` to a report:
+On a TypeScript project, the app and `srcly report` check data flow after each scan. The first run takes about 5 seconds, and srcly reuses it while the files match. `report --no-dataflow` skips it, and `SRCLY_DATAFLOW_AUTO=0` turns it off in the app. The checks add:
+
+- Five finding rules, in the **Findings** view and in the Data flow section of `report.md`:
+
+| Rule | What it finds |
+| --- | --- |
+| `dropped-promise` | A promise that nothing awaits, returns, stores or catches, so its failure is lost. |
+| `impossible-defense` | A `??` or `?.` whose guarded value the types say is never null or undefined. |
+| `repeated-fork` | A component that tests the same condition at several branches, including Solid `<Show>` and `<Match>`. |
+| `context-relay` | A parent that reads a context hook and passes context-like props to a child in the same feature. |
+| `broad-prop-bundle` | The same, with three or more plain props. |
+
+- An Implicit state section: values that several functions write together, busy flags that one path never clears, and late answers that can replace newer ones. `srcly state` prints only this.
+- Metrics for each TypeScript file: impossible defenses, repeated forks, dropped promises, outside writes, I/O sites and implicit state.
+
+For the render paths, add `--dataflow`:
 
 ```bash
 uvx srcly report . --out .srcly --dataflow
 ```
 
-The engine traces every render path in the TypeScript and TSX program, from a prop, signal, or local to the JSX that renders it. This takes minutes on a large app, so it runs only when you ask. It adds:
+The engine then traces every render path in the TypeScript and TSX program, from a prop, signal, or local to the JSX that renders it. This takes minutes on a large app, so it runs only when you ask. It adds:
 
-- `dataflow.md`: ranked work packets with candidate edits, the risk queue and a stop recommendation, then the defensive ledger, repeated forks, prop relay, context relay, and fan-out.
-- Four finding rules in the Data flow section of `report.md`. `impossible-defense` is a `??` or `?.` whose guarded value the types say is never null or undefined. `repeated-fork` is a component that tests the same discriminant at several sibling branch sites, including Solid `<Show>` and `<Match>`. `context-relay` and `broad-prop-bundle` are a parent that reads a context hook and passes context-like props, or three or more plain props, to a child in the same feature.
-- Six metrics per TS/TSX file in the Data flow group: impossible defenses, repeated forks, prop relay, shape changes, path depth, and value fan-out. After the run, the app colors the treemap and marks the code viewer with them while the files stay unchanged.
+- `dataflow.md`: ranked work packets with candidate edits, the risk queue and a stop recommendation, then the defensive ledger, repeated forks, prop relay, context relay, and fan-out. `--dataflow-full` writes every row; by default each list is cut.
+- Four more metrics per TS/TSX file: prop relay, shape changes, path depth, and value fan-out. After the run, the app colors the treemap and marks the code viewer with them while the files stay unchanged.
 
-`uvx srcly compare --dataflow` runs the engine on both sides and diffs these metrics.
+`uvx srcly compare --dataflow` runs the engine on both sides and diffs these metrics. It also traces each changed function and lists the flows, effects and reads that it gained or lost.
+
+## Trace from the terminal
+
+`trace` and `impact` give the same evidence as the graph, as text:
+
+```bash
+uvx srcly trace src/Card.tsx --symbol Card                 # where its values come from and go
+uvx srcly trace src/save.ts:42:10 --direction back         # one expression, origins only
+uvx srcly trace src/save.ts --symbol saveNote --effects    # what the function reads, writes and calls
+uvx srcly impact src/format.ts --symbol formatPrice        # what a change can reach, and the tests to run
+```
+
+`--effects` reads TypeScript only. Run `impact` before you change a function, a field or a prop. Read its `status` line first. With `partial`, open each place where the trace stops before you call a change safe. `--format json` prints the full result.
 
 ## Requirements and language support
 

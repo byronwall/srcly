@@ -52,6 +52,8 @@ A grid of every entry function against the files its static call tree reaches. A
 
 A journey map is a YAML file in `docs/journeys/` that names an app's screens, the moves between them and the jobs people do on them. srcly draws it, scores each step, and checks it against the code it links. A `part_of` field frames a screen's parts inside its page. `srcly journeys check` fails when a linked file changed since the map was stamped.
 
+For an app with several panes, a map can also describe the whole window. **States** shows each window as a screenshot with the move into it, and **Controls** shows what each gesture does in each pane. `srcly journeys gestures` lists the clicks, keys and drags that a React or Solid app handles, and `check` names the ones whose code changed. See the [journeys guide](https://byronwall.github.io/srcly/docs/journeys/) and [docs/journeys/README.md](docs/journeys/README.md).
+
 ![The Journeys view of srcly's own screens](site/public/screenshots/journeys.jpg)
 
 ### Capabilities
@@ -60,7 +62,7 @@ When a repo has `docs/capabilities/*.yaml`, the Capabilities view maps each prod
 
 ## Findings
 
-The **Findings** view lists every finding of the scan in one ranked list, in the same order as `srcly findings`. A rule list groups the rules as Bug, Dead and Style, with a true count on each. Each row shows the file, the line and the full message. Click a row to open the code at that line. Pick a rule and the tree gets a column for it, where each finding counts once, so the folder counts match `srcly findings --summary`. Data-flow findings appear in the same list. Reach the view from the view switch, from a Hot Spots row, from the 2×2 and from the code view.
+The **Findings** view lists every finding of the scan in one ranked list, in the same order as `srcly findings`. A rule list groups the rules as Bug, Dead and Style, with a true count on each. Each row shows the file, the line and the full message. Click a row to open the code at that line. Pick a rule and the tree gets a column for it, where each finding counts once, so the folder counts match `srcly findings --summary` for the rules it prints. Data-flow findings appear in the same list, but not in `srcly findings`. Reach the view from the view switch, from a Hot Spots row, from the 2×2 and from the code view.
 
 ![The Findings view of srcly's own scan](site/public/screenshots/findings.jpg)
 
@@ -81,7 +83,15 @@ Each finding has a confidence tier (`high`, `medium` or `low`). `fix` never dele
 cd server && uvx srcly mutate --at app/services/file_classes.py:classify -- uv run pytest -q
 ```
 
-`mutate` changes one function's branches one at a time (negate a condition, drop a guard, `<` to `<=`, `&&` to `||`) in a scratch copy and runs its tests on each. A change no test notices is behavior no test checks. It is the only command that runs your tests, and only when you ask. `mutate --undo` asks the same of your own change: it puts each edit back and lists the ones no test notices. See [docs/mutation.md](docs/mutation.md).
+`mutate` changes one function's code one small step at a time (negate a condition, drop a guard, `<` to `<=`, `&&` to `||`) in a scratch copy and runs its tests on each. A change no test notices is behavior no test checks. It is the only command that runs your tests, and only when you ask. It works with Vitest, pytest, `node --test` and `bun test`.
+
+```bash
+uvx srcly mutate --changed --base main -- pnpm vitest run   # only the statements your branch touches
+uvx srcly mutate --undo -- pnpm vitest run                  # which of your edits does no test need?
+uvx srcly mutate --replay <id> --tests <new test>           # does the new test catch that survivor?
+```
+
+Start with the [mutation testing guide](https://byronwall.github.io/srcly/docs/mutation/). [docs/mutation.md](docs/mutation.md) is the full reference.
 
 ## For coding agents
 
@@ -95,6 +105,10 @@ uvx srcly changes . --window 7d
 uvx srcly compare main pr:42
 uvx srcly check . --ratchet           # fail when a file over the size budget grows
 uvx srcly refs <name>                 # every declaration of a name and what references it
+uvx srcly trace <file> --symbol <name>   # where a value comes from and goes
+uvx srcly impact <file> --symbol <name>  # what a change can reach, and the tests to run
+uvx srcly path <function> "<question>"   # the call chains that match a question
+uvx srcly state .                     # implicit state: stuck flags, late answers
 uvx srcly journeys check              # lint the journey maps
 uvx srcly commands --json             # every command and its flags
 ```

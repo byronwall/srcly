@@ -1,6 +1,6 @@
 # Data-flow engine: design
 
-srcly's data-flow features come from one engine: the tsx-data-flow analysis, moved into `engine/` and run as one lazy Node child per scan root. This page keeps the design rules and the decisions behind them. For where each file lives, read the "Data flow (engine)" section of `docs/CODE_MAP.md`. For what each rule covers, read `docs/dataflow-coverage.md`. For commands, read the "Engine" section of `AGENTS.md`.
+srcly's data-flow features come from one engine: the tsx-data-flow analysis, moved into `engine/` and run as one lazy Node child per scan root. This page keeps the design rules and the decisions behind them. For where each file lives, read the "Data flow (engine)" section of [`docs/CODE_MAP.md`](CODE_MAP.md). For what each rule covers, read [`docs/dataflow-coverage.md`](dataflow-coverage.md). For commands, read the "Engine" section of `AGENTS.md`.
 
 ## Shape
 

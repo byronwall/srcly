@@ -6,7 +6,8 @@ on:
   push:
     branches: [main]
     # CHANGELOG.md feeds the site's changelog page; release-please rewrites it on each release.
-    paths: [site/**, CHANGELOG.md, .github/workflows/pages.yml]
+    # The docs/ files feed the reference pages (site/src/repoDocs.ts).
+    paths: [site/**, CHANGELOG.md, 'docs/*.md', 'docs/journeys/*.md', docs/rule-packs/README.md, .github/workflows/pages.yml]
   workflow_dispatch:
 
 permissions:

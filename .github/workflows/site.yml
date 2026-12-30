@@ -5,6 +5,9 @@ on:
     paths:
       - 'site/**'
       - 'CHANGELOG.md'
+      - 'docs/*.md'
+      - 'docs/journeys/*.md'
+      - 'docs/rule-packs/README.md'
       - '.github/workflows/site.yml'
       - '.github/workflows/pages.yml'
   workflow_dispatch:

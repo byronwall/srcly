@@ -62,6 +62,6 @@ The first command explains a folder; the second explains a symbol. Use a path re
 
 ## 5. Decide what to do next
 
-If a result is unavailable, read its reason. You may need a project checker, a TypeScript reachability entry, Git history, or Node.js for optional data flow. If a result is measured, inspect the code and decide whether it merits a change, a test, or no action. srcly is a review aid, not an automatic quality verdict.
+If a result is unavailable, read its reason. You may need a project checker, a TypeScript reachability entry, Git history, or Node.js for data flow. If a result is measured, inspect the code and decide whether it merits a change, a test, or no action. srcly is a review aid, not an automatic quality verdict.
 
 Metrics that do not apply or could not be measured appear as N/A, never as zero. Data-flow analysis requires Node.js 18 or newer and supports TypeScript, JavaScript, and Python roots. Without Node, the base scan remains available. See [Findings](../findings/) for checker coverage and [Data flow](../data-flow/) for trace outcomes.

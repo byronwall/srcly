@@ -224,7 +224,7 @@ uvx srcly capabilities footprint . --symbols SEGMENTS --format json
 - A **capability** reaches the code files it and its children claim.
 - For each, and for the union: code files, reference lines outside tests, the scan's whole-file LOC (not allocated LOC: a change opens the whole file), the test files that reference a symbol, and the capabilities that claim any of the files. Then every test to run, with its reason (`srcly refs` lists the same).
 
-A journeys proposal names the same things in `touches:` and `concepts:`, and `srcly journeys show` prints these numbers beside its guessed size (`docs/journeys/README.md`).
+A journeys proposal names the same things in `touches:` and `concepts:`, and `srcly journeys show` prints these numbers beside its guessed size ([`docs/journeys/README.md`](journeys/README.md)).
 
 ## JSON output
 

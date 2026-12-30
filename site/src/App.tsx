@@ -5,7 +5,8 @@ import { Landing } from './Landing';
 import { Footer, Header } from './SiteChrome';
 import { ScreenshotViewer } from './ScreenshotViewer';
 
-import { docs } from './docsSource';
+import { docKey, docs, docsVersion, loadRepoDocs } from './docsSource';
+import { repoDocs } from './repoDocs';
 
 export const pages = [
   { slug: 'overview', title: 'Overview', description: 'Choose a path through srcly, from a quick tour to your first local analysis.' },
@@ -17,16 +18,20 @@ export const pages = [
   { slug: 'metrics', title: 'Metrics', description: 'Understand metric values, scope, and coverage.' },
   { slug: 'findings', title: 'Findings', description: 'Read checker findings and understand what srcly measured.' },
   { slug: 'data-flow', title: 'Data flow', description: 'Trace TypeScript, JavaScript, and Python values through the codebase.' },
+  { slug: 'mutation', title: 'Mutation testing', description: 'Find changed code that no test checks, and edits that no test needs.' },
+  { slug: 'journeys', title: 'Journeys', description: 'Map how people get a job done in an app, and keep the map in step with the code.' },
   { slug: 'reports', title: 'Reports', description: 'Write compact, reviewable analysis artifacts.' },
   { slug: 'cli', title: 'Command line', description: 'Use srcly commands in scripts and agent workflows.' },
   { slug: 'configuration', title: 'Configuration', description: 'Set project rules, ignores, and analysis options.' },
+  ...repoDocs.map(({ slug, title, description }) => ({ slug, title, description })),
   { slug: 'changelog', title: 'Changelog', description: 'What shipped in each release, newest first.' },
 ];
 
 const groups = [
   { title: 'Discover', slugs: ['overview', 'tour', 'design', 'changelog'] },
-  { title: 'Use srcly', slugs: ['get-started', 'explore', 'changes', 'metrics', 'findings', 'data-flow'] },
+  { title: 'Use srcly', slugs: ['get-started', 'explore', 'changes', 'metrics', 'findings', 'data-flow', 'mutation', 'journeys'] },
   { title: 'Automate & configure', slugs: ['reports', 'cli', 'configuration'] },
+  ...(['Reference', 'Contribute'] as const).map(title => ({ title, slugs: repoDocs.filter(doc => doc.group === title).map(doc => doc.slug) })),
 ];
 const base = import.meta.env.BASE_URL;
 
@@ -44,8 +49,7 @@ export default function App(props: { path?: string }) {
 }
 
 function DocsPage(props: { page: (typeof pages)[number]; base: string }) {
-  const docKey = `./docs/pages/${props.page.slug}.md`;
-  const source = docs[docKey] ?? `# ${props.page.title}\n\nThis guide is being prepared. Start with [Get started](${props.base}docs/get-started/).`;
+  const source = docs[docKey(props.page.slug)] ?? `# ${props.page.title}\n\nThis guide is being prepared. Start with [Get started](${props.base}docs/get-started/).`;
   const normalizedSource = source.replace(/\]\(\.\.\/([a-z0-9-]+)\/?(#[^)]+)?\)/gi, (_match, target: string, hash = '') => `](${props.base}docs/${target}/${hash})`);
   const parsed = marked.parse(normalizedSource.replace(/^# .+\n+/, '')) as string;
   const headings: { title: string; id: string; depth: number }[] = [];
@@ -65,8 +69,9 @@ function DocsPage(props: { page: (typeof pages)[number]; base: string }) {
   const searchResults = createMemo(() => {
     const q = query().trim().toLowerCase();
     if (!q) return [];
+    docsVersion();
     return pages.flatMap(candidate => {
-      const text = (docs[`./docs/pages/${candidate.slug}.md`] ?? '').replace(/<[^>]*>/g, '');
+      const text = (docs[docKey(candidate.slug)] ?? '').replace(/<[^>]*>/g, '');
       const at = text.toLowerCase().indexOf(q);
       if (at < 0 && !candidate.title.toLowerCase().includes(q)) return [];
       const heading = matchingHeading(text, at);
@@ -99,7 +104,9 @@ function DocsPage(props: { page: (typeof pages)[number]; base: string }) {
   let codeIndex = 0;
   const contentHtml = body.replace(/<pre><code([^>]*)>([\s\S]*?)<\/code><\/pre>/g, (full: string) => {
     const id = `code-${codeIndex++}`;
-    return `<div class="code-wrap" data-code-id="${id}">${full}<button class="code-copy" type="button" data-code-id="${id}" aria-label="Copy code">Copy</button></div>`;
+    // A text diagram scrolls sideways, because wrapped lines break it.
+    const diagram = /[│├└┌]/.test(full) ? ' diagram' : '';
+    return `<div class="code-wrap${diagram}" data-code-id="${id}">${full}<button class="code-copy" type="button" data-code-id="${id}" aria-label="Copy code">Copy</button></div>`;
   });
   return <ScreenshotViewer>
     <div class="site-shell docs-shell">
@@ -125,7 +132,7 @@ function DocsPage(props: { page: (typeof pages)[number]; base: string }) {
             <div><h1>{props.page.title}</h1><p class="article-summary">{props.page.description}</p></div>
             <div class="article-links">
               <a class="edit-link" href={`${props.base}docs/${props.page.slug}/index.md`}>Markdown</a>
-              <a class="edit-link" href={props.page.slug === 'changelog' ? 'https://github.com/byronwall/srcly/blob/main/CHANGELOG.md' : `https://github.com/byronwall/srcly/blob/main/site/src/docs/pages/${props.page.slug}.md`} target="_blank" rel="noreferrer">{props.page.slug === 'changelog' ? 'View source' : 'Edit page'} <ExternalLink size={13}/></a>
+              <a class="edit-link" href={`https://github.com/byronwall/srcly/blob/main/${sourceFile(props.page.slug)}`} target="_blank" rel="noreferrer">{props.page.slug === 'changelog' ? 'View source' : 'Edit page'} <ExternalLink size={13}/></a>
             </div>
           </div>
           <div class="article-grid">
@@ -148,8 +155,15 @@ function DocsPage(props: { page: (typeof pages)[number]; base: string }) {
   </ScreenshotViewer>;
 }
 
+/** The file a page comes from, relative to the repository root. */
+function sourceFile(slug: string) {
+  if (slug === 'changelog') return 'CHANGELOG.md';
+  const doc = repoDocs.find(item => item.slug === slug);
+  return doc ? `docs/${doc.file}` : `site/src/docs/pages/${slug}.md`;
+}
+
 function SearchBox(props: { query: () => string; setQuery: (value: string) => void }) {
-  return <div class="search-box"><Search size={15} aria-hidden="true"/><input data-doc-search aria-label="Search documentation" type="search" placeholder="Search docs" value={props.query()} onInput={e => props.setQuery(e.currentTarget.value)}/><button class="search-clear" type="button" aria-label="Clear search" disabled={!props.query()} onClick={() => props.setQuery('')}><X size={14}/></button></div>;
+  return <div class="search-box"><Search size={15} aria-hidden="true"/><input data-doc-search aria-label="Search documentation" type="search" placeholder="Search docs" value={props.query()} onFocus={() => void loadRepoDocs()} onInput={e => props.setQuery(e.currentTarget.value)}/><button class="search-clear" type="button" aria-label="Clear search" disabled={!props.query()} onClick={() => props.setQuery('')}><X size={14}/></button></div>;
 }
 
 function SearchContent(props: { query: () => string; results: () => SearchResult[] }) {
