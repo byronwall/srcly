@@ -19,11 +19,15 @@ Read the [Product tour](../tour/) for the main workflow and the [Design decision
 
 ### If you are reviewing code
 
-Use [Metrics](../metrics/) to learn what a value measures and how a folder value is aggregated. Use [Findings](../findings/) to check which tools ran and what they reported. Use [Data-flow analysis](../data-flow/) when you need to trace a modeled value through supported code. Rankings and traces help direct review; they do not establish that code is defective or safe.
+Use [Metrics](../metrics/) to learn what a value measures and how a folder value is aggregated. Use [Findings](../findings/) to check which tools ran and what they reported. Use [Data-flow analysis](../data-flow/) when you need to trace a modeled value through supported code. Use [Mutation testing](../mutation/) to learn whether tests check the code that a branch changed. Rankings and traces help direct review; they do not establish that code is defective or safe.
 
 ### If you are automating a review
 
 Start with [Reports for agents and CI](../reports/), then use the [Command-line reference](../cli/) for flags. A report includes Markdown and machine-readable artifacts. `explain` lets you investigate a repository, folder, file, or symbol without loading the full tree into your prompt. Read the analysis and coverage information before acting on results.
+
+### If you are planning a change to an app
+
+Use [Journeys](../journeys/) to map how people get a job done today, and to compare that with what you propose.
 
 ## What srcly does
 
@@ -44,7 +48,7 @@ The report gives you an overview and artifacts. `explain` narrows the next quest
 
 A large file is not automatically a problem. Complexity is not a quality score. A checker finding is not a confirmed defect. An empty or partial data-flow result does not prove that a value cannot reach a destination. Use each signal to decide where to inspect, then verify the claim against source and the tools your project trusts.
 
-Data-flow analysis is optional and requires Node.js 18 or newer. Without it, the rest of srcly remains usable and the unavailable result has a reason. Import graphs and data-flow graphs answer different questions; see [Design decisions](../design/) for why they stay distinct.
+srcly runs your tests only when you ask it to, with `srcly mutate`. Data-flow analysis is optional and requires Node.js 18 or newer. Without it, the rest of srcly remains usable and the unavailable result has a reason. Import graphs and data-flow graphs answer different questions; see [Design decisions](../design/) for why they stay distinct.
 
 ## Continue
 

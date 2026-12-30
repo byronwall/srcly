@@ -71,6 +71,22 @@ A target that matches no file, that no file imports and that no `package.json` d
 
 srcly follows its import graph, so tsconfig paths, workspace packages and barrels resolve as in the Imports view. An import whose names are used only as types is not followed, with or without the `type` keyword, because the build drops it. A file that starts with `"use server"` is not followed either: its imports stay on the server. In a file whose functions say `"use server"`, such as SolidStart's `query(async () => { "use server"; ... })`, a `reach` rule does not follow an import that only those functions (and helpers only they call) use; the other imports are followed. An `import` rule still reports such an import, because the file imports it. A worker URL, `new URL("./x.worker.ts", import.meta.url)`, is followed when it names a code file. A reach finding sits on the import where the path first lands on a target and names the whole path, for example `analysis.ts → lib/dsl/compile.ts → charts/registry.ts:8 (react)`; a target behind that import, such as `@prisma/client` behind `server/db.ts`, is listed in the same finding, because the same cut removes it. Imports of one forbidden file are one finding, on the first importer, that lists every importer: nine UI files that import `server/lib/markdown.ts` are one fix, to move that file. The finding still counts on every importer it lists: `srcly explain --at` on any of them shows it, and so do the file's finding count and its code view. The file is the first forbidden one the import names, a barrel before the files it passes through; an import of two forbidden files is in both findings. A match on a package name or a written subpath only, such as `react` or `exploreda/analysis`, is one finding per import. An import that srcly cannot resolve could lead anywhere, so the rule is named as not fully checked, with the import, instead of clean. srcly never guesses boundaries: without a `[boundaries]` table there are no `boundary` findings.
 
+## Name flows and layers
+
+`[flows]` names groups of entry functions for the **Flows** view. `[layers]` says which part of the system a file belongs to. The Capabilities view, `srcly capabilities shape` and `layer:` in a boundary rule use it:
+
+```toml
+[flows]
+"Jobs" = ["app/jobs/*.ts#run*"]
+"MCP tools" = { called_by = ["app/mcp/*.ts#register*Tools"] }
+
+[layers]
+client = ["client/**"]
+server = ["server/**"]
+```
+
+A flow entry is `<file glob>#<function glob>`. Use `called_by` when the entries are what a function registers.
+
 ## Turn rules off
 
 Every srcly rule is on by default. Turn one off when it finds too much, or too little of use, in your project:
@@ -120,6 +136,9 @@ See the [rule-pack examples](https://github.com/byronwall/srcly/tree/main/docs/r
 | `SRCLY_CACHE_DIR` | Select the local analysis cache directory. |
 | `SRCLY_FINDINGS_TIMEOUT` | Set the timeout for checker jobs. |
 | `SRCLY_DATAFLOW_TIMEOUT` | Override data-flow request timeouts. |
+| `SRCLY_DATAFLOW_AUTO` | Set to `0` to stop the app's data-flow checks after each scan. |
+| `SRCLY_DATAFLOW_MEMORY_MB` | Set the memory limit of the data-flow engine. The default is 2560, and `0` removes the limit. |
+| `SRCLY_MAX_ANALYSIS_WORKERS` | Set how many processes a scan uses. The default is one less than the number of cores. |
 | `SRCLY_AST_GREP` | Select the ast-grep executable and override project and `PATH` discovery. |
 
 Cache data is stored in your user cache directory, not in the analyzed repository. A changed file or checker signature can trigger fresh analysis. Use `--refresh` when a command supports it and you need to rerun the checks without relying on cached results.

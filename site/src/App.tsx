@@ -17,6 +17,8 @@ export const pages = [
   { slug: 'metrics', title: 'Metrics', description: 'Understand metric values, scope, and coverage.' },
   { slug: 'findings', title: 'Findings', description: 'Read checker findings and understand what srcly measured.' },
   { slug: 'data-flow', title: 'Data flow', description: 'Trace TypeScript, JavaScript, and Python values through the codebase.' },
+  { slug: 'mutation', title: 'Mutation testing', description: 'Find changed code that no test checks, and edits that no test needs.' },
+  { slug: 'journeys', title: 'Journeys', description: 'Map how people get a job done in an app, and keep the map in step with the code.' },
   { slug: 'reports', title: 'Reports', description: 'Write compact, reviewable analysis artifacts.' },
   { slug: 'cli', title: 'Command line', description: 'Use srcly commands in scripts and agent workflows.' },
   { slug: 'configuration', title: 'Configuration', description: 'Set project rules, ignores, and analysis options.' },
@@ -25,7 +27,7 @@ export const pages = [
 
 const groups = [
   { title: 'Discover', slugs: ['overview', 'tour', 'design', 'changelog'] },
-  { title: 'Use srcly', slugs: ['get-started', 'explore', 'changes', 'metrics', 'findings', 'data-flow'] },
+  { title: 'Use srcly', slugs: ['get-started', 'explore', 'changes', 'metrics', 'findings', 'data-flow', 'mutation', 'journeys'] },
   { title: 'Automate & configure', slugs: ['reports', 'cli', 'configuration'] },
 ];
 const base = import.meta.env.BASE_URL;

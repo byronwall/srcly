@@ -4,9 +4,9 @@ Findings bring selected checker results into srcly's explorer, code viewer, and 
 
 ## The Findings view
 
-Choose **Findings** in the view switch to read every finding of the scan in one list. The list is in the same order as `srcly findings`. A rule list at the left groups the rules as Bug, Dead and Style, with a true count on each rule. Each row shows the rule, the file and line, and the full message. Click a row to open the code at that line. Data-flow findings appear in the same list.
+Choose **Findings** in the view switch to read every finding of the scan in one list. The list is in the same order as `srcly findings`. A rule list at the left groups the rules as Bug, Dead and Style, with a true count on each rule. Each row shows the rule, the file and line, and the full message. Click a row to open the code at that line. Data-flow findings appear in the same list, but `srcly findings` does not print them.
 
-Pick a rule and the tree beside the list gets a column for it. Each finding counts once in a folder, so the folder counts match `srcly findings --summary`. You can also open the view from a Hot Spots row, from the 2×2 and from the code view. The header names the checks that ran and the checks that did not, so a missing check never reads as zero.
+Pick a rule and the tree beside the list gets a column for it. Each finding counts once in a folder, so the folder counts match `srcly findings --summary` for the rules it prints. You can also open the view from a Hot Spots row, from the 2×2 and from the code view. The header names the checks that ran and the checks that did not, so a missing check never reads as zero.
 
 <figure><a href="/srcly/screenshots/findings.jpg" target="_blank" rel="noreferrer"><img src="/srcly/screenshots/findings.jpg" alt="The Findings view of srcly's own scan: rules grouped Bug, Dead and Style, ranked rows with full messages" width="1440" height="900" loading="lazy" /></a><figcaption>The Findings view on srcly's own source. srcly runs at most 6 <code>tsc</code> projects per scan, and its repository has about 18 example projects, so the header says 25 not checked.</figcaption></figure>
 
@@ -24,7 +24,7 @@ srcly selects checks based on the files and tools it finds. Checks run independe
 | ast-grep rules | `.srcly/rules/` files exist and ast-grep is available | The optional binary or rule run is unavailable. |
 | Declared boundaries (`boundary`) | `srcly.toml` has a `[boundaries]` table | An import srcly cannot resolve stops the walk; the rule names it as not fully checked. |
 | UI rules (`weight-on-select`, `all-caps-label`, `left-accent`) | Always, on JS, TS, CSS and SCSS files | The run timed out, or a file could not be read. |
-| Data-flow rules (`impossible-defense`, `repeated-fork`, `context-relay`, `broad-prop-bundle`) | You pass `--dataflow` to `report` or `compare`, and Node 18+ is available | The engine is missing, the root is not TypeScript, or the run failed. The reason is in `report.md`. |
+| Data-flow rules (`dropped-promise`, `impossible-defense`, `repeated-fork`, `context-relay`, `broad-prop-bundle`) | After each scan in the app and in `report`, on a TypeScript project with Node 18+; `report --no-dataflow` skips them | The engine is missing, the root is not TypeScript, or the run failed. The reason is in `report.md`. |
 
 Every srcly rule is on by default. `srcly rules` lists them, and `srcly rules off <rule>` turns one off for the project; see [Configuration](../configuration/#turn-rules-off).
 

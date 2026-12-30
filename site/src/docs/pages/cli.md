@@ -25,7 +25,9 @@ uvx srcly scan . --out tree.json
 uvx srcly report . --out .srcly --profile frontend
 ```
 
-Use `--stdout` for a bundled JSON payload, `--refresh` to rescan and rerun checks, and `--verbose` to print per-file progress to stderr. To include the full raw tree, use `--include-tree`; to include TypeScript and TSX imports, use `--include-dependencies`. Select the output format with `--format markdown`, `--format json`, or `--format both`. Add `--dataflow` to run the TypeScript data-flow engine too: it writes `dataflow.md` and adds data-flow metrics and findings (see [Data-flow analysis](../data-flow/)).
+Use `--stdout` for a bundled JSON payload, `--refresh` to rescan and rerun checks, and `--verbose` to print per-file progress to stderr. To include the full raw tree, use `--include-tree`; to include TypeScript and TSX imports, use `--include-dependencies`. Select the output format with `--format markdown`, `--format json`, or `--format both`. On a TypeScript project, `report` also runs the data-flow checks, which take about 5 seconds the first time. `--no-dataflow` skips them. `--dataflow` adds the render-path report, `dataflow.md`, which can take minutes on a large app (see [Data-flow analysis](../data-flow/)).
+
+To use `report` as a CI gate, add `--fail-on high` or `--fail-on medium`: it exits nonzero when a finding has that priority or higher. `--focus <path>` ranks a folder higher, and `--deprioritize <path>` ranks it lower.
 
 The findings profile and the top-table metric are different settings. Use `--profile` for the weighted findings queue; use `--metric` for top files and functions. For example:
 
@@ -55,10 +57,15 @@ uvx srcly explain . --at "src/app.tsx::App"
 
 ```bash
 uvx srcly refs DocDetail .
+uvx srcly refs DocDetail . --no-tests
 uvx srcly refs "src/services/docs.queries.ts::fetchDoc" . --format json
 ```
 
-You can also pass a `path:line name` Start at location printed by the report. `explain` reports scan provenance and checker coverage so you can see whether it reused a scan and what remains unmeasured.
+The output ends with the tests to run and the capabilities that claim those files.
+
+You can also pass `explain --at` a `path:line name` Start at location printed by the report. `explain` reports scan provenance and checker coverage so you can see whether it reused a scan and what remains unmeasured.
+
+`explain --packages` prints one row for each package: its entries, test runner, check scripts, TypeScript version and whether its dependencies are installed.
 
 In a repo with a [capabilities map](https://github.com/byronwall/srcly/blob/main/docs/capabilities.md) (`docs/capabilities/*.yaml`), `report.md` has a **Capabilities** section, and `explain --capability` reads one capability: its promise, files, tests, test lines per 100 LOC, and top three refactor targets (`--format json` for the same facts):
 
@@ -66,15 +73,68 @@ In a repo with a [capabilities map](https://github.com/byronwall/srcly/blob/main
 uvx srcly explain . --capability <id>
 ```
 
-## Mutate one function
+## Test the tests
 
-`mutate` changes one function's branches one at a time (negate a condition, drop a guard, `<` to `<=`, `&&` to `||`) in a scratch copy, and runs the tests that import its file on each. A change that no test notices is a lead: behavior no test checks. `mutate --undo -- <test command>` puts each edit of your change back instead, and lists the ones no test notices. It runs only when you ask, never in a scan:
+`mutate` makes one small change at a time in a scratch copy and runs your tests on each. A change that no test notices is behavior that no test checks. It is the only command that runs your tests, and only when you ask:
 
 ```bash
-cd app && uvx srcly mutate --at src/lib/collections/query.ts:compareKeys -- pnpm vitest run
+cd app && uvx srcly mutate --at src/lib/query.ts:compareKeys -- pnpm vitest run   # one function
+uvx srcly mutate --changed --base main -- pnpm vitest run                         # what the branch changed
+uvx srcly mutate --undo -- pnpm vitest run                                        # edits that no test needs
+uvx srcly mutate --replay <id> --tests src/lib/query.test.ts                      # one survivor again
 ```
 
-Vitest and pytest stay loaded between mutants, so most functions take a few seconds. The run is N/A, with the reason, when no test imports the file, the tests fail first, or a throw at the function's first line does not fail them. srcly picks the tests: name other test files with `--tests`, not in the command. The command is Vitest, pytest or `node --test`. With `--changed --base main`, it mutates only the statements your branch touches, in every function it changed. See [mutation.md](https://github.com/byronwall/srcly/blob/main/docs/mutation.md).
+It runs Vitest, pytest, `node --test` and `bun test`. srcly picks the test files; name others with `--tests`, not in the command. See [Mutation testing](../mutation/) for how to read the result.
+
+## Trace a value
+
+`trace` shows where a value comes from, where it goes, and what stops the proof. `impact` shows what a change to a function, field or prop can reach, then the tests to run. Both need Node.js 18 or newer:
+
+```bash
+uvx srcly trace src/Card.tsx --symbol Card
+uvx srcly trace src/save.ts:42:10 --direction back
+uvx srcly trace src/save.ts --symbol saveNote --effects
+uvx srcly impact src/format.ts --symbol formatPrice
+```
+
+The target is `path[:line[:col]]`. `--effects` lists what a TypeScript function reads, writes and calls. Each list shows 12 rows; `--limit` changes that and `--all` prints every row. Read the `status` first: `partial` means that some paths stop before the proof is complete. See [Data flow](../data-flow/#trace-from-the-terminal).
+
+`path` starts from a function, or from the name of an MCP tool, and prints what it calls. Add a question to rank the call chains that match its words:
+
+```bash
+uvx srcly path notes_create "how is a note saved"
+```
+
+## Find implicit state
+
+`state` looks for state in TypeScript that no code names: values that several functions write together, busy flags that one path never clears, and a slow old answer that can replace a newer one. It needs Node.js 18 or newer:
+
+```bash
+uvx srcly state .
+```
+
+## Map journeys and capabilities
+
+A [journeys map](../journeys/) describes the jobs people do in your app, screen by screen:
+
+```bash
+uvx srcly journeys check       # problems, and maps whose code changed
+uvx srcly journeys show        # the maps as text
+uvx srcly journeys gestures    # the clicks, keys and drags that the code handles
+```
+
+The other journeys commands are `diff`, `stamp`, `record` and `files`.
+
+A [capabilities map](https://github.com/byronwall/srcly/blob/main/docs/capabilities.md) ties each promise your product makes to its code and tests:
+
+| Command | What it does |
+| --- | --- |
+| `capabilities check` | Fail on a stale path, new code that no capability claims, or a built capability with no test. |
+| `capabilities suggest` | Propose an owner for each unclaimed code file. `--write` accepts them. |
+| `capabilities claim <id> <folder>` | Add a folder's unclaimed files to one capability. |
+| `capabilities footprint` | Count the files, lines and tests that depend on the symbols or capabilities you name. |
+| `capabilities shape` | Say whether a change stays in one area or cuts across many. Needs `[layers]` in `srcly.toml`. |
+| `describe` | Print a prompt for an agent to describe files that have no description. `--apply` stores its answers. |
 
 ## Compare refs
 
@@ -86,6 +146,8 @@ uvx srcly compare main HEAD --json
 uvx srcly compare main pr:42 --json
 uvx srcly compare --dataflow
 ```
+
+Add `--dataflow` to compare the data-flow metrics too, and to list the flows and effects that each changed function gained or lost. It writes them to `.srcly/dataflow-changes.json`.
 
 Unavailable measurements stay null. If a file is measured on one side only, srcly records a coverage change and does not count the missing value as a zero delta. A file absent from one dependency graph has unknown fan-in and fan-out.
 
@@ -116,6 +178,8 @@ uvx srcly findings . --rule duplicate-type --rule await-in-loop --format json
 
 It runs the same checks as `report` and shares their cache, so a second run on unchanged files is quick. The first run takes as long as all the checks, even with `--rule`. `--refresh` reruns them. `--summary` prints only the count per rule.
 
+Without `--rule`, the text output prints the first 20 findings, bugs first. `--top N` changes that number, and `--all` prints every finding. The list does not hold the data-flow findings, such as `dropped-promise`: read those in `report.md` or the app's **Findings** view.
+
 A count is N/A, with the reason, when a checker that could report the rule failed, timed out, was configured but not run (no `node_modules/.bin` binary, or over the project limit) or checked no file. In JSON, `count` is then `null` and `found` holds what the other checkers reported. Only the rule's own checkers matter: srcly's own rules and ast-grep rule ids are known, a `TS2322` rule belongs to tsc, an `F401` rule to ruff, and any other name to eslint. An ast-grep id may also name an eslint rule, so eslint must have run too. A ruff or eslint rule with no finding is N/A, because srcly cannot tell whether the project switches the rule on; run that linter with the rule selected to prove a zero. The total without `--rule` needs every checker. A misspelled rule is named in a note (`unknown_rules`). The exit code is 0 either way, so read the count.
 
 ## Turn rules off
@@ -139,6 +203,8 @@ uvx srcly fix .
 uvx srcly fix . --write
 ```
 
+Before `--write` saves anything, srcly applies the fixes in a scratch copy and runs each changed package's type check. It keeps only the fixes that add no error. `--no-verify` skips that step, and `--verify` adds it to a run without `--write`.
+
 `fix` never deletes a file. A framework can load a file with no import, so srcly only lists unreachable files. Check each one before you delete it:
 
 ```bash
@@ -153,5 +219,15 @@ uvx srcly check . --ratchet
 ```
 
 The budget tracks code files over 5,000 estimated tokens, based on file bytes divided by four. The baseline only goes down. The check exits nonzero when a tracked file grows above its baseline or a new file crosses the threshold. Use `--budget` to pass a budget from another report directory.
+
+## List the commands
+
+`commands --json` prints every command with its flags, for an agent:
+
+```bash
+uvx srcly commands --json
+```
+
+`srcly eval` is for work on srcly itself: it measures the findings against hand-made labels.
 
 For supported settings see [Configuration](../configuration/). For the report artifacts and review order, see [Reports](../reports/).

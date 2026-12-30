@@ -37,7 +37,7 @@ The default report writes these artifacts:
 | `dataflow.md` | With `--dataflow`: which render paths in TypeScript and TSX are worth cleaning up, and where does cleanup stop paying off? |
 | `size_budget.json` | Which code files exceed the token-size threshold, and what baseline does the ratchet use? |
 
-The manifest identifies artifact paths and scan provenance. `report.md` is a practical first read; the JSON files support targeted tools and agent workflows. Use `--include-tree` to include the full raw tree or `--include-dependencies` to include the TypeScript and TSX import graph. Use `--dataflow` to add `dataflow.md` and a Data flow section in `report.md`; it needs Node 18 or newer and takes minutes on a large app.
+The manifest identifies artifact paths and scan provenance. `report.md` is a practical first read; the JSON files support targeted tools and agent workflows. Use `--include-tree` to include the full raw tree or `--include-dependencies` to include the TypeScript and TSX import graph. On a TypeScript project with Node 18 or newer, `report.md` has a Data flow section and an Implicit state section; `--no-dataflow` leaves them out. Use `--dataflow` to add `dataflow.md`, which takes minutes on a large app.
 
 If you add `--quadrant <preset>`, srcly also writes `quadrants.json` with the full member lists for the selected 2×2. The report's Markdown section gives a compact readable summary.
 
@@ -79,4 +79,4 @@ uvx srcly report . --stdout
 
 Machine-readable output is kept on stdout; progress and cache warnings go to stderr. The static metric schema and agent guide are written only by `report --out`. Use `--format markdown`, `json`, or `both` when you want a chosen file format in an output directory.
 
-Reports help you choose what to inspect. Confirm each claim with its source, checker evidence, and project tests. See [Findings](../findings/) for coverage and [CLI](../cli/) for commands such as `explain`, `hotspots`, and `compare`.
+Reports help you choose what to inspect. Confirm each claim with its source, checker evidence, and project tests. To check that tests protect a change, use [Mutation testing](../mutation/); `report` never runs your tests. See [Findings](../findings/) for coverage and [CLI](../cli/) for commands such as `explain`, `hotspots`, and `compare`.

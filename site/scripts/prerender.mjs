@@ -80,7 +80,7 @@ const absolute = (markdown) => markdown
   .replace(/\]\(\.\.\/([a-z0-9-]+)\/?(#[^)]+)?\)/gi, (_m, slug, hash = "") => `](${origin}${base}docs/${slug}/${hash})`)
   .replace(/\]\(\/srcly\//g, `](${origin}${base}`);
 const guides = [];
-const order = ["overview", "tour", "design", "get-started", "explore", "changes", "metrics", "findings", "data-flow", "reports", "cli", "configuration", "changelog"];
+const order = ["overview", "tour", "design", "get-started", "explore", "changes", "metrics", "findings", "data-flow", "mutation", "journeys", "reports", "cli", "configuration", "changelog"];
 const slugs = sources.map(([name]) => name.slice(0, -3));
 assert.deepEqual([...slugs].sort(), [...order].sort(), "Add new guides to the llms.txt order");
 for (const slug of order) {

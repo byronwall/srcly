@@ -17,7 +17,7 @@ function buildIndex(base: string): Entry[] {
     ['How to read the treemap', 'read', 'area color hatching N/A folders rollup zoom'],
     ['The views', 'views', 'treemap explorer hot spots 2x2 code viewer graph imports symbols data flow compare'],
     ['Common workflows', 'workflows', 'refactor pull request ratchet size budget fix unused exports'],
-    ['Command line', 'cli', 'headless report explain hotspots compare fix check scan'],
+    ['Command line', 'cli', 'headless report explain hotspots compare changes fix check scan mutate trace impact journeys'],
     ['For coding agents', 'agents', 'agent skill llms.txt report explain json stdout'],
     ['Reference', 'reference', 'metrics languages analyzers checkers configuration environment variables'],
     ['How I built it', 'built', 'architecture fastapi solidjs lizard tree-sitter node engine'],
