@@ -1,82 +1,99 @@
-# Reports for agents and CI
+# Agents and CI
 
-Use `report` to scan a repository and write a Markdown summary plus JSON artifacts. The output gives a developer or coding agent a starting point for review. It does not change the analyzed source tree, except for files you choose in the report output directory.
+The commands print the same facts as the app. An agent can find the right file without reading the whole repository, and a build can fail when the code gets worse.
 
-## Create a report for a review
+## Give srcly to an agent
 
-From a checkout that has srcly installed, this command reports on the included `solid-route` example:
+Add this to your `AGENTS.md` or `CLAUDE.md`:
 
-```bash
-uvx srcly report engine/examples/solid-route --out tmp/solid-route-report --profile frontend --limit 5
+```markdown
+## srcly
+
+- Before you change a function, run `uvx srcly refs <name> .` and `uvx srcly impact <file> --symbol <name>`.
+- To find what to refactor, run `uvx srcly report . --out .srcly` and read `.srcly/report.md`. Then run `uvx srcly explain . --at <place>`.
+- After a change, run `uvx srcly changes` and `uvx srcly findings . --top 10`.
+- To check that tests cover the change, run `uvx srcly mutate --changed --base main -- <test command>`.
+- N/A means not measured. Do not report it as 0.
 ```
 
-With the published command, use `uvx srcly report /path/to/repository --out /path/to/report`. Review `report.md` first. It names the selected profile and ranking metric, gives scan and checker coverage, lists ranked findings, and shows a compact folder breakdown. Then use the printed `Start at` location or a folder path with `explain`:
+srcly also has three skills, which give an agent the full method: [code quality](https://github.com/byronwall/srcly/blob/main/skills/srcly-code-quality/SKILL.md), [capabilities](https://github.com/byronwall/srcly/blob/main/skills/srcly-capabilities/SKILL.md) and [journeys](https://github.com/byronwall/srcly/blob/main/skills/srcly-journeys/SKILL.md). `srcly commands --json` lists every command and flag in one call.
+
+These docs are Markdown too. Point an agent at [llms.txt](/srcly/llms.txt), or use **Copy as Markdown** at the top of any page.
+
+## The report loop
 
 ```bash
-uvx srcly explain /path/to/repository --at src/data
-uvx srcly explain /path/to/repository --at "src/data/records.ts::isRecordItem"
+uvx srcly report . --out .srcly
 ```
 
-In the included example at revision `653037aa`, the frontend report ranked `src/data/records.ts` with a high complexity signal. It named `isRecordItem` at line 18 as the witness (complexity 8, 24 LOC). The folder explanation for `src/` covers 10 code files. These facts show how to follow a report; they do not establish a defect in that function. Re-run against your checkout to get current evidence.
+```text
+Top findings (5 of 50):
 
-## Match each artifact to a question
+- medium 0.6844 `viz/capabilities/CapabilitiesView.tsx`: High complexity 64, 2817 LOC, nesting depth 3. Start at `viz/capabilities/CapabilitiesView.tsx:795 leadOf`
+- medium 0.6343 `viz/deps/viewModel.ts`: High complexity 135, 694 LOC, nesting depth 5. Start at `viz/deps/viewModel.ts:135 buildViewModel`
+```
 
-The default report writes these artifacts:
+Pass a `Start at` value to `explain` to go deeper. Each answer ends with a `Next:` command, and an `Analysis:` line that says which commit was read and which checks did not run.
 
-| Artifact | Use it to answer |
+```bash
+uvx srcly explain . --at "viz/deps/viewModel.ts:135 buildViewModel"
+```
+
+The score mixes complexity, size, nesting and history. `--profile` changes the mix: `general`, `frontend`, `backend`, `typescript`, `python` or `docs`.
+
+## Stop a build
+
+Two commands exit 1 when the code gets worse:
+
+```bash
+uvx srcly check . --ratchet --budget size-budget.json     # a big file grew
+uvx srcly report . --out .srcly --fail-on high            # a high finding
+```
+
+`check` is the easier one to start with, because it accepts the big files you have today and only stops them from growing. Make the budget once, and commit it:
+
+```bash
+uvx srcly report . --out .srcly
+cp .srcly/size_budget.json size-budget.json
+```
+
+Then add a job, for example on GitHub Actions:
+
+```yaml
+name: srcly
+on: pull_request
+jobs:
+  size:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.2.0
+      - run: uvx srcly check . --ratchet --budget size-budget.json
+```
+
+When a file grows, the job says which one:
+
+```text
+Files over the size budget that grew (they may only shrink):
+  src/big.ts: 8078 → 8093 tokens (+60 bytes)
+Split or shrink them, then run `srcly report` to record the new sizes.
+```
+
+If you keep maps, `srcly journeys check` and `srcly capabilities check` also exit 1 when a map and the code no longer agree.
+
+## What each file is for
+
+| File | Use it to |
 | --- | --- |
-| `report.md` | What did the scan find, what ranked highest, and what should I inspect first? |
-| `manifest.json` | Which revision, scan state, checkers, and coverage details produced this report? |
-| `findings.top.json` | What evidence should an agent load first from the findings queue? |
-| `action-plan.md` | What review tasks did srcly derive from the ranked evidence? Inspect the cited source before acting. |
-| `tree.summary.json` | Which folders and files make up the compact repository summary? |
-| `findings.json` | What are the machine-readable ranked findings up to `--limit`, with their evidence? |
-| `hotspots.json` | Which files or functions rank highest for the selected single metric? |
-| `metrics.schema.json` | What do metrics mean, and how should an agent interpret them? |
-| `agent-skill.md` | What guidance should an agent follow when it consumes the report? |
-| `dataflow.md` | With `--dataflow`: which render paths in TypeScript and TSX are worth cleaning up, and where does cleanup stop paying off? |
-| `size_budget.json` | Which code files exceed the token-size threshold, and what baseline does the ratchet use? |
+| `report.md` | Read the result. Start here. |
+| `findings.top.json` | Load the first findings into an agent. |
+| `action-plan.md` | See the review tasks that srcly suggests. |
+| `findings.json`, `hotspots.json` | Work with the full ranked lists. |
+| `tree.summary.json` | Get the shape of the repository in little space. |
+| `manifest.json` | Check the commit, the scan and the checks behind the report. |
+| `size_budget.json` | Run `srcly check`. |
+| `metrics.schema.json`, `agent-skill.md` | Tell an agent what each number means. |
+| `dataflow.md` | Clean up render paths. Only with `--dataflow`. |
+| `quadrants.json` | List each corner of a 2×2. Only with `--quadrant`. |
 
-The manifest identifies artifact paths and scan provenance. `report.md` is a practical first read; the JSON files support targeted tools and agent workflows. Use `--include-tree` to include the full raw tree or `--include-dependencies` to include the TypeScript and TSX import graph. On a TypeScript project with Node 18 or newer, `report.md` has a Data flow section and an Implicit state section; `--no-dataflow` leaves them out. Use `--dataflow` to add `dataflow.md`, which takes minutes on a large app.
-
-If you add `--quadrant <preset>`, srcly also writes `quadrants.json` with the full member lists for the selected 2×2. The report's Markdown section gives a compact readable summary.
-
-## Choose a profile and ranking metric
-
-The findings queue uses one profile: `general`, `frontend`, `backend`, `typescript`, `python`, or `docs`. Profiles weight available risk-related metrics to suggest a review order. The top files and functions tables rank by one metric. If you omit `--metric`, srcly chooses the profile's lead metric. Specify one when you need consistent rankings across runs:
-
-```bash
-uvx srcly report . --profile frontend --metric complexity --limit 20 --out .srcly
-```
-
-The findings profile score and a Hot Spots metric rank answer different questions. Do not compare their scores as if they were the same scale. N/A remains unavailable and is not a zero. A file measured on one side of a comparison only is a coverage change without a metric delta.
-
-Add a named 2×2 preset when you want to inspect two metric axes:
-
-```bash
-uvx srcly report . --quadrant blast_radius --quadrant-cohort file --out .srcly
-```
-
-Presets include `activity`, `blast_radius`, `component_weight`, `comment_noise`, and `findings`. Some presets or cohorts do not apply to every project.
-
-## Check freshness and coverage
-
-srcly reuses cached analysis when the files and checker signatures are unchanged. Use `--refresh` to rescan and rerun checks; use `--verbose` for per-file progress on stderr:
-
-```bash
-uvx srcly report . --refresh --out .srcly --verbose
-```
-
-Read the `Analysis:` line and manifest before taking action. They report whether the scan was reused or fresh, the Git HEAD, uncommitted files, checker status and file counts, code files no checker covers, and analysis failures. If a checker is missing or fails, its coverage is unavailable with a reason. Do not read that as a clean run.
-
-## Use stdout for a one-shot agent call
-
-`report --stdout` emits a bundled JSON payload to standard output:
-
-```bash
-uvx srcly report . --stdout
-```
-
-Machine-readable output is kept on stdout; progress and cache warnings go to stderr. The static metric schema and agent guide are written only by `report --out`. Use `--format markdown`, `json`, or `both` when you want a chosen file format in an output directory.
-
-Reports help you choose what to inspect. Confirm each claim with its source, checker evidence, and project tests. To check that tests protect a change, use [Mutation testing](../mutation/); `report` never runs your tests. See [Findings](../findings/) for coverage and [CLI](../cli/) for commands such as `explain`, `hotspots`, and `compare`.
+`report --stdout` prints one JSON document in place of the files.
