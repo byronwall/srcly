@@ -39,7 +39,7 @@ Hot Spots ranks files or functions for one selected metric and cohort. Select a 
 
 Open a row to focus the corresponding source. Check the metric definition and cohort before comparing two entries. A file rank compares files; a function rank compares functions. A high value means “inspect this,” not “change this.” The [Metrics guide](../metrics/) explains aggregation and availability.
 
-## Compare two signals in the 2×2 view
+## Compare two metrics
 
 The 2×2 view places files, functions, or supported components on two metric axes. Presets include activity, blast radius, component weight, comment noise, and findings. Choose the preset and cohort, then read the axis labels. Drag the cut-offs to explore how different thresholds change quadrant membership. Select a group or point to inspect its members.
 
@@ -59,7 +59,7 @@ A flow is an entry function and the files that its static calls reach, up to fou
 
 <figure><a href="/srcly/screenshots/flows.jpg" target="_blank" rel="noreferrer"><img src="/srcly/screenshots/flows.jpg" alt="The Flows grid: entry functions as rows, the files they read as columns" width="1440" height="900" loading="lazy" /></a><figcaption>The Flows view of srcly's own repository.</figcaption></figure>
 
-With no setup, the entries are functions that nothing calls. To name your own groups, such as jobs or API routes, see [Configuration](../configuration/#name-flows-and-layers).
+With no setup, the entries are functions that nothing calls. To name your own groups, such as jobs or API routes, see [Configuration](../configuration/#layers-and-flows).
 
 ## See what the product does in Capabilities
 

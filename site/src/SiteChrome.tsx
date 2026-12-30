@@ -1,15 +1,14 @@
 import { ExternalLink } from 'lucide-solid';
 import { SiteSearch } from './SiteSearch';
 
-export function Header(props: { base: string; active?: 'tour' | 'docs' }) {
+export function Header(props: { base: string; active?: 'docs' | 'changelog' }) {
   return <header class="site-header">
     <a class="brand" href={props.base} aria-label="srcly home"><Mark/><span>srcly</span></a>
-    {props.active === 'tour' ? <SiteSearch base={props.base}/> : null}
+    <SiteSearch base={props.base}/>
     <nav aria-label="Main navigation">
-      {props.active === 'docs' ? <a href={props.base}>Guide</a> : null}
       <a href={`${props.base}docs/`} classList={{ active: props.active === 'docs' }}>Docs</a>
-      <a href={`${props.base}docs/changelog/`}>Changelog</a>
-      <a href={`${props.base}#agents`}>Agents</a>
+      <a href={`${props.base}docs/changelog/`} classList={{ active: props.active === 'changelog' }}>Changelog</a>
+      <a href={`${props.base}docs/reports/`}>Agents</a>
       <a href="https://github.com/byronwall/srcly" target="_blank" rel="noreferrer">GitHub <ExternalLink size={12}/></a>
     </nav>
   </header>;

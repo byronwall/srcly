@@ -1,190 +1,170 @@
-# Command-line reference
+# Commands
 
-srcly has an interactive command and headless commands for scripts, agents, and CI. Run `uvx srcly --help` or `uvx srcly <command> --help` to see options in the version you installed.
+`uvx srcly` opens the app. Every other command prints its answer in the terminal, for you, a script or a coding agent. The tables here come from the program itself, so they match `srcly <command> --help`.
 
-## Open the interactive app
+| To do this | Run |
+| --- | --- |
+| Open the app on this repository | `uvx srcly` |
+| Get the worst files, with the evidence | [`report`](#report) |
+| Rank files or functions by one metric | [`hotspots`](#hotspots) |
+| Look into one folder, file or function | [`explain`](#explain) |
+| See what a branch or a week of work edited | [`changes`](#changes) |
+| Compare two revisions, or a pull request | [`compare`](#compare) |
+| List what the checks found | [`findings`](#findings) |
+| Apply the safe fixes | [`fix`](#fix) |
+| Turn a rule off | [`rules`](#rules) |
+| Stop big files from growing, in CI | [`check`](#check) |
+| Find every use of a name | [`refs`](#refs) |
+| Learn what a change can break, and which tests to run | [`impact`](#impact) |
+| Follow a value | [`trace`](#trace) |
+| Find the call chain behind a behavior | [`path`](#path) |
+| Find stuck flags and late answers | [`state`](#state) |
+| Learn whether tests check the code | [`mutate`](#mutate) |
+
+A command reads the Git repository around the current folder, unless you give it a path. Commands share one [cache](../scan/#the-cache) with the app, so the second one is quick. With `--format json`, `--json` or `--stdout`, stdout holds only the JSON. Progress goes to stderr.
+
+## Open the app
 
 ```bash
-uvx srcly
-uvx srcly /path/to/repository
+uvx srcly                       # this repository
+uvx srcly ~/code/notes          # another folder
+uvx srcly --port 8080
 ```
 
-The server binds to `127.0.0.1` by default, selects an available port, and opens the browser. Use `--port` to select a port or `--host` to select another interface. Keep the server on a trusted local interface because the app reads repository files through it. Keep the terminal open while using the app; stop it with `Ctrl+C`.
+srcly picks a free port, opens your browser and runs until you press `Ctrl+C`. It listens on `127.0.0.1`. The server can read the files of the repository, so give `--host` another address only on a network that you trust.
 
-## Scan and summarize
+## Look at a codebase
 
-`scan` writes the raw analysis tree as JSON. Its default filename is `codebase_mri.json`:
+### report
+
+Writes `report.md` and JSON files for an agent or a build. [Agents and CI](../reports/) says what each file is for.
+
+```bash
+uvx srcly report . --out .srcly
+uvx srcly report . --out .srcly --profile frontend --focus src/editor
+uvx srcly report . --out .srcly --fail-on high      # exit 1 on a high finding
+uvx srcly report . --stdout                         # one JSON document
+```
+
+`--profile` sets the weights behind the findings queue. `--metric` sets the metric behind the top files and functions. They are separate rankings.
+
+<!-- flags: report -->
+
+### hotspots
+
+Ranks files or functions by one metric, worst first.
+
+```bash
+uvx srcly hotspots . --cohort function --limit 5
+```
+
+```text
+1. 135 CCN viz/deps/viewModel.ts::buildViewModel:135-515
+2. 77 CCN navigation/location.ts::parseLocation:217-283
+3. 69 CCN compare/graphModel.ts::buildCompareGraph:109-293
+```
+
+<!-- flags: hotspots -->
+
+### explain
+
+Reads one place: the repository, a folder, a file or a function. Any `Start at` value that srcly prints works as `--at`.
+
+```bash
+uvx srcly explain .                                  # worst folders, then worst files
+uvx srcly explain . --at src/editor
+uvx srcly explain . --at "src/app.tsx::App"
+uvx srcly explain . --at "src/app.tsx::save@42"      # when two functions share a name
+uvx srcly explain . --packages                       # entries, test runner and scripts of each package
+```
+
+For a function, it splits the complexity into statements and operators, names the deepest lines, and lists the tests that name it. A name match is not coverage.
+
+<!-- flags: explain -->
+
+### scan
+
+Writes the whole analysis tree as JSON. Use it when you want to do your own analysis.
 
 ```bash
 uvx srcly scan . --out tree.json
 ```
 
-`report` writes a Markdown summary and JSON artifacts. Choose an output directory and profile:
+<!-- flags: scan -->
+
+## Review a change
+
+### changes
+
+Prints the functions that a branch or a time window edited, with complexity before and after. It is the text form of the [Changes view](../changes/).
 
 ```bash
-uvx srcly report . --out .srcly --profile frontend
-```
-
-Use `--stdout` for a bundled JSON payload, `--refresh` to rescan and rerun checks, and `--verbose` to print per-file progress to stderr. To include the full raw tree, use `--include-tree`; to include TypeScript and TSX imports, use `--include-dependencies`. Select the output format with `--format markdown`, `--format json`, or `--format both`. On a TypeScript project, `report` also runs the data-flow checks, which take about 5 seconds the first time. `--no-dataflow` skips them. `--dataflow` adds the render-path report, `dataflow.md`, which can take minutes on a large app (see [Data-flow analysis](../data-flow/)).
-
-To use `report` as a CI gate, add `--fail-on high` or `--fail-on medium`: it exits nonzero when a finding has that priority or higher. `--focus <path>` ranks a folder higher, and `--deprioritize <path>` ranks it lower.
-
-The findings profile and the top-table metric are different settings. Use `--profile` for the weighted findings queue; use `--metric` for top files and functions. For example:
-
-```bash
-uvx srcly report . --profile frontend --metric complexity --limit 30 --out .srcly
-```
-
-Add `--quadrant activity`, `blast_radius`, `component_weight`, `comment_noise`, or `findings` to add a 2×2 breakdown. Use `--quadrant-cohort file`, `function`, or `component` when the preset supports it.
-
-## Rank or explain
-
-`hotspots` ranks files or functions by one metric. The default metric is complexity and the default cohort is files:
-
-```bash
-uvx srcly hotspots . --metric complexity --cohort function --limit 20 --format json
-```
-
-`explain` summarizes a repository, folder, file, or symbol. Use a path relative to the analyzed root, `file::symbol`, or a `file::name@line` value when names repeat:
-
-```bash
-uvx srcly explain . --at src
-uvx srcly explain . --at src/app.tsx
-uvx srcly explain . --at "src/app.tsx::App"
-```
-
-`refs` lists every declaration of a name and the symbols that reference each one, from the symbol index. Run it before you move or delete a symbol, and again after, to see that no caller is left. A bare name shows every copy, so a type declared in three files shows three times. `file::symbol` picks one declaration:
-
-```bash
-uvx srcly refs DocDetail .
-uvx srcly refs DocDetail . --no-tests
-uvx srcly refs "src/services/docs.queries.ts::fetchDoc" . --format json
-```
-
-The output ends with the tests to run and the capabilities that claim those files.
-
-You can also pass `explain --at` a `path:line name` Start at location printed by the report. `explain` reports scan provenance and checker coverage so you can see whether it reused a scan and what remains unmeasured.
-
-`explain --packages` prints one row for each package: its entries, test runner, check scripts, TypeScript version and whether its dependencies are installed.
-
-In a repo with a [capabilities map](../capabilities/) (`docs/capabilities/*.yaml`), `report.md` has a **Capabilities** section, and `explain --capability` reads one capability: its promise, files, tests, test lines per 100 LOC, and top three refactor targets (`--format json` for the same facts):
-
-```bash
-uvx srcly explain . --capability <id>
-```
-
-## Test the tests
-
-`mutate` makes one small change at a time in a scratch copy and runs your tests on each. A change that no test notices is behavior that no test checks. It is the only command that runs your tests, and only when you ask:
-
-```bash
-cd app && uvx srcly mutate --at src/lib/query.ts:compareKeys -- pnpm vitest run   # one function
-uvx srcly mutate --changed --base main -- pnpm vitest run                         # what the branch changed
-uvx srcly mutate --undo -- pnpm vitest run                                        # edits that no test needs
-uvx srcly mutate --replay <id> --tests src/lib/query.test.ts                      # one survivor again
-```
-
-It runs Vitest, pytest, `node --test` and `bun test`. srcly picks the test files; name others with `--tests`, not in the command. See [Mutation testing](../mutation/) for how to read the result.
-
-## Trace a value
-
-`trace` shows where a value comes from, where it goes, and what stops the proof. `impact` shows what a change to a function, field or prop can reach, then the tests to run. Both need Node.js 18 or newer:
-
-```bash
-uvx srcly trace src/Card.tsx --symbol Card
-uvx srcly trace src/save.ts:42:10 --direction back
-uvx srcly trace src/save.ts --symbol saveNote --effects
-uvx srcly impact src/format.ts --symbol formatPrice
-```
-
-The target is `path[:line[:col]]`. `--effects` lists what a TypeScript function reads, writes and calls. Each list shows 12 rows; `--limit` changes that and `--all` prints every row. Read the `status` first: `partial` means that some paths stop before the proof is complete. See [Data flow](../data-flow/#trace-from-the-terminal).
-
-`path` starts from a function, or from the name of an MCP tool, and prints what it calls. Add a question to rank the call chains that match its words:
-
-```bash
-uvx srcly path notes_create "how is a note saved"
-```
-
-## Find implicit state
-
-`state` looks for state in TypeScript that no code names: values that several functions write together, busy flags that one path never clears, and a slow old answer that can replace a newer one. It needs Node.js 18 or newer:
-
-```bash
-uvx srcly state .
-```
-
-## Map journeys and capabilities
-
-A [journeys map](../journeys/) describes the jobs people do in your app, screen by screen:
-
-```bash
-uvx srcly journeys check       # problems, and maps whose code changed
-uvx srcly journeys show        # the maps as text
-uvx srcly journeys gestures    # the clicks, keys and drags that the code handles
-```
-
-The other journeys commands are `diff`, `stamp`, `record` and `files`.
-
-A [capabilities map](../capabilities/) ties each promise your product makes to its code and tests:
-
-| Command | What it does |
-| --- | --- |
-| `capabilities check` | Fail on a stale path, new code that no capability claims, or a built capability with no test. |
-| `capabilities suggest` | Propose an owner for each unclaimed code file. `--write` accepts them. |
-| `capabilities claim <id> <folder>` | Add a folder's unclaimed files to one capability. |
-| `capabilities footprint` | Count the files, lines and tests that depend on the symbols or capabilities you name. |
-| `capabilities shape` | Say whether a change stays in one area or cuts across many. Needs `[layers]` in `srcly.toml`. |
-| `describe` | Print a prompt for an agent to describe files that have no description. `--apply` stores its answers. |
-
-## Compare refs
-
-`compare` compares Git refs. By default it compares the merge base with the current working tree, including uncommitted edits. Give two refs to compare explicit revisions, or request JSON:
-
-```bash
-uvx srcly compare
-uvx srcly compare main HEAD --json
-uvx srcly compare main pr:42 --json
-uvx srcly compare --dataflow
-```
-
-Add `--dataflow` to compare the data-flow metrics too, and to list the flows and effects that each changed function gained or lost. It writes them to `.srcly/dataflow-changes.json`.
-
-Unavailable measurements stay null. If a file is measured on one side only, srcly records a coverage change and does not count the missing value as a zero delta. A file absent from one dependency graph has unknown fan-in and fan-out.
-
-With a capabilities map, the output starts with **Capabilities touched** (`capabilities` in JSON): each one's promise, the share of its code the change edited, test lines per 100 LOC, and linked tests the change deleted. `changes` prints the same block.
-
-## Review recent changes
-
-`changes` prints the code chunks a window of Git history edited, as Markdown: the resolved base and head, the review buckets, then the chunks grouped by folder with before → after complexity. It is the text form of the app's **Changes** view.
-
-```bash
-uvx srcly changes
-uvx srcly changes . --window 7d
-uvx srcly changes . --window branch --mode net --json
+uvx srcly changes                                     # this branch
+uvx srcly changes . --window 7d --mode net
 uvx srcly changes . --window custom --base main --head my-branch
 uvx srcly changes . --window custom --since 2026-11-01T00:00:00 --until 2026-11-08T00:00:00
 ```
 
-`--window` is `branch` (the default: this branch against its merge base), `24h`, `7d`, or `custom` with `--base`/`--head` or `--since`/`--until`. `--mode touched` (the default) lists every chunk a commit changed, with reverted work; `--mode net` compares the base and head snapshots only. `--ref` picks the branch whose first-parent history is read. Uncommitted edits are included when the head is the checked-out commit; `--no-worktree` leaves them out. `--json` prints the same payload the app reads. See [Review changes](../changes/) for the window, chunk and bucket rules.
+<!-- flags: changes -->
 
-## List findings
+### compare
 
-`findings` prints each lint, type and srcly finding as `path:line rule message`, then a count per rule. Paths are relative to the analyzed folder. `--rule` filters by rule id (`duplicate-type`, `F401`, `TS2322`) and may be repeated:
+Compares two revisions: the changed files, how each metric moved, and the import edges that came or went. With no revisions, it compares the merge base with your working tree.
 
 ```bash
-uvx srcly findings . --rule duplicate-type
-uvx srcly findings . --rule duplicate-type --rule await-in-loop --format json
+uvx srcly compare
+uvx srcly compare main HEAD
+uvx srcly compare main pr:42 --json
+uvx srcly compare --dataflow       # also the flows and effects that each function gained or lost
 ```
 
-It runs the same checks as `report` and shares their cache, so a second run on unchanged files is quick. The first run takes as long as all the checks, even with `--rule`. `--refresh` reruns them. `--summary` prints only the count per rule.
+A file that srcly could measure on one side only is a coverage change. It has no delta, so lost measurement never looks like an improvement.
 
-Without `--rule`, the text output prints the first 20 findings, bugs first. `--top N` changes that number, and `--all` prints every finding. The list does not hold the data-flow findings, such as `dropped-promise`: read those in `report.md` or the app's **Findings** view.
+<!-- flags: compare -->
 
-A count is N/A, with the reason, when a checker that could report the rule failed, timed out, was configured but not run (no `node_modules/.bin` binary, or over the project limit) or checked no file. In JSON, `count` is then `null` and `found` holds what the other checkers reported. Only the rule's own checkers matter: srcly's own rules and ast-grep rule ids are known, a `TS2322` rule belongs to tsc, an `F401` rule to ruff, and any other name to eslint. An ast-grep id may also name an eslint rule, so eslint must have run too. A ruff or eslint rule with no finding is N/A, because srcly cannot tell whether the project switches the rule on; run that linter with the rule selected to prove a zero. The total without `--rule` needs every checker. A misspelled rule is named in a note (`unknown_rules`). The exit code is 0 either way, so read the count.
+### check
 
-## Turn rules off
+Fails when a big file gets bigger. A file is big at more than 5,000 tokens (bytes divided by 4). The limit for each file only goes down. Create the budget with `report`, and commit it if CI must read it.
 
-`rules` lists every srcly rule, what it finds and whether it is on. All are on by default. `off` and `on` save the choice in `srcly.toml` at the Git root:
+```bash
+uvx srcly report . --out .srcly          # writes .srcly/size_budget.json
+uvx srcly check . --ratchet              # exit 1 when a big file grew, or a new one appeared
+```
+
+<!-- flags: check -->
+
+## Work through findings
+
+### findings
+
+Lists what the lint, type and srcly checks found, bugs first. See [Work through findings](../findings/).
+
+```bash
+uvx srcly findings .
+uvx srcly findings . --rule duplicate-type --rule await-in-loop --all
+uvx srcly findings . --summary           # only the count of each rule
+```
+
+A count is `N/A` when a check that could report the rule did not run. The exit code is 0 either way, so read the count. A Ruff or ESLint rule with no finding is also `N/A`, because srcly cannot tell whether your project has that rule on.
+
+<!-- flags: findings -->
+
+### fix
+
+Prints a diff of the safe fixes. `--write` applies them. srcly first tries them in a scratch copy, runs each package's type check, and keeps only the fixes that add no error.
+
+```bash
+uvx srcly fix .
+uvx srcly fix . --write
+```
+
+It drops an `export` that nothing else uses, and moves a cleanup that Solid ignores into `onCleanup`. It never deletes a file.
+
+<!-- flags: fix -->
+
+### rules
+
+Lists [srcly's rules](../rules/), and turns one off or on. It saves the choice in `srcly.toml`.
 
 ```bash
 uvx srcly rules
@@ -192,42 +172,148 @@ uvx srcly rules off await-in-loop explicit-any
 uvx srcly rules on explicit-any
 ```
 
-A folder after the rules, or `--path`, picks another project, and `--format json` prints the list as JSON. See [Configuration](../configuration/#turn-rules-off).
+<!-- flags: rules -->
 
-## Fix and check
+## Follow code
 
-`fix` prints a diff of supported mechanical fixes. It applies changes only with `--write`:
+### refs
 
-```bash
-uvx srcly fix .
-uvx srcly fix . --write
-```
-
-Before `--write` saves anything, srcly applies the fixes in a scratch copy and runs each changed package's type check. It keeps only the fixes that add no error. `--no-verify` skips that step, and `--verify` adds it to a run without `--write`.
-
-`fix` never deletes a file. A framework can load a file with no import, so srcly only lists unreachable files. Check each one before you delete it:
+Lists every declaration of a name, what uses each one, and the tests to run. Use it before you move or delete something, and again after.
 
 ```bash
-uvx srcly findings . --rule unreachable-file
+uvx srcly refs DocDetail .
+uvx srcly refs DocDetail . --no-tests
+uvx srcly refs "src/services/docs.ts::fetchDoc" .     # one declaration, when a name repeats
 ```
 
-`check` requires `--ratchet` and an existing size budget. Create that budget with `report`; the default report writes `.srcly/size_budget.json`:
+<!-- flags: refs -->
+
+### impact
+
+Prints what a change to a function, field or prop can reach, then the tests to run. It needs Node.js 18 or newer, as do `trace` and `state`. See [Trace a value](../data-flow/).
 
 ```bash
-uvx srcly report . --out .srcly
-uvx srcly check . --ratchet
+uvx srcly impact src/format.ts --symbol formatPrice
 ```
 
-The budget tracks code files over 5,000 estimated tokens, based on file bytes divided by four. The baseline only goes down. The check exits nonzero when a tracked file grows above its baseline or a new file crosses the threshold. Use `--budget` to pass a budget from another report directory.
+<!-- flags: impact -->
+
+### trace
+
+Prints where a value comes from, where it goes, and where srcly loses track of it. The target is `path[:line[:column]]`.
+
+```bash
+uvx srcly trace src/Card.tsx --symbol Card
+uvx srcly trace src/save.ts:42:10 --direction back
+uvx srcly trace src/save.ts --symbol saveNote --effects    # what it reads, writes and calls
+```
+
+<!-- flags: trace -->
+
+### path
+
+Starts from a function or an MCP tool, and prints what it calls. Add a question to rank the call chains that match its words.
+
+```bash
+uvx srcly path notes_create "how is a note saved"
+```
+
+<!-- flags: path -->
+
+### state
+
+Finds state in TypeScript that no code names: values that several functions write together, busy flags that one path never clears, and a slow old answer that can replace a newer one.
+
+```bash
+uvx srcly state .
+```
+
+<!-- flags: state -->
+
+## Test the tests
+
+### mutate
+
+Makes one small change at a time in a scratch copy, and runs your tests on each. It is the only command that runs your tests. See [Test your tests](../mutation/).
+
+```bash
+uvx srcly mutate --changed --base main -- pnpm vitest run
+uvx srcly mutate --at src/lib/query.ts:compareKeys -- pnpm vitest run
+uvx srcly mutate --undo -- pnpm vitest run
+```
+
+<!-- flags: mutate -->
+
+## Map journeys
+
+These commands read the YAML maps in `docs/journeys/`. See [Map user journeys](../journeys/).
+
+### journeys show
+
+<!-- flags: journeys show -->
+
+### journeys check
+
+<!-- flags: journeys check -->
+
+### journeys gestures
+
+<!-- flags: journeys gestures -->
+
+### journeys diff
+
+<!-- flags: journeys diff -->
+
+### journeys stamp
+
+<!-- flags: journeys stamp -->
+
+### journeys record
+
+<!-- flags: journeys record -->
+
+### journeys files
+
+<!-- flags: journeys files -->
+
+## Map capabilities
+
+These commands read the YAML files in `docs/capabilities/`. See [Map capabilities](../capabilities/).
+
+### capabilities check
+
+<!-- flags: capabilities check -->
+
+### capabilities suggest
+
+<!-- flags: capabilities suggest -->
+
+### capabilities claim
+
+<!-- flags: capabilities claim -->
+
+### capabilities footprint
+
+<!-- flags: capabilities footprint -->
+
+### capabilities shape
+
+<!-- flags: capabilities shape -->
+
+### describe
+
+Prints a prompt that asks an agent to describe the files that have no description. `--apply` stores the answers in srcly's cache.
+
+<!-- flags: describe -->
 
 ## List the commands
 
-`commands --json` prints every command with its flags, for an agent:
+### commands
+
+Prints every command and its flags. An agent can read this in one call. The list has one more command, `srcly eval`, which is for work on srcly itself.
 
 ```bash
 uvx srcly commands --json
 ```
 
-`srcly eval` is for work on srcly itself: it measures the findings against hand-made labels.
-
-For supported settings see [Configuration](../configuration/). For the report artifacts and review order, see [Reports](../reports/).
+<!-- flags: commands -->

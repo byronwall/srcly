@@ -1,8 +1,8 @@
 import { readFileSync } from "node:fs";
 import { expect, test } from "@playwright/test";
+import { moved, pages } from "../src/pages";
 
-const guides = ["overview", "tour", "design", "get-started", "explore", "changes", "metrics", "findings", "data-flow", "mutation", "journeys", "reports", "cli", "configuration", "changelog",
-  "reference", "mutation-reference", "journeys-reference", "capabilities", "rule-packs", "dataflow-coverage", "dataflow-engine", "code-map", "adding-a-metric", "measured-jobs", "releases"];
+const guides = pages.map((page) => page.slug);
 
 test("every guide has readable static HTML and valid local links", async ({ browser, request }) => {
   const context = await browser.newContext({ javaScriptEnabled: false });
@@ -11,7 +11,6 @@ test("every guide has readable static HTML and valid local links", async ({ brow
   for (const slug of guides) {
     const response = await page.goto(`http://127.0.0.1:18588/srcly/docs/${slug}/`);
     expect(response?.status()).toBe(200);
-    await expect(page.locator(".markdown")).toContainText("srcly");
     await expect(page.locator(".markdown h2").first()).toBeVisible();
     expect(await page.locator('link[rel="canonical"]').getAttribute("href")).toBe(`https://byronwall.github.io/srcly/docs/${slug === "overview" ? "" : `${slug}/`}`);
     for (const image of await page.locator(".markdown img").all()) {
@@ -19,7 +18,7 @@ test("every guide has readable static HTML and valid local links", async ({ brow
       await expect.poll(() => image.evaluate((node) => (node as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
     }
     for (const link of await page.locator("a[href]").evaluateAll((nodes) => nodes.map((node) => (node as HTMLAnchorElement).href))) {
-      if (link.startsWith("http://127.0.0.1:18588/")) links.add(link.split("#")[0]);
+      if (link.startsWith("http://127.0.0.1:18588/")) links.add(link);
     }
     for (const id of await page.locator('.markdown a[href^="#"]').evaluateAll((nodes) => nodes.map((node) => node.getAttribute("href")!.slice(1)))) {
       expect(await page.locator(`[id="${id}"]`).count(), `${slug}#${id}`).toBe(1);
@@ -28,13 +27,19 @@ test("every guide has readable static HTML and valid local links", async ({ brow
       expect(await page.locator(`[id="${id}"]`).count()).toBe(1);
     }
   }
+  const targets = new Map<string, string>();
+  const broken: string[] = [];
   for (const link of links) {
-    const response = await request.get(link);
-    expect(response.status(), link).toBe(200);
-    if (response.headers()["content-type"]?.includes("text/html")) {
-      expect(await response.text(), link).not.toContain("This page is not here.");
+    const [url, hash] = link.split("#");
+    if (!targets.has(url)) {
+      const response = await request.get(url);
+      expect(response.status(), url).toBe(200);
+      targets.set(url, response.headers()["content-type"]?.includes("text/html") ? await response.text() : "");
+      expect(targets.get(url), url).not.toContain("This page is not here.");
     }
+    if (hash && !targets.get(url)!.includes(`id="${decodeURIComponent(hash)}"`)) broken.push(link);
   }
+  expect(broken).toEqual([]);
   await context.close();
 });
 
@@ -68,8 +73,10 @@ test("site search, the hero metric switch and the agent files work", async ({ pa
   await page.keyboard.type("churn");
   await expect(page.locator(".site-results [role=option]").first()).toContainText("Churn");
   await page.keyboard.press("Enter");
-  await expect(page).toHaveURL(/#metric-churn_lines$/);
-  await expect(page.locator("#metric-churn_lines")).toBeInViewport();
+  await expect(page).toHaveURL(/\/docs\/metrics\/#.+$/);
+  await expect(page.getByRole("cell", { name: "churn_lines", exact: true })).toBeVisible();
+
+  await page.goto("./");
 
   await expect(page.locator(".legend")).toContainText("CCN");
   await page.getByRole("radio", { name: "Commits" }).click();
@@ -96,7 +103,7 @@ test("real screenshots open at full size, zoom, and close by keyboard", async ({
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
   await page.goto("./");
-  for (const route of ["./", "docs/tour/"]) {
+  for (const route of ["./", "docs/explore/"]) {
     await page.goto(route);
     const imageLink = page.locator('a[href$="/screenshots/treemap.jpg"]').first();
     await imageLink.focus();
@@ -113,19 +120,30 @@ test("real screenshots open at full size, zoom, and close by keyboard", async ({
   expect(errors).toEqual([]);
 });
 
+test("an old address opens the page that replaced it", async ({ page }) => {
+  for (const [from, to] of Object.entries(moved)) {
+    await page.goto(`docs/${from}/`);
+    await expect(page).toHaveURL(new RegExp(`/docs/${to}/$`));
+  }
+});
+
 test("search finds guide content and direct navigation survives reload", async ({ page }) => {
   await page.goto("docs/get-started/");
-  await page.locator("[data-doc-search]:visible").fill("ratchet");
-  const result = page.locator('[data-search-result="cli"]:visible');
+  await page.locator("[data-site-search]").fill("ratchet");
+  const result = page.locator('[data-search-result="cli"]').first();
   await expect(result).toBeVisible();
-  await expect(result.locator("mark")).toHaveText(/ratchet/i);
+  await expect(result.locator("mark").first()).toHaveText(/ratchet/i);
   await result.click();
   await expect(page).toHaveURL(/\/srcly\/docs\/cli\/#.+/);
   expect(await page.evaluate(() => !!document.getElementById(decodeURIComponent(location.hash.slice(1))))).toBe(true);
   await page.reload();
   await expect(page.locator(".markdown")).toContainText("--ratchet");
-  await page.locator("[data-doc-search]:visible").fill("no-such-feature-9281");
-  await expect(page.locator(".empty-search:visible")).toBeVisible();
+  await page.locator("[data-site-search]").fill("no-such-feature-9281");
+  await expect(page.locator(".site-empty")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await page.locator("[data-site-search]").focus();
+  await expect(page.locator("[data-site-search]")).toHaveValue("");
+  await expect(page.locator(".site-results")).toHaveCount(0);
 });
 
 test("search finds text from the repository docs, which load only when needed", async ({ page }) => {
@@ -135,14 +153,14 @@ test("search finds text from the repository docs, which load only when needed", 
   page.on("request", (request) => { if (/CODE_MAP|releases/.test(request.url())) chunks.push(request.url()); });
   await page.goto("docs/get-started/");
   expect(chunks, "a guide does not load the repository docs").toHaveLength(0);
-  await page.locator("[data-doc-search]:visible").fill(heading);
-  await page.locator('[data-search-result="releases"]:visible').click();
-  await expect(page.locator(".markdown h2").first()).toHaveText(heading);
+  await page.locator("[data-site-search]").fill(heading);
+  await page.locator('[data-search-result="releases"]').first().click();
+  await expect(page.locator(".markdown h2").first()).toContainText(heading);
 });
 
 test("mobile search and topics preserve the reading layout", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  for (const route of ["./", "docs/", "docs/tour/", "docs/cli/", "docs/code-map/", "docs/mutation-reference/", "docs/dataflow-coverage/"]) {
+  for (const route of ["./", "docs/", "docs/get-started/", "docs/cli/", "docs/rules/", "docs/metrics/", "docs/code-map/", "docs/mutation-reference/", "docs/dataflow-coverage/"]) {
     await page.goto(route);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), route).toBe(true);
   }
@@ -153,9 +171,9 @@ test("mobile search and topics preserve the reading layout", async ({ page }) =>
   await page.locator('[data-mobile-topics] a[href$="/metrics/"]').click();
   await expect(page).toHaveURL(/\/srcly\/docs\/metrics\/$/);
   await expect(page.locator(".markdown")).toContainText("N/A");
-  await page.locator("[data-doc-search]:visible").fill("ast-grep");
-  await page.locator('[data-search-result="findings"]:visible').click();
-  await expect(page).toHaveURL(/\/docs\/findings\/#.+/);
+  await page.locator("[data-site-search]").fill("await-in-loop");
+  await page.locator('[data-search-result="rules"]').first().click();
+  await expect(page).toHaveURL(/\/docs\/rules\/#await-in-loop$/);
   expect(await page.evaluate(() => !!document.getElementById(decodeURIComponent(location.hash.slice(1))))).toBe(true);
 });
 

@@ -9,7 +9,6 @@ Its look comes from srcly itself: a real scan of srcly's own source is the one s
 - Every other section is a heading, an optional one-sentence lead, and its content. Do not frame a section or name the source files behind it: a visitor can't act on that.
 - Blocks inside a section share 1px rules like treemap tiles (`.steps`, `.views`, `.workflows`). Do not use floating cards with gaps or shadows, and do not nest frames.
 - Say each fact once. A view gets one or two sentences and a link to its guide.
-- Reference tables start closed. A link to a metric (`#metric-<id>`) opens its table.
 
 ## Tokens
 
@@ -29,7 +28,10 @@ Its look comes from srcly itself: a real scan of srcly's own source is the one s
 
 ## Docs pages
 
-- Navigation groups: Discover, Use srcly, and Automate & configure.
-- Keep the page title, summary, and edit link in one heading area.
+- Navigation groups: Start, Guides, Reference, How it works, and Project. A guide answers a question. A reference page lists every item. A fact lives on one page, and other pages link to it.
+- Name a guide for what the reader wants to do, such as "Review changes".
+- Start with the answer: a command, a table or a picture before the explanation. Do not end a page with a summary or a list of links.
+- State a limit once, where it matters. Do not repeat that a signal is not proof.
+- Keep the page title, the summary, "Copy as Markdown" and the source link in one heading area.
 - Search results show matching text and link to the matching section.
 - Screenshot figures open at full size; the image link still works without JavaScript.

@@ -1,10 +1,11 @@
 import { createSignal } from 'solid-js';
+import { fill } from './generated';
 import { repoDocs, repoMarkdown } from './repoDocs';
 
 const pages = import.meta.glob('./docs/pages/*.md', { query: '?raw', import: 'default', eager: true }) as Record<string, string>;
 // Each file is its own chunk. Keep these patterns in step with the files that repoDocs.ts names.
 const repoFiles = import.meta.glob([
-  '../../docs/{reference,mutation,capabilities,dataflow-coverage,dataflow-engine,CODE_MAP,adding-a-metric,releases}.md',
+  '../../docs/{mutation,capabilities,dataflow-coverage,dataflow-engine,CODE_MAP,adding-a-metric,releases}.md',
   '../../docs/journeys/*.md',
   '../../docs/rule-packs/README.md',
 ], { query: '?raw', import: 'default' }) as Record<string, () => Promise<string>>;
@@ -13,7 +14,7 @@ export const docKey = (slug: string) => `./docs/pages/${slug}.md`;
 export const CHANGELOG_KEY = docKey('changelog');
 
 /** Every loaded page as Markdown, by path. The changelog and the repository docs are missing until something loads them. */
-export const docs: Record<string, string> = { ...pages };
+export const docs: Record<string, string> = Object.fromEntries(Object.entries(pages).map(([path, text]) => [path, fill(text)]));
 
 const [docsVersion, setDocsVersion] = createSignal(0);
 /** Changes when more pages load. Read it before `docs` in a memo. */

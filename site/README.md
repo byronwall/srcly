@@ -13,17 +13,19 @@ pnpm test
 
 Open the printed development URL with `/srcly/` appended.
 The build writes `site/dist/`. Each guide has a complete HTML page, with page metadata and a canonical URL.
-The browser adds section-linked guide search, copy buttons, and a full-size screenshot viewer.
+The browser adds a site search, copy buttons, and a full-size screenshot viewer.
 
 ## Content
 
-- The landing page (`src/Landing.tsx`) is the user guide in one page: install, how to read the treemap, the views, workflows, the command line, a reference, and a short "How I built it".
+- The landing page (`src/Landing.tsx`) is the user guide in one page: install, how to read the treemap, the views, workflows, the command line, links to the reference, and a short "How I built it".
 - The Changelog page (`docs/changelog/`) is not a file in `src/docs/pages/`. `src/changelog.ts` turns the repository's `CHANGELOG.md`, which release-please writes, into a docs page when the site builds. The browser loads that text as its own chunk (`src/changelogDoc.ts`) only on the Changelog page, so no other page carries it. The prerender step writes the page to static HTML. `pages.yml` also runs when `CHANGELOG.md` changes, so each release updates the page with no manual step.
-- The reference tables (`src/Reference.tsx`) read `src/data/catalog.json`, srcly's own metric catalog. Do not retype metric definitions.
-- The longer guides are Markdown in `src/docs/pages/`. Add a new page to the navigation in `src/App.tsx`. Also add it to the `order` list in `scripts/prerender.mjs`, which writes the agent files.
-- The Reference and Contribute pages are files in the repository's `docs/` folder, read when the site builds. `src/repoDocs.ts` lists them, and `src/docsSource.ts` loads each one as its own chunk. Edit the file in `docs/`, not a copy. To publish another file, add it to both. A link to another published file becomes a site link; any other relative link goes to GitHub. `docs/research`, `docs/intent` and the other working notes are not published.
-- The build writes files for agents: `llms.txt` (an index), `llms-full.txt` (every guide plus the metric reference, without the `docs/` pages), `metrics.md`, and an `index.md` beside each guide.
-- The landing header search (`src/SiteSearch.tsx`) indexes the guide sections, every docs heading, every metric and every command. `/` focuses it.
+- `src/pages.ts` lists every docs page in reading order. The navigation, the search, the prerender and the agent files read it. To add a page, put its Markdown in `src/docs/pages/` and add a line there. When you rename or remove a page, add the old address to `moved`, and the build writes a redirect.
+- The tables of commands, rules and metrics come from srcly. A page asks for one with a comment on its own line, such as `<!-- flags: report -->` (see `src/generated.ts`). Do not type a flag or a metric definition by hand.
+- `node scripts/reference-data.mjs` writes `src/data/commands.json` and `src/data/rules.json`. Run it when a command, a flag or a rule changes. `server/tests/test_site_reference.py` fails until you do, and until each new one has a section in `cli.md` or `rules.md`.
+- `node scripts/check-rule-examples.mjs [rule …]` runs srcly on each example in `rules.md`, and fails when the rule does not report it. Run it after you edit an example. It takes about 20 seconds.
+- Some pages in Reference, How it works and Project are files in the repository's `docs/` folder, read when the site builds. `src/repoDocs.ts` lists them, and `src/docsSource.ts` loads each one as its own chunk. Edit the file in `docs/`, not a copy. To publish another file, add it to both. A link to another published file becomes a site link; any other relative link goes to GitHub. `docs/research`, `docs/intent` and the other working notes are not published.
+- The build writes files for agents: `llms.txt` (an index), `llms-full.txt` (the guides and the reference, without the `docs/` pages), `metrics.md`, and an `index.md` beside each guide.
+- The header search (`src/SiteSearch.tsx`) is on every page. It indexes each heading, metric and flag. `/` or ⌘K focuses it.
 - The hero treemap recolors by complexity, commits or findings and reads out the tile under the pointer. `src/data/tree.json` holds those three values per file.
 - Keep command examples in sync with `server/app/run.py`.
 

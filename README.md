@@ -115,7 +115,7 @@ uvx srcly commands --json             # every command and its flags
 
 `uvx srcly --help` lists every command. Skills for agents are in [skills/](skills): `srcly-code-quality`, `srcly-capabilities` and `srcly-journeys`. The site also publishes [llms.txt](https://byronwall.github.io/srcly/llms.txt).
 
-More on commands, report files, caching and the API behind the app is in [docs/reference.md](docs/reference.md).
+The site has the full reference: [commands](https://byronwall.github.io/srcly/docs/cli/), [rules](https://byronwall.github.io/srcly/docs/rules/), [metrics](https://byronwall.github.io/srcly/docs/metrics/), [configuration](https://byronwall.github.io/srcly/docs/configuration/) and [how a scan works](https://byronwall.github.io/srcly/docs/scan/).
 
 ## Develop
 

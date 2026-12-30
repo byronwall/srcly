@@ -6,8 +6,8 @@ import { ScreenshotViewer } from './ScreenshotViewer';
 import { Scope } from './Scope';
 import { MAP_METRICS, SourceTreemap, signalFor, type Band, type MapMetric, type Tile } from './treemap';
 import { Architecture } from './Architecture';
-import { Reference } from './Reference';
 import { COMMANDS } from './commands';
+import catalog from './data/catalog.json';
 import meta from './data/meta.json';
 import cli from './data/cli.json';
 
@@ -29,7 +29,7 @@ export function Landing(props: { base: string }) {
   const [hovered, setHovered] = createSignal<Tile>();
   return <ScreenshotViewer><div class="site-shell landing-shell">
     <a class="skip-link" href="#main">Skip to content</a>
-    <Header base={props.base} active="tour"/>
+    <Header base={props.base}/>
     <nav class="pathbar" aria-label="Sections">
       <For each={sections}>{([id, label]) => <a href={`#${id}`}>{label}</a>}</For>
     </nav>
@@ -228,7 +228,15 @@ export function Landing(props: { base: string }) {
       </Scope>
 
       <Scope id="reference" title="Reference">
-        <Reference doc={doc}/>
+        <table class="table ref-links">
+          <tbody>
+            <tr><td><a href={doc('cli')}>Commands</a></td><td>Every command and every flag, with examples.</td></tr>
+            <tr><td><a href={doc('rules')}>Rules</a></td><td>Every srcly rule, with code that breaks it and code that does not.</td></tr>
+            <tr><td><a href={doc('metrics')}>Metrics</a></td><td>All {catalog.metrics.length} metrics, how a folder combines each one, and what N/A means.</td></tr>
+            <tr><td><a href={doc('configuration')}>Configuration</a></td><td>Every table in <code>srcly.toml</code> and every environment variable.</td></tr>
+            <tr><td><a href={`${doc('scan')}#what-each-language-gets`}>Languages</a></td><td>What srcly measures in TypeScript, Python, Go, Java, C# and other files.</td></tr>
+          </tbody>
+        </table>
       </Scope>
 
       <Scope id="built" title="How I built it" class="built">
