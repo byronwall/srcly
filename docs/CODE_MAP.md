@@ -32,8 +32,9 @@ Browser
 | Feature | Where |
 | --- | --- |
 | Landing page, product screenshots, shared navigation | `site/src/Landing.tsx`, `site/src/SiteChrome.tsx`, `site/src/site.css`, `site/public/screenshots/` |
-| Product tour, design decisions, user guides, search, table of contents | `site/src/App.tsx`, `site/src/docs/` |
-| Reference and Contribute pages, read from `docs/` when the site builds | `site/src/repoDocs.ts`, `site/src/docsSource.ts` |
+| User guides, their order and titles, page layout, search | `site/src/docs/pages/`, `site/src/pages.ts`, `site/src/App.tsx`, `site/src/SiteSearch.tsx` |
+| Command, rule and metric tables in the docs | `site/src/generated.ts`, `site/scripts/reference-data.mjs`, `site/src/data/` |
+| Docs pages read from `docs/` when the site builds | `site/src/repoDocs.ts`, `site/src/docsSource.ts` |
 | Full-size screenshot viewer and zoom controls | `site/src/ScreenshotViewer.tsx` |
 | Static HTML, page metadata, sitemap, and GitHub Pages base path | `site/src/server.tsx`, `site/scripts/prerender.mjs`, `site/vite.config.ts` |
 

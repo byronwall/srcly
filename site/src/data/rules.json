@@ -1,0 +1,147 @@
+[
+ {
+  "rule": "boundary",
+  "stakes": "bug",
+  "finds": "an import that breaks a promise in srcly.toml [boundaries]"
+ },
+ {
+  "rule": "untested-property-target",
+  "stakes": "bug",
+  "finds": "a pure function such as a parser that no test runs"
+ },
+ {
+  "rule": "settled-result-ignored",
+  "stakes": "bug",
+  "finds": "`Promise.allSettled` over writes whose failures nobody reads"
+ },
+ {
+  "rule": "parent-then-children",
+  "stakes": "bug",
+  "finds": "a row and its child rows created with no transaction"
+ },
+ {
+  "rule": "solid-returned-cleanup",
+  "stakes": "bug",
+  "finds": "a cleanup function returned from `onMount` or `createEffect`, which Solid ignores"
+ },
+ {
+  "rule": "silent-catch-effect",
+  "stakes": "bug",
+  "finds": "an empty `catch` around a database write or outside call"
+ },
+ {
+  "rule": "dropped-promise",
+  "stakes": "bug",
+  "finds": "a promise nothing awaits, returns, stores or catches"
+ },
+ {
+  "rule": "unreachable-file",
+  "stakes": "dead",
+  "finds": "a file no entry point imports"
+ },
+ {
+  "rule": "unused-export",
+  "stakes": "dead",
+  "finds": "an export nothing uses"
+ },
+ {
+  "rule": "test-only-export",
+  "stakes": "dead",
+  "finds": "an export only tests use"
+ },
+ {
+  "rule": "dead-nullish-fallback",
+  "stakes": "dead",
+  "finds": "a `??` or `?.` on a value that is never null"
+ },
+ {
+  "rule": "impossible-defense",
+  "stakes": "dead",
+  "finds": "a guard the types say can never fire"
+ },
+ {
+  "rule": "duplicate-type",
+  "stakes": "style",
+  "finds": "a local type that copies one another file exports"
+ },
+ {
+  "rule": "duplicate-helper",
+  "stakes": "style",
+  "finds": "one helper declared in several files of a package"
+ },
+ {
+  "rule": "import-cycle",
+  "stakes": "style",
+  "finds": "files that import each other in a loop"
+ },
+ {
+  "rule": "comment-restates-code",
+  "stakes": "style",
+  "finds": "a comment that only repeats the next line"
+ },
+ {
+  "rule": "copied-type-cast",
+  "stakes": "style",
+  "finds": "a cast onto another declaration of the same type name"
+ },
+ {
+  "rule": "await-in-loop",
+  "stakes": "style",
+  "finds": "an `await` that makes a loop run one step at a time"
+ },
+ {
+  "rule": "ts-nocheck",
+  "stakes": "style",
+  "finds": "`@ts-nocheck`"
+ },
+ {
+  "rule": "ts-ignore-without-reason",
+  "stakes": "style",
+  "finds": "`@ts-ignore` or `@ts-expect-error` with no reason"
+ },
+ {
+  "rule": "non-null-chain",
+  "stakes": "style",
+  "finds": "a chain of `!` assertions"
+ },
+ {
+  "rule": "explicit-any",
+  "stakes": "style",
+  "finds": "a written `any`"
+ },
+ {
+  "rule": "export-used-in-file-only",
+  "stakes": "style",
+  "finds": "an `export` only its own file uses"
+ },
+ {
+  "rule": "weight-on-select",
+  "stakes": "style",
+  "finds": "text that gets bolder only when it is selected"
+ },
+ {
+  "rule": "left-accent",
+  "stakes": "style",
+  "finds": "a colored left border used as an accent"
+ },
+ {
+  "rule": "all-caps-label",
+  "stakes": "style",
+  "finds": "text drawn in capitals"
+ },
+ {
+  "rule": "repeated-fork",
+  "stakes": "style",
+  "finds": "one condition that forks the markup again and again"
+ },
+ {
+  "rule": "context-relay",
+  "stakes": "style",
+  "finds": "a component that only passes context on as props"
+ },
+ {
+  "rule": "broad-prop-bundle",
+  "stakes": "style",
+  "finds": "a wide set of props passed on to a child"
+ }
+]

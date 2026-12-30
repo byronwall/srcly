@@ -10,7 +10,7 @@ Pick a rule and the tree beside the list gets a column for it. Each finding coun
 
 <figure><a href="/srcly/screenshots/findings.jpg" target="_blank" rel="noreferrer"><img src="/srcly/screenshots/findings.jpg" alt="The Findings view of srcly's own scan: rules grouped Bug, Dead and Style, ranked rows with full messages" width="1440" height="900" loading="lazy" /></a><figcaption>The Findings view on srcly's own source. srcly runs at most 6 <code>tsc</code> projects per scan, and its repository has about 18 example projects, so the header says 25 not checked.</figcaption></figure>
 
-## Check coverage before reading the queue
+## Which checks run
 
 srcly selects checks based on the files and tools it finds. Checks run independently and have time limits. Missing tools, failures, and timeouts leave measurements unavailable with a reason. They do not count as zero findings. Read the coverage summary in the report or the checker status in the app before treating the queue as complete.
 

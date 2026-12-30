@@ -1,157 +1,133 @@
 # Configuration
 
-Most users can start srcly without a configuration file. Use this page when you need to choose a scan root, add TypeScript entry points, enable optional rules, or understand why a check is unavailable.
+srcly needs no setup. When it reads your project wrong, correct it in one file: `srcly.toml`, at the root of the Git repository. Every table is optional.
 
-## Choose the scan root
+```toml
+# files that something outside the import graph loads
+[reachability]
+entries = ["scripts/**/*.ts"]
 
-Pass a directory to the interactive command or a headless command:
+# what a file is, when srcly guesses wrong
+[classes]
+config = ["tools/**"]
+fixture = ["demo/**"]
 
-```bash
-uvx srcly /path/to/repository
-uvx srcly report /path/to/repository --out .srcly
+# srcly rules to turn off
+[rules]
+off = ["await-in-loop"]
+
+# imports that must not happen
+[boundaries]
+"core never imports UI" = { from = ["src/lib/**"], import = ["src/components/**"] }
+
+# the parts of the system, for Capabilities and boundaries
+[layers]
+client = ["client/**"]
+server = ["server/**"]
+
+# named groups of entry functions, for the Flows view
+[flows]
+"Jobs" = ["app/jobs/*.ts#run*"]
 ```
 
-Without a path, srcly uses the enclosing Git repository or the current directory when no repository contains it. In a Git repository, discovery includes tracked files and nonignored untracked files. srcly follows Git ignore rules and skips common generated, hidden, dependency, and build paths. Start at a subdirectory when you want a narrower review.
+Globs start at the folder that holds `srcly.toml`. `*` stays inside one folder, and `**` crosses folders. Run the scan again after you edit the file.
 
-The interactive server binds to `127.0.0.1` by default and chooses an available port. Use `--host` or `--port` when you need to change those settings. The local app reads repository files through this server; keep the default local interface unless you have a specific reason to bind elsewhere.
+## Entry points
 
-## Configure TypeScript reachability entries
-
-srcly detects common TypeScript entry points from routes, package metadata, scripts, and configuration. If your application uses another entry pattern, add globs to `srcly.toml` at the Git root. Patterns are relative to that file:
+srcly finds the files that start your program from routes, `package.json`, scripts and tool configs. It reports a file that no entry reaches as [`unreachable-file`](../rules/#unreachable-file). If something else loads the file, name it:
 
 ```toml
 [reachability]
 entries = ["app/scripts/**/*.ts"]
 ```
 
-Reachability follows the TypeScript and JavaScript import graph from entries. An unreachable-file signal is a prompt to inspect runtime entry points, dynamic loading, and project structure. It is not proof that a file is unused. After changing entries, refresh the report so the new analysis is used:
+## File classes
 
-```bash
-uvx srcly report . --refresh --out .srcly
-```
-
-## Override file classes
-
-srcly gives each file a class from its path: `code`, `test`, `docs`, `style`, `fixture`, `generated`, `vendored`, `config` or `data`. Only `code` files are ranked as findings, sized in the capability map and held to the size budget. When the built-in rules miss your layout, for example a `tools/` folder of scripts that are not product code, set the class by glob in `srcly.toml`:
+Each file has one class: `code`, `test`, `docs`, `style`, `fixture`, `generated`, `vendored`, `config` or `data`. Only `code` is ranked in reports and held to the size budget. srcly decides from the path. Your glob wins over its guess, and the first glob that matches wins:
 
 ```toml
 [classes]
 config = ["tools/**", "infra/*.ts"]
-fixture = ["demo/**"]
 ```
 
-Globs are relative to the Git root. `*` matches inside one folder and `**` matches across folders. A matching glob wins over the built-in rules, and the first match in file order wins. The reason srcly shows for the file names the glob, for example `srcly.toml [classes] config = "tools/**"`. The override applies in reports, findings, the size budget, the Change lens and the capabilities check.
+## Turn rules off
 
-## Declare import boundaries
+```bash
+uvx srcly rules                      # every rule, and which are on
+uvx srcly rules off await-in-loop    # writes [rules] off in srcly.toml
+uvx srcly rules on await-in-loop
+```
 
-A README or AGENTS.md often promises a structure, such as "the analysis entry runs without React" or "core code never imports UI". Write the promise in `srcly.toml`, and the `boundary` finding reports each import that breaks it:
+A rule that is off is off everywhere: the app, `findings`, `report` and `fix`. `findings` names it on an `Off:` line. Rules of `tsc`, ESLint, Ruff and ast-grep stay in their own configs.
+
+If the list in `srcly.toml` holds a comment, srcly does not edit it. It prints the line to write.
+
+## Import boundaries
+
+Projects promise a structure, such as "core code never imports UI". Write the promise down, and srcly reports each import that breaks it:
 
 ```toml
 [boundaries]
-"analysis runs without React" = { from = ["src/analysis.ts"], reach = ["react", "react-dom", "@radix-ui/*"] }
-"core never imports UI" = { from = ["src/lib/**"], import = ["src/components/**"] }
+"analysis runs without React" = { from = ["src/analysis.ts"], reach = ["react", "react-dom"], stakes = "bug" }
+"core never imports UI" = { from = ["src/lib/**"], import = ["src/components/**"], except = ["src/components/format.ts"] }
+"transforms never import UI" = { from = ["layer:transforms"], import = ["layer:ui"] }
 ```
 
-Each rule has `from`, globs of the files it covers, and one of two kinds:
+| Key | Meaning |
+| --- | --- |
+| `from` | The files that make the promise. Tests are never included. |
+| `import` | What those files must not import directly. |
+| `reach` | What they must not reach through any chain of imports. |
+| `except` | Files or packages to allow. |
+| `stakes` | `"bug"` when a break fails at run time. The default is `"style"`. |
 
-- `reach`: no file that a `from` file reaches over value imports may import a target. A target is a package name (`react`, `@radix-ui/*`) or a glob of files.
-- `import`: a `from` file must not import a target directly.
+A target is a glob, a package name such as `@radix-ui/*`, or `layer:<name>` from the `[layers]` table. A rule uses `import` or `reach`, not both.
 
-`from`, `reach` and `import` also accept `layer:<name>`, the files your `[layers]` table puts in that layer, so a rule does not repeat its globs. An optional `except` lists files or packages the rule leaves out: a `from` file that matches it is not checked, and an import is allowed when the file or package it resolves to matches it, or the barrel or package entry it goes through does (so `except = ["src/index.ts"]` allows the public entry):
+- srcly follows value imports through tsconfig paths, workspace packages and barrels. It does not follow imports that are used only as types.
+- It does not follow a `reach` rule through `"use server"` code, because that code stays on the server.
+- A `reach` finding names the whole chain, on the import where the chain first lands on a target.
+- Several imports of one forbidden file are one finding, because moving that file fixes them all.
+- srcly says that a rule is not fully checked when an import does not resolve, or when `from` matches no file. It notes a target that matches nothing, which is often a typo.
 
-```toml
-"transforms never import UI" = { from = ["layer:transforms"], import = ["layer:ui"], except = ["src/ui/format.ts"] }
-```
+## Layers and flows
 
-A rule may set `stakes = "bug"` when a break throws or does the wrong thing at run time, such as React in a headless bundle; the default is `"style"`, since a misplaced module usually does neither. Stakes decide where the rule's findings rank in `srcly findings` and the report.
+`[layers]` says which part of the system a file belongs to. The first glob that matches wins. The order of layers is not a rule: write a boundary for each direction that you want to check.
 
-Layer order is not a rule by itself: `[layers]` order only says which glob wins, and two layers may import each other by design. Write each direction you want checked as a rule. Test files (`*.test.ts`, `__tests__/`, `tests/`) are never `from` files, because a test may import what its subject may not.
-
-A target that matches no file, that no file imports and that no `package.json` declares is likely a typo (`fastapii`) or a stale path. The rule's other targets are still checked, so the count stands, and `srcly findings` adds a note that names the target: `Note on boundary: "jobs touch no database": pgg is imported by no file and declared in no package.json, so that target checks nothing`. A rule whose `from` matches no file checks nothing, so srcly names it as not checked instead of clean. A `layer:<name>` that `[layers]` does not have is a config error.
-
-srcly follows its import graph, so tsconfig paths, workspace packages and barrels resolve as in the Imports view. An import whose names are used only as types is not followed, with or without the `type` keyword, because the build drops it. A file that starts with `"use server"` is not followed either: its imports stay on the server. In a file whose functions say `"use server"`, such as SolidStart's `query(async () => { "use server"; ... })`, a `reach` rule does not follow an import that only those functions (and helpers only they call) use; the other imports are followed. An `import` rule still reports such an import, because the file imports it. A worker URL, `new URL("./x.worker.ts", import.meta.url)`, is followed when it names a code file. A reach finding sits on the import where the path first lands on a target and names the whole path, for example `analysis.ts → lib/dsl/compile.ts → charts/registry.ts:8 (react)`; a target behind that import, such as `@prisma/client` behind `server/db.ts`, is listed in the same finding, because the same cut removes it. Imports of one forbidden file are one finding, on the first importer, that lists every importer: nine UI files that import `server/lib/markdown.ts` are one fix, to move that file. The finding still counts on every importer it lists: `srcly explain --at` on any of them shows it, and so do the file's finding count and its code view. The file is the first forbidden one the import names, a barrel before the files it passes through; an import of two forbidden files is in both findings. A match on a package name or a written subpath only, such as `react` or `exploreda/analysis`, is one finding per import. An import that srcly cannot resolve could lead anywhere, so the rule is named as not fully checked, with the import, instead of clean. srcly never guesses boundaries: without a `[boundaries]` table there are no `boundary` findings.
-
-## Name flows and layers
-
-`[flows]` names groups of entry functions for the **Flows** view. `[layers]` says which part of the system a file belongs to. The Capabilities view, `srcly capabilities shape` and `layer:` in a boundary rule use it:
+`[flows]` names groups for the **Flows** view. An entry is `<file glob>#<function glob>`. Use `called_by` for functions that another function registers:
 
 ```toml
 [flows]
 "Jobs" = ["app/jobs/*.ts#run*"]
 "MCP tools" = { called_by = ["app/mcp/*.ts#register*Tools"] }
-
-[layers]
-client = ["client/**"]
-server = ["server/**"]
 ```
 
-A flow entry is `<file glob>#<function glob>`. Use `called_by` when the entries are what a function registers.
+## Your own rules
 
-## Turn rules off
+Put ast-grep YAML rules in `.srcly/rules/`. srcly runs them beside its own when ast-grep is installed in the project or on `PATH`. [Your own rules](../rule-packs/) has the setup and examples.
 
-Every srcly rule is on by default. Turn one off when it finds too much, or too little of use, in your project:
+If you ignore `.srcly/` in Git, because reports go there, write `.srcly/*` and then `!.srcly/rules/`. Git cannot keep a folder inside one that is ignored whole.
 
-```bash
-uvx srcly rules
-uvx srcly rules off await-in-loop
-uvx srcly rules on await-in-loop
-```
+## Environment variables
 
-`srcly rules` lists each rule, what it finds and whether it is on. `off` and `on` take one or more rules and edit `srcly.toml` at the Git root:
-
-```toml
-[rules]
-off = ["await-in-loop"]
-```
-
-srcly rewrites only that list. When it cannot do so safely, such as when the list holds a comment, it changes nothing and prints the line to write.
-
-A rule that is off is off in `srcly findings`, the report, the app and `srcly fix`. `srcly findings` names each one on an `Off:` line, with the command that turns it on again. The `boundary` rule is on that list until you declare a boundary. Metrics do not change: a data-flow rule that is off still counts in its metric column.
-
-The rules of `tsc`, ESLint, Ruff and ast-grep are not part of this list. Turn those off in the tool's own config.
-
-## UI rules
-
-Three rules check how a screen looks:
-
-- `weight-on-select`: the font weight changes only in the selected, active, current or checked state. Bolder text is wider, so a selection can move the items beside it. srcly skips breadcrumbs and items whose own classes fix their width, such as `w-full`.
-- `all-caps-label`: text drawn in capitals with `uppercase` or `text-transform: uppercase`.
-- `left-accent`: a colored left border of 2px or more on an element with no full border. srcly skips gray ones, such as tree guides.
-
-srcly reads Tailwind classes, CSS and SCSS files, and style objects and props in JS and TS files. It does not read styles in tagged templates or in Vue, Svelte and Astro files. When the project has such component files, `srcly findings` adds a note with their number.
-
-A rule reads source, not the page, so it cannot tell whether something really moves. To keep one place as it is, put a comment with `srcly: ui-ok` and the reason on that line or the line above.
-
-## Add ast-grep rules
-
-Put ast-grep YAML rules under `.srcly/rules/` in the project. srcly discovers `.yml` and `.yaml` files there. Install ast-grep in the project or on `PATH`, or select it with `SRCLY_AST_GREP`. If the binary is unavailable, srcly reports the check as unavailable rather than reporting zero matches.
-
-[Rule packs](../rule-packs/) explains the setup. See the [rule-pack examples](https://github.com/byronwall/srcly/tree/main/docs/rule-packs) for syntax and sample rules. Rerun the scan after adding rules or changing the checker environment.
-
-## Set environment variables
-
-| Variable | Purpose |
-| --- | --- |
-| `SRCLY_NODE` | Select the Node executable for data-flow analysis. Defaults to `node` on `PATH`; Node.js 18 or newer is required. |
-| `SRCLY_CACHE_DIR` | Select the local analysis cache directory. |
-| `SRCLY_FINDINGS_TIMEOUT` | Set the timeout for checker jobs. |
-| `SRCLY_DATAFLOW_TIMEOUT` | Override data-flow request timeouts. |
-| `SRCLY_DATAFLOW_AUTO` | Set to `0` to stop the app's data-flow checks after each scan. |
-| `SRCLY_DATAFLOW_MEMORY_MB` | Set the memory limit of the data-flow engine. The default is 2560, and `0` removes the limit. |
-| `SRCLY_MAX_ANALYSIS_WORKERS` | Set how many processes a scan uses. The default is one less than the number of cores. |
-| `SRCLY_AST_GREP` | Select the ast-grep executable and override project and `PATH` discovery. |
-
-Cache data is stored in your user cache directory, not in the analyzed repository. A changed file or checker signature can trigger fresh analysis. Use `--refresh` when a command supports it and you need to rerun the checks without relying on cached results.
-
-## Troubleshoot a missing result
-
-| Symptom | Check | Next step |
+| Variable | Default | What it does |
 | --- | --- | --- |
-| Data flow says not analyzed | Node version and `SRCLY_NODE`; project type detection and supported language | Install or select Node 18+, then rerun. If the code pattern is unsupported, treat it as an evidence limit. |
-| Checker coverage is N/A | Report's `Analysis:` line and checker reason | Install/configure the project tool or accept the gap; use `--refresh` after setup changes. |
-| A script or demo folder is ranked as code | The file's class and its reason in the report | Add a `[classes]` glob in `srcly.toml`. |
-| Reachability marks an entry file unused | Detected entries and dynamic imports | Add an entry glob in `srcly.toml`, then refresh. Confirm any finding against the runtime. |
-| ast-grep has no results or is unavailable | Rule file location, YAML extension, binary discovery | Put files in `.srcly/rules/` and install or select ast-grep. |
-| Metrics appear as N/A | Node type, language support, analyzer status, or missing history | Read the reason; N/A means unavailable or not applicable, not zero. |
+| `SRCLY_NODE` | `node` on `PATH` | The Node.js for data flow. It must be 18 or newer. |
+| `SRCLY_AST_GREP` | the project's, then `PATH` | The ast-grep program. |
+| `SRCLY_CACHE_DIR` | [your cache folder](../scan/#the-cache) | Where srcly keeps scans. |
+| `SRCLY_MAX_ANALYSIS_WORKERS` | cores minus 1 | How many processes a scan uses. |
+| `SRCLY_FINDINGS_TIMEOUT` | 60 to 900 seconds, by check | The time limit of one check, in seconds. |
+| `SRCLY_DATAFLOW_AUTO` | on | `0` stops the data-flow checks that the app runs after a scan. |
+| `SRCLY_DATAFLOW_TIMEOUT` | by request | The time limit of one data-flow request, in seconds. |
+| `SRCLY_DATAFLOW_MEMORY_MB` | `2560` | The memory limit of the data-flow engine. `0` removes it. |
 
-For the full command list, use the [CLI reference](../cli/). For N/A interpretation, see [Metrics](../metrics/); for checker behavior, see [Findings](../findings/).
+## When something is missing
+
+| You see | Do this |
+| --- | --- |
+| Data flow says N/A | Install Node.js 18 or newer, or point `SRCLY_NODE` at one. |
+| `tsc` or ESLint says "not installed" | Install the project's packages, so that `node_modules/.bin` has the tool. |
+| A check timed out | Raise `SRCLY_FINDINGS_TIMEOUT`, then run `report` with `--refresh`. |
+| A used file is reported as unreachable | Add it to `[reachability]`. |
+| Scripts or demos are ranked as code | Give the folder a class in `[classes]`. |
+| Your ast-grep rules find nothing | Check that ast-grep is installed, and that the files in `.srcly/rules/` end in `.yml` or `.yaml`. |
+| A metric says N/A | It does not apply to that file, or it was not measured. [Metrics](../metrics/#zero-or-na) explains the difference. |
