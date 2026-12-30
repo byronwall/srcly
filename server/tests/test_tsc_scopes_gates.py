@@ -85,6 +85,27 @@ def test_tsc_coverage_follows_the_resolved_options_and_each_files_check_mode(tmp
     assert at("latin.js", "TS2322")[0] == "off"
 
 
+def test_a_comment_that_hides_type_errors_makes_their_codes_partial(tmp_path: Path):
+    """TypeScript drops the type errors of the line after such a comment. It keeps parser errors and TS2578, an unused comment."""
+    root = tmp_path.resolve()
+    at = _scopes(root, {"strict": True, "noUnusedLocals": True}, {
+        "line.ts": "// @ts-expect-error not declared\nexport const a = b;\n// @ts-ignore\nexport const c = d;\n",
+        "jsx.tsx": "export const J = () => <>{/* @ts-ignore */}{b}</>;\n",
+        "block.ts": "/**\n * Why.\n * @ts-expect-error\n */\nexport const a = b;\n",
+        "about.ts": "// `@ts-expect-error` hides errors.\nexport const text = '@ts-ignore';\n",
+    })
+    state, why = at("line.ts", "TS2304")
+    assert state == "partial" and why.startswith("2 @ts-expect-error or @ts-ignore comments hide")
+    for name in ("jsx.tsx", "block.ts"):
+        state, why = at(name, "TS2304")
+        assert state == "partial" and why.startswith("1 @ts-expect-error or @ts-ignore comment hides"), name
+    for code in ("TS1109", "TS2578"):
+        assert at("line.ts", code) == ("measured", "")
+    assert at("line.ts", "TS7030")[0] == "off"  # noImplicitReturns is still off
+    assert "noUnusedLocals" in at("line.ts", "TS6133")[1]
+    assert at("about.ts", "TS2304") == ("measured", "")
+
+
 def test_tsc_coverage_reads_each_unused_option_and_verbatim_module_syntax(tmp_path: Path):
     root = tmp_path.resolve()
     (root / "one").mkdir()
