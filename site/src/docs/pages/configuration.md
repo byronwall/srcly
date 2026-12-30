@@ -126,7 +126,7 @@ A rule reads source, not the page, so it cannot tell whether something really mo
 
 Put ast-grep YAML rules under `.srcly/rules/` in the project. srcly discovers `.yml` and `.yaml` files there. Install ast-grep in the project or on `PATH`, or select it with `SRCLY_AST_GREP`. If the binary is unavailable, srcly reports the check as unavailable rather than reporting zero matches.
 
-See the [rule-pack examples](https://github.com/byronwall/srcly/tree/main/docs/rule-packs) for syntax and sample rules. Rerun the scan after adding rules or changing the checker environment.
+[Rule packs](../rule-packs/) explains the setup. See the [rule-pack examples](https://github.com/byronwall/srcly/tree/main/docs/rule-packs) for syntax and sample rules. Rerun the scan after adding rules or changing the checker environment.
 
 ## Set environment variables
 

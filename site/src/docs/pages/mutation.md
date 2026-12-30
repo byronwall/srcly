@@ -146,4 +146,4 @@ A package script such as `pnpm test` works when it is one plain command. srcly r
 | The command picks tests itself | Move the path or filter out of the command and into `--tests`. |
 | The checkout's git status changed | A file changed during the run. Do not edit or write output in the repository while it runs. |
 
-The [full reference](https://github.com/byronwall/srcly/blob/main/docs/mutation.md) lists every mutant that srcly writes, the ranking rules, the JSON fields and how the scratch copy works. For the functions a branch changed and how complex they are, see [Review changes](../changes/).
+The [full reference](../mutation-reference/) lists every mutant that srcly writes, the ranking rules, the JSON fields and how the scratch copy works. For the functions a branch changed and how complex they are, see [Review changes](../changes/).

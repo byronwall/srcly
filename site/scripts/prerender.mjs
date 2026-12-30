@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
-import { changelog, renderPage } from "../.ssr/server.js";
+import { changelog, renderPage, repoDocs } from "../.ssr/server.js";
 
 const origin = "https://byronwall.github.io";
 const base = "/srcly/";
@@ -19,11 +19,14 @@ const pages = [{
 const sources = [
   ...await Promise.all((await readdir("src/docs/pages")).filter((name) => name.endsWith(".md")).map(async (filename) => [filename, await readFile(`src/docs/pages/${filename}`, "utf8")])),
   ["changelog.md", changelog],
+  // These come from the repository's docs/ folder. src/repoDocs.ts lists them.
+  ...repoDocs.map((doc) => [`${doc.slug}.md`, doc.markdown]),
 ];
 for (const [filename, markdown] of sources) {
-  const title = markdown.match(/^# (.+)$/m)?.[1];
+  const repoDoc = repoDocs.find((doc) => `${doc.slug}.md` === filename);
+  const title = repoDoc?.title ?? markdown.match(/^# (.+)$/m)?.[1];
   assert(title, `Missing page title: ${filename}`);
-  const description = markdown.split(/\n\s*\n/).find((block) => !block.startsWith("#"))
+  const description = repoDoc?.description ?? markdown.split(/\n\s*\n/).find((block) => !block.startsWith("#"))
     ?.replace(/\[([^\]]+)\]\([^)]+\)/g, "$1").replace(/[`*_]/g, "").replace(/\s+/g, " ").slice(0, 200);
   assert(description, `Missing page introduction: ${filename}`);
   const slug = filename.slice(0, -3);
@@ -80,7 +83,7 @@ const absolute = (markdown) => markdown
   .replace(/\]\(\.\.\/([a-z0-9-]+)\/?(#[^)]+)?\)/gi, (_m, slug, hash = "") => `](${origin}${base}docs/${slug}/${hash})`)
   .replace(/\]\(\/srcly\//g, `](${origin}${base}`);
 const guides = [];
-const order = ["overview", "tour", "design", "get-started", "explore", "changes", "metrics", "findings", "data-flow", "mutation", "journeys", "reports", "cli", "configuration", "changelog"];
+const order = ["overview", "tour", "design", "get-started", "explore", "changes", "metrics", "findings", "data-flow", "mutation", "journeys", "reports", "cli", "configuration", "changelog", ...repoDocs.map((doc) => doc.slug)];
 const slugs = sources.map(([name]) => name.slice(0, -3));
 assert.deepEqual([...slugs].sort(), [...order].sort(), "Add new guides to the llms.txt order");
 for (const slug of order) {
@@ -89,7 +92,7 @@ for (const slug of order) {
   const page = pages.find((item) => item.route === (slug === "overview" ? "docs/" : `docs/${slug}/`));
   await writeFile(`dist/docs/${slug}/index.md`, markdown);
   if (slug === "overview") await writeFile("dist/docs/index.md", markdown);
-  guides.push({ slug, title: markdown.match(/^# (.+)$/m)[1], description: page.description.split(/(?<=\.)\s/)[0], markdown });
+  guides.push({ slug, title: page.title.replace(/ · srcly docs$/, ""), repo: repoDocs.some((doc) => doc.slug === slug), description: page.description.split(/(?<=\.)\s/)[0], markdown });
 }
 const catalog = JSON.parse(await readFile("src/data/catalog.json", "utf8"));
 const meta = JSON.parse(await readFile("src/data/meta.json", "utf8"));
@@ -121,21 +124,22 @@ For an agent, the usual loop is:
 
 ## Guides
 
-${guides.map((guide) => `- [${guide.title}](${site}docs/${guide.slug}/index.md): ${guide.description}`).join("\n")}
+${guides.filter((guide) => !guide.repo).map((guide) => `- [${guide.title}](${site}docs/${guide.slug}/index.md): ${guide.description}`).join("\n")}
 
 ## Reference
 
 - [Metrics](${site}metrics.md): every metric with its ID, rollup, languages and definition.
+${guides.filter((guide) => guide.repo).map((guide) => `- [${guide.title}](${site}docs/${guide.slug}/index.md): ${guide.description}`).join("\n")}
 - [Agent skill](https://raw.githubusercontent.com/byronwall/srcly/main/skills/srcly-code-quality/SKILL.md): the report and explain workflow as a skill file.
 - [Source](https://github.com/byronwall/srcly): the repository.
 
 ## Optional
 
-- [Everything in one file](${site}llms-full.txt): every guide and the metric reference.
+- [Everything in one file](${site}llms-full.txt): every guide and the metric reference, without the other reference pages.
 `);
 await writeFile("dist/llms-full.txt", [
   `# srcly documentation\n\nAll guides and the metric reference, from ${site}. Version ${meta.version}.`,
-  ...guides.map((guide) => `\n---\n\nSource: ${site}docs/${guide.slug}/\n\n${guide.markdown.trim()}`),
+  ...guides.filter((guide) => !guide.repo).map((guide) => `\n---\n\nSource: ${site}docs/${guide.slug}/\n\n${guide.markdown.trim()}`),
   `\n---\n\nSource: ${site}metrics.md\n\n${metrics.trim()}`,
 ].join("\n") + "\n");
 console.log(`Prerendered ${pages.length} pages, docs entry point, and 404 page. Wrote llms.txt, llms-full.txt, metrics.md and ${guides.length} Markdown guides.`);

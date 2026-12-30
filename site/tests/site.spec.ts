@@ -1,7 +1,8 @@
 import { readFileSync } from "node:fs";
 import { expect, test } from "@playwright/test";
 
-const guides = ["overview", "tour", "design", "get-started", "explore", "changes", "metrics", "findings", "data-flow", "mutation", "journeys", "reports", "cli", "configuration", "changelog"];
+const guides = ["overview", "tour", "design", "get-started", "explore", "changes", "metrics", "findings", "data-flow", "mutation", "journeys", "reports", "cli", "configuration", "changelog",
+  "reference", "mutation-reference", "journeys-reference", "capabilities", "rule-packs", "dataflow-coverage", "dataflow-engine", "code-map", "adding-a-metric", "measured-jobs", "releases"];
 
 test("every guide has readable static HTML and valid local links", async ({ browser, request }) => {
   const context = await browser.newContext({ javaScriptEnabled: false });
@@ -19,6 +20,9 @@ test("every guide has readable static HTML and valid local links", async ({ brow
     }
     for (const link of await page.locator("a[href]").evaluateAll((nodes) => nodes.map((node) => (node as HTMLAnchorElement).href))) {
       if (link.startsWith("http://127.0.0.1:18588/")) links.add(link.split("#")[0]);
+    }
+    for (const id of await page.locator('.markdown a[href^="#"]').evaluateAll((nodes) => nodes.map((node) => node.getAttribute("href")!.slice(1)))) {
+      expect(await page.locator(`[id="${id}"]`).count(), `${slug}#${id}`).toBe(1);
     }
     for (const id of await page.locator('.toc a[href^="#"]').evaluateAll((nodes) => nodes.map((node) => node.getAttribute("href")!.slice(1)))) {
       expect(await page.locator(`[id="${id}"]`).count()).toBe(1);
@@ -124,9 +128,21 @@ test("search finds guide content and direct navigation survives reload", async (
   await expect(page.locator(".empty-search:visible")).toBeVisible();
 });
 
+test("search finds text from the repository docs, which load only when needed", async ({ page }) => {
+  const raw = readFileSync(new URL("../../docs/releases.md", import.meta.url), "utf8");
+  const heading = raw.match(/^## (.+)$/m)![1];
+  const chunks: string[] = [];
+  page.on("request", (request) => { if (/CODE_MAP|releases/.test(request.url())) chunks.push(request.url()); });
+  await page.goto("docs/get-started/");
+  expect(chunks, "a guide does not load the repository docs").toHaveLength(0);
+  await page.locator("[data-doc-search]:visible").fill(heading);
+  await page.locator('[data-search-result="releases"]:visible').click();
+  await expect(page.locator(".markdown h2").first()).toHaveText(heading);
+});
+
 test("mobile search and topics preserve the reading layout", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  for (const route of ["./", "docs/", "docs/tour/", "docs/cli/"]) {
+  for (const route of ["./", "docs/", "docs/tour/", "docs/cli/", "docs/code-map/", "docs/mutation-reference/", "docs/dataflow-coverage/"]) {
     await page.goto(route);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), route).toBe(true);
   }

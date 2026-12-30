@@ -67,7 +67,7 @@ You can also pass `explain --at` a `path:line name` Start at location printed by
 
 `explain --packages` prints one row for each package: its entries, test runner, check scripts, TypeScript version and whether its dependencies are installed.
 
-In a repo with a [capabilities map](https://github.com/byronwall/srcly/blob/main/docs/capabilities.md) (`docs/capabilities/*.yaml`), `report.md` has a **Capabilities** section, and `explain --capability` reads one capability: its promise, files, tests, test lines per 100 LOC, and top three refactor targets (`--format json` for the same facts):
+In a repo with a [capabilities map](../capabilities/) (`docs/capabilities/*.yaml`), `report.md` has a **Capabilities** section, and `explain --capability` reads one capability: its promise, files, tests, test lines per 100 LOC, and top three refactor targets (`--format json` for the same facts):
 
 ```bash
 uvx srcly explain . --capability <id>
@@ -125,7 +125,7 @@ uvx srcly journeys gestures    # the clicks, keys and drags that the code handle
 
 The other journeys commands are `diff`, `stamp`, `record` and `files`.
 
-A [capabilities map](https://github.com/byronwall/srcly/blob/main/docs/capabilities.md) ties each promise your product makes to its code and tests:
+A [capabilities map](../capabilities/) ties each promise your product makes to its code and tests:
 
 | Command | What it does |
 | --- | --- |

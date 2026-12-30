@@ -129,4 +129,4 @@ uvx srcly journeys record --map docs/journeys/app.yaml --scenario write_note --e
 
 srcly does not run the test. It shows the result as stale when the code or the test changes later.
 
-The [full reference](https://github.com/byronwall/srcly/blob/main/docs/journeys/README.md) has every field, every rule, the table of odds and the proposal format.
+The [full reference](../journeys-reference/) has every field, every rule, the table of odds and the proposal format.

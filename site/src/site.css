@@ -298,6 +298,8 @@ p, li, dd { text-wrap: pretty; }
 .markdown blockquote { margin: 1.2em 0; padding: 4px 14px; background: var(--tint); color: var(--muted); }
 .code-wrap { position: relative; margin: 1em 0 1.3em; max-width: 74ch; }
 .code-wrap pre { padding-right: 64px; }
+.code-wrap.diagram { max-width: none; }
+.code-wrap.diagram pre { white-space: pre; overflow-wrap: normal; overflow-x: auto; }
 .code-copy { position: absolute; top: 6px; right: 6px; height: 24px; padding: 0 8px; border: 1px solid var(--rule); border-radius: 3px; background: var(--paper); color: var(--quiet); font-size: 11px; cursor: pointer; transition: background-color var(--fast) ease-out, color var(--fast) ease-out; }
 .code-copy.is-copied { color: #16a34a; }
 .markdown table { display: block; width: max-content; max-width: 100%; overflow-x: auto; border-collapse: collapse; margin: 1.1em 0 1.4em; font-size: 13.5px; line-height: 1.5; }
