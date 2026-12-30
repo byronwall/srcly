@@ -14,7 +14,7 @@ A metric tells you where to look. It does not say that the code is wrong. This p
 | Which component does too much? | Component LOC, Hooks |
 | Where did checks find something? | Findings, Errors |
 
-One metric is a weak signal. A complex file that nobody edits can wait. A complex file with 40 commits in 90 days cannot. The [2×2 view](../explore/#compare-two-metrics) puts two metrics together.
+One metric is a weak signal. A complex file that nobody edits can wait. A complex file with 40 commits in 90 days cannot. The [2x2 view](../explore/#compare-two-metrics) puts two metrics together.
 
 ## How a folder gets its value
 

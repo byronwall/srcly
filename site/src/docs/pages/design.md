@@ -1,53 +1,35 @@
 # Design decisions
 
-srcly combines a visual code map with source-level evidence and repeatable terminal output. Its design follows a simple review path: orient, select a question, inspect the evidence, and decide what to verify. This page explains the choices behind that path and where they set limits.
+Seven choices shape srcly. Each one has a cost.
 
-## Two evidence trails
+## Run on your machine
 
-At revision `653037aa`, srcly scanned its own public `client/src` tree: 236 files and 33,823 LOC. Hot Spots ranks 235 measured files; `viewModel.ts::buildViewModel` leads at CCN 135. The inspector opens `App.tsx::openAt` with source and metrics. Together, these screens support a product choice: move from map to ranked candidate to source witness. They show how the review works, not a measured improvement. The [capture record](/srcly/screenshots/README.md) names the source and revision.
+srcly reads a repository that you already have, and keeps the scan in your own cache folder. There is no account and no upload. **The cost:** you keep a terminal open while you use the app, and a teammate has to run their own scan.
 
-<figure><a href="/srcly/screenshots/hotspots.jpg" target="_blank" rel="noreferrer"><img src="/srcly/screenshots/hotspots.jpg" alt="Complexity-ranked srcly files, led by viewModel.ts at CCN 135" width="1440" height="900" loading="lazy" /></a><figcaption>Hot Spots for srcly's own repository at revision <code>6aa2b944</code>: 1,874 files, 273,519 LOC, and a top measured complexity of CCN 135 in <code>viewModel.ts::buildViewModel</code>.</figcaption></figure>
+## Keep the map calm
 
-<figure><a href="/srcly/screenshots/code-inspector.jpg" target="_blank" rel="noreferrer"><img src="/srcly/screenshots/code-inspector.jpg" alt="srcly's code inspector showing viewModel.ts and the buildViewModel function" width="1440" height="900" loading="lazy" /></a><figcaption>The inspector opens <code>viewModel.ts::buildViewModel</code> with source and metrics. It demonstrates the next step after a ranked signal: inspect the code and its evidence.</figcaption></figure>
+If every tile has a color, no tile stands out. srcly colors about 8% of the code and leaves the rest pale. A small value never turns red, even in a clean repository. **The cost:** the map does not show small differences between ordinary files. Hot Spots does.
 
-A separate report on the included `engine/examples/solid-route` fixture at the same revision, `653037aa`, returns five findings with `--limit 5` across 10 code files. The first row points to `src/data/records.ts::isRecordItem` (complexity 8, 24 LOC). Inspect its branches and nearby tests; change it only if a test-backed, behavior-preserving simplification is clear. The [fixture source](https://github.com/byronwall/srcly/blob/main/engine/examples/solid-route/src/data/records.ts) is a different corpus from the client screenshots. Reproduce the report with [Reports](../reports/).
+<figure><a href="/srcly/screenshots/hotspots.jpg" target="_blank" rel="noreferrer"><img src="/srcly/screenshots/hotspots.jpg" alt="Complexity-ranked srcly files, led by viewModel.ts at CCN 135" width="1440" height="900" loading="lazy" /></a><figcaption>srcly's own repository at revision <code>6aa2b944</code>. The worst function, <code>buildViewModel</code>, has complexity 135.</figcaption></figure>
 
-This case gives the CLI a matching role: create a bounded queue, name its evidence, and leave the final decision with the reviewer. The [agent-reporting plan](https://github.com/byronwall/srcly/blob/main/docs/intent/agent-reporting/implementation-plan.md) describes the emphasis on freshness, provenance, and coverage.
+## Go down to the function
 
-## Start with a local view of the codebase
+A file is too big a unit. One bad function in a 2,000-line file needs a different fix than 2,000 bad lines. The map goes down to functions and the functions inside them, and a folder's complexity names the function that sets it. **The cost:** a large repository has tens of thousands of tiles, so srcly draws only what fits.
 
-srcly runs as a local command and opens a browser app served from the local process. It reads the repository you choose, follows Git ignore rules, skips common generated and dependency directories, and caches analysis in the user's cache directory.
+## Never show a missing value as zero
 
-The map provides orientation; the code viewer connects a selected node to its source. The CLI saves a report for terminal or agent review. Both workflows expose evidence and its coverage.
+When a checker crashes, "0 findings" looks like good news. srcly shows N/A with the reason, leaves the file out of the ranking, and reports lost coverage apart from real improvement. **The cost:** you see N/A more often than you like, and a clean result needs a complete setup.
 
-## Keep the tree granular enough to inspect
+## Keep imports and values apart
 
-The analysis tree mirrors folders and files, then adds detected functions and nested scopes. Leftover lines inside parent scopes become body fragments, so nested scopes do not double-count area. Folder and file values roll up according to each metric's rule. The [code map](https://github.com/byronwall/srcly/blob/main/docs/CODE_MAP.md) points to the tree builder and aggregation code.
+An import says that one file needs another. It does not say that a value moves between them. srcly has a graph for each, and labels how sure it is of each link. **The cost:** two graphs to learn, and a trace that says "partial" where another tool would draw a guess.
 
-Granularity creates a navigation trade-off. A repository-wide tile is useful for orientation; a function tile is useful for inspection. Linked views let you move between those scales. See [Explore](../explore/) and [Metrics](../metrics/).
+## Make data flow optional
 
-## Preserve unavailable evidence as unavailable
+Data flow needs Node.js, and it knows a limited set of language features and libraries. The rest of srcly works without it. **The cost:** some views say N/A until Node.js is there.
 
-An unavailable metric is not zero. A missing, failed, or timed-out checker did not report a clean result. A TypeScript-only metric does not apply to another language. srcly keeps these cases separate and gives a reason where it has one. Comparisons separate coverage changes from measured deltas.
+## Give agents the same facts
 
-This prevents missing analysis from looking like improvement. Rankings can use different evidence for different files, so check coverage before comparing them. Configure a missing checker or accept the gap. See [Metrics](../metrics/), [Findings](../findings/), and the [agent-reporting plan](https://github.com/byronwall/srcly/blob/main/docs/intent/agent-reporting/implementation-plan.md) for freshness and provenance decisions.
+The commands and the app read the same scan. An agent and a person who look at one function see the same number. Each answer also says which commit it read and which checks ran, so an old or partial result is easy to spot. **The cost:** a feature often needs two forms, a picture and text.
 
-## Use the right relationship for the question
-
-The dependency graph shows TypeScript, JavaScript and Python imports. Data flow traces modeled values, function effects, or supported routes. An import edge does not prove value movement; a data-flow edge is not a general runtime trace. The [engine design](https://github.com/byronwall/srcly/blob/main/docs/dataflow-engine.md) and [logic visibility brief](https://github.com/byronwall/srcly/blob/0bfb05ba/docs/intent/dataflow-logic-visibility/intent-brief.md) explain the boundary.
-
-Symbols mode shows which functions, classes, fields, or types reference a symbol. Edges carry a resolution label: exact, typed, or name-based. This gives more detail than imports without claiming value flow. See the [symbol graph brief](https://github.com/byronwall/srcly/blob/0bfb05ba/docs/intent/symbol-graph/intent-brief.md).
-
-Data flow is optional. It runs through a bundled engine that requires Node.js 18 or newer. The engine's results carry outcomes and provenance, including partial, assumed, stale, and unavailable states. The rest of the scan does not depend on that engine. This keeps the base map usable when the optional analysis cannot run. Read [Data-flow analysis](../data-flow/) before relying on a trace.
-
-## Keep review signals separate from decisions
-
-Metrics describe code structure; findings report checker output; Git activity describes history when available. A profile or Hot Spots ranking helps choose where to look, but it does not prove quality, safety, or maintainability. Review the source and confirm what matters for the project.
-
-The same rule shapes the agent workflow. Reports include structured artifacts, metric definitions, checker coverage, and an analysis provenance line. Scoped `explain` output keeps the next question bounded. The artifacts are evidence for review, not instructions to refactor blindly.
-
-## What these choices cost
-
-Local analysis means the user runs the command and keeps the server process open while using the app. Language-specific measurements have different coverage. Data-flow analysis needs Node and may stop at unsupported constructs. The visual map is a navigation aid, not a substitute for tests, type checks, or runtime behavior. Reports can be reused from cache, so the `Analysis:` line matters when deciding whether to refresh.
-
-Start with [Get started](../get-started/), then use [Reports](../reports/) to check provenance or [Configuration](../configuration/) to address supported setup gaps.
+For how the code is organized, see the [Code map](../code-map/).
