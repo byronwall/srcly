@@ -1,5 +1,71 @@
 # Changelog
 
+## [1.32.0](https://github.com/byronwall/srcly/compare/v1.31.0...v1.32.0) (2026-12-30)
+
+
+### Features
+
+* **mutate:** run only the statements a change touches ([#1239](https://github.com/byronwall/srcly/issues/1239)) ([e719d87](https://github.com/byronwall/srcly/commit/e719d878000ba0e7e649488729b0b275342e3b05))
+
+
+### Bug Fixes
+
+* **client:** stop showing stale, hidden or cleared state in the map, data flow and code views ([#1244](https://github.com/byronwall/srcly/issues/1244)) ([a806f15](https://github.com/byronwall/srcly/commit/a806f152c7a9d3859f4c9d7718046e8ff333844c))
+* correct five server faults in capabilities, deps, findings and complexity ([#1245](https://github.com/byronwall/srcly/issues/1245)) ([c85188a](https://github.com/byronwall/srcly/commit/c85188a018e5976c831568bfd378f1e322c21990))
+* **dataflow:** check again when a package link or its types change ([#1246](https://github.com/byronwall/srcly/issues/1246)) ([73fb9d5](https://github.com/byronwall/srcly/commit/73fb9d5639003550d931fd170dcf6aebb223cb9a))
+* **dataflow:** keep live JSON.stringify fallbacks and list dropped optional calls ([#1253](https://github.com/byronwall/srcly/issues/1253)) ([af50b79](https://github.com/byronwall/srcly/commit/af50b79eec826eecd2c3224e8ae9b59a10902da8))
+* **dataflow:** name the true origins and stops of awaited Python values ([#1254](https://github.com/byronwall/srcly/issues/1254)) ([33a8e72](https://github.com/byronwall/srcly/commit/33a8e72bde950ba7d0b0f358d007b333a82983fe))
+* **dataflow:** run again when an install, a package's types or an outside tsconfig changes ([#1287](https://github.com/byronwall/srcly/issues/1287)) ([1646d7b](https://github.com/byronwall/srcly/commit/1646d7b6c15a39a3b893698f624d3715d8402965))
+* **dataflow:** run the saved data-flow checks again when srcly's own code changes ([#1263](https://github.com/byronwall/srcly/issues/1263)) ([dbc6e89](https://github.com/byronwall/srcly/commit/dbc6e8913c3ebfefab066f9d92e63394d70e8311))
+* **dataflow:** trace a number at the cursor, not the Python call around it ([#1264](https://github.com/byronwall/srcly/issues/1264)) ([87c9461](https://github.com/byronwall/srcly/commit/87c946101f3db518211e19e75a43ecda7e5908ec))
+* **findings:** delete no file of a Nuxt project, and keep what its modules load by folder ([#1268](https://github.com/byronwall/srcly/issues/1268)) ([f0ffabd](https://github.com/byronwall/srcly/commit/f0ffabdca4d03cbdb31a4a6501cc2490c46068e2))
+* **findings:** drop saved property targets when srcly's own code changes ([#1269](https://github.com/byronwall/srcly/issues/1269)) ([e4aae21](https://github.com/byronwall/srcly/commit/e4aae21b4e2b6981b2d3f688b4fe6ee676fc80a7))
+* **findings:** keep a guard that only a weak equality calls dead ([#1285](https://github.com/byronwall/srcly/issues/1285)) ([9850830](https://github.com/byronwall/srcly/commit/98508308dc09bb15bdd6a0ccffc1e7fcc53133d1))
+* **findings:** keep the files Nuxt loads by folder out of the dead-file list ([#1262](https://github.com/byronwall/srcly/issues/1262)) ([2736117](https://github.com/byronwall/srcly/commit/273611747b6c4df17a5ecf6ad92ac66cc31f2d51))
+* **findings:** never delete a file in srcly fix ([#1286](https://github.com/byronwall/srcly/issues/1286)) ([690ee28](https://github.com/byronwall/srcly/commit/690ee2823f151aa746324ff096c51eddc8423ab8))
+* **findings:** report a dead guard only when a check proves the value ([#1247](https://github.com/byronwall/srcly/issues/1247)) ([a99eac0](https://github.com/byronwall/srcly/commit/a99eac02131c5bc1aeafbd7d7403ef77b4c2f774))
+* **findings:** run the checks again on a rescan when a file they read has changed ([#1273](https://github.com/byronwall/srcly/issues/1273)) ([f6197af](https://github.com/byronwall/srcly/commit/f6197af29b6e88bec3d420ceb098a7a5f423fa7e))
+* **findings:** show 0 only when tsc or ESLint looked and found none ([#1252](https://github.com/byronwall/srcly/issues/1252)) ([9be90ef](https://github.com/byronwall/srcly/commit/9be90efc66678d45aa385f422a84cbb29c7a89e4))
+* **findings:** show N/A, not 0, for what was not checked ([#1249](https://github.com/byronwall/srcly/issues/1249)) ([6f17427](https://github.com/byronwall/srcly/commit/6f174274565799750eeb6c1e1770fad3f1e16823))
+* **findings:** show new findings after an install in a workspace or during a run ([#1276](https://github.com/byronwall/srcly/issues/1276)) ([9b170e7](https://github.com/byronwall/srcly/commit/9b170e74e4caae1fe7718f0d7a4502f5a5e6834a))
+* **findings:** show the open scan's own checks in the code viewer ([#1248](https://github.com/byronwall/srcly/issues/1248)) ([d775df4](https://github.com/byronwall/srcly/commit/d775df4dc47c16b95bb75fc2d47b5a63a6f18834))
+* **findings:** stop listing live files as dead ([#1238](https://github.com/byronwall/srcly/issues/1238)) ([c899599](https://github.com/byronwall/srcly/commit/c89959977e70856b90015b7fa19b2a47c0fd2eba))
+* **journeys:** follow an open map over a server stream, and draw no ring on a cropped shot ([#1265](https://github.com/byronwall/srcly/issues/1265)) ([22b09fc](https://github.com/byronwall/srcly/commit/22b09fc47f1ecbdd7b470e301851a277c824614a))
+* **mutate:** count only proof that saw the undo ([#1240](https://github.com/byronwall/srcly/issues/1240)) ([d340a7a](https://github.com/byronwall/srcly/commit/d340a7a3f3d51554bb42711955a1034d367e246a))
+* **mutate:** read brackets only before the declaration on an --at line ([#1243](https://github.com/byronwall/srcly/issues/1243)) ([a720e79](https://github.com/byronwall/srcly/commit/a720e793d9dd645b6d5b5f41792ad4b2a6e8a043))
+* **mutate:** stop what a test leaves running after its process ends ([#1282](https://github.com/byronwall/srcly/issues/1282)) ([ceffeba](https://github.com/byronwall/srcly/commit/ceffeba69ea5dcaf759e7792596454252fbba3a4))
+* **packages:** read tshy.exports in explain --packages and findings ([#1266](https://github.com/byronwall/srcly/issues/1266)) ([a21ad58](https://github.com/byronwall/srcly/commit/a21ad58f126dd29af0568b5324b673c860dd6c23))
+* **refs:** find the calls of a method on a typed object ([#1289](https://github.com/byronwall/srcly/issues/1289)) ([6aa2b94](https://github.com/byronwall/srcly/commit/6aa2b9449bb7848f2617e159335437d1288b7264))
+* **refs:** keep a caller when a file is edited during a cold refs ([#1284](https://github.com/byronwall/srcly/issues/1284)) ([51e9d5b](https://github.com/byronwall/srcly/commit/51e9d5becdd9d3072556eaf020c415957c74bc2d))
+* **refs:** keep checker references when a repo has a default import TypeScript made up ([#1283](https://github.com/byronwall/srcly/issues/1283)) ([03afc9c](https://github.com/byronwall/srcly/commit/03afc9c30178c39e0cb9879c06f8ec7e08581b69))
+* **report:** stop wrong and misread numbers in report, explain and compare ([#1250](https://github.com/byronwall/srcly/issues/1250)) ([71d320e](https://github.com/byronwall/srcly/commit/71d320ed19c4cb40a56580d3287517d40e67f1b2))
+* say why an ignored folder scan is empty, and map tshy and excluded files in explain --packages ([#1260](https://github.com/byronwall/srcly/issues/1260)) ([27f4c28](https://github.com/byronwall/srcly/commit/27f4c280b6cb705155fb3faa0794adb77bc0c7ae))
+* **scan:** end running scans before the interpreter exits ([#1281](https://github.com/byronwall/srcly/issues/1281)) ([e9a9841](https://github.com/byronwall/srcly/commit/e9a9841f341113454bdffa3caa0a186d666ad5de))
+* **scan:** refuse a file as the folder to analyze ([#1275](https://github.com/byronwall/srcly/issues/1275)) ([c60b86e](https://github.com/byronwall/srcly/commit/c60b86eca62ea36f1b9916c4d85a8b31287e4a29))
+* **symbols:** find Python uses through call results, module variables and names that a package binds ([#1280](https://github.com/byronwall/srcly/issues/1280)) ([4c47d5a](https://github.com/byronwall/srcly/commit/4c47d5adab3f7312bda254923be9885f68baf9cf))
+* **symbols:** find uses through unpacked fields, generic bases and star re-exports in Python ([#1274](https://github.com/byronwall/srcly/issues/1274)) ([c2414c8](https://github.com/byronwall/srcly/commit/c2414c8d7c2d0d291bc965038e204fa8a21e974c))
+* **symbols:** follow a Python expression's annotations to find its class ([#1288](https://github.com/byronwall/srcly/issues/1288)) ([8635b5b](https://github.com/byronwall/srcly/commit/8635b5b034b97c60dcd4cec0a55e8c58db4e6b1f))
+* **symbols:** follow typed Python fields to their class, and list wrapped components in Flows ([#1261](https://github.com/byronwall/srcly/issues/1261)) ([063d2fb](https://github.com/byronwall/srcly/commit/063d2fbd63bd6326ecc28012d531d32b814ebeef))
+* **symbols:** resolve self inside a function nested in a Python method ([#1271](https://github.com/byronwall/srcly/issues/1271)) ([68ae2c8](https://github.com/byronwall/srcly/commit/68ae2c8bc7d4268dda223a773e3dde1c33bf19d6))
+* **symbols:** stop false Python references through function results, packages, stubs and external modules ([#1278](https://github.com/byronwall/srcly/issues/1278)) ([76049be](https://github.com/byronwall/srcly/commit/76049be75da4dad2cd50c6149e0c2792642ebdaf))
+* **symbols:** stop guessing a known object's method, and list wrapped components in Flows ([#1251](https://github.com/byronwall/srcly/issues/1251)) ([00dc68e](https://github.com/byronwall/srcly/commit/00dc68edfc93e23d12417a19ee5ac2dc0115dbb6))
+* write the product name as srcly, in lowercase ([#1304](https://github.com/byronwall/srcly/issues/1304)) ([677cc8c](https://github.com/byronwall/srcly/commit/677cc8c18e67a9168a497e031006ca190fff9dda))
+
+
+### Performance Improvements
+
+* **findings:** read only the files that share a function name in duplicate-helper ([#1277](https://github.com/byronwall/srcly/issues/1277)) ([9bd5207](https://github.com/byronwall/srcly/commit/9bd52077fc3dd75581ff67ecba81eb10061183a4))
+* **findings:** run each check in its own worker process and stop them on Ctrl+C ([#1270](https://github.com/byronwall/srcly/issues/1270)) ([84bda13](https://github.com/byronwall/srcly/commit/84bda1386b8b4e87c8ced28b894e39e31dbeeb55))
+* **refs:** build the engine's Program while Python reads the files ([#1279](https://github.com/byronwall/srcly/issues/1279)) ([bef8d79](https://github.com/byronwall/srcly/commit/bef8d79676cd2816024e9b52eb388c79e5ef8303))
+* **scan:** build the page one file at a time ([#1272](https://github.com/byronwall/srcly/issues/1272)) ([18b7f8c](https://github.com/byronwall/srcly/commit/18b7f8cb26147977593fc0797ae279a3c8ca17c2))
+
+
+### Documentation
+
+* put every guide and reference page on the site ([#1314](https://github.com/byronwall/srcly/issues/1314)) ([35fe01c](https://github.com/byronwall/srcly/commit/35fe01cfcafd44dd0065d7808598e27897a96803))
+* **site:** generate the command, rule and metric reference, with one search ([#1315](https://github.com/byronwall/srcly/issues/1315)) ([528573d](https://github.com/byronwall/srcly/commit/528573db6254978d31abe9900a78f90fa56c6793))
+* **site:** rewrite the guides around what the reader wants to do ([#1316](https://github.com/byronwall/srcly/issues/1316)) ([c2eac1e](https://github.com/byronwall/srcly/commit/c2eac1efc84c35e4dde52da1256e5ee815e9595a))
+
 ## [1.31.0](https://github.com/byronwall/srcly/compare/v1.30.0...v1.31.0) (2026-12-24)
 
 
