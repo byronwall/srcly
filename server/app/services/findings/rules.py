@@ -35,7 +35,7 @@ WHAT = {
     "test-only-export": "an export only tests use",
     "dead-nullish-fallback": "a `??` or `?.` on a value that is never null",
     "duplicate-type": "a local type that copies one another file exports",
-    "duplicate-helper": "one helper declared in 3 or more files",
+    "duplicate-helper": "one helper declared in several files of a package",
     "import-cycle": "files that import each other in a loop",
     "comment-restates-code": "a comment that only repeats the next line",
     "copied-type-cast": "a cast onto another declaration of the same type name",
