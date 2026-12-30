@@ -140,6 +140,10 @@ test("search finds guide content and direct navigation survives reload", async (
   await expect(page.locator(".markdown")).toContainText("--ratchet");
   await page.locator("[data-site-search]").fill("no-such-feature-9281");
   await expect(page.locator(".site-empty")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await page.locator("[data-site-search]").focus();
+  await expect(page.locator("[data-site-search]")).toHaveValue("");
+  await expect(page.locator(".site-results")).toHaveCount(0);
 });
 
 test("search finds text from the repository docs, which load only when needed", async ({ page }) => {

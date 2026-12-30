@@ -106,10 +106,10 @@ export function SiteSearch(props: { base: string }) {
     if (event.key === 'ArrowDown') { event.preventDefault(); setActive(i => Math.min(i + 1, results().length - 1)); }
     else if (event.key === 'ArrowUp') { event.preventDefault(); setActive(i => Math.max(i - 1, 0)); }
     else if (event.key === 'Enter') { event.preventDefault(); go(results()[active()]); }
-    else if (event.key === 'Escape') { setOpen(false); input.blur(); }
+    else if (event.key === 'Escape') { event.preventDefault(); setQuery(''); setOpen(false); input.blur(); }
   };
 
-  return <div class="site-search" ref={box} onClick={() => input.focus()}>
+  return <div class="site-search" ref={box}>
     <Search size={14} aria-hidden="true"/>
     <input ref={input} type="search" placeholder="Search docs, commands, rules, metrics" aria-label="Search the site" data-site-search
       role="combobox" aria-expanded={open() && !!query().trim()} aria-controls="site-search-results" aria-autocomplete="list"
