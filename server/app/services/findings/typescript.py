@@ -397,6 +397,18 @@ def leading_pragma(path: str) -> Optional[str]:
     return None
 
 
+# As TypeScript reads them (its ``commentDirectiveRegEx``), in a JSX comment too.
+_HIDES_ERRORS = re.compile(r"(?://|/\*|^[ \t]*\*)[/* \t]*@ts-(?:expect-error|ignore)\b", re.M)
+
+
+def _hiding_comments(path: str) -> int:
+    """How many comments in the file hide the type errors of the line after them."""
+    try:
+        return len(_HIDES_ERRORS.findall(Path(path).read_text(encoding="utf-8", errors="replace")))
+    except OSError:
+        return 0
+
+
 def _library(binary: Path) -> Optional[Path]:
     """The ``typescript.js`` behind a ``tsc`` binary; None for a checker with no JS API (``tsgo``)."""
     # npm links ``.bin/tsc`` to ``typescript/bin/tsc``; pnpm writes a shell script there instead.
@@ -444,6 +456,7 @@ def tsc_scopes(config: Path, binary: Path, name: str, listed: list[str]) -> Opti
             partial[code] = f"Only {have} is on in {name}: unused {lack} are not reported"
     scopes: list[dict] = []
     nocheck, js, dts = [], [], []
+    hiding: dict[int, list[str]] = {}
     for f in listed:
         pragma = leading_pragma(f)
         if pragma == "nocheck":
@@ -452,6 +465,8 @@ def tsc_scopes(config: Path, binary: Path, name: str, listed: list[str]) -> Opti
             js.append(f)
         elif f.endswith((".d.ts", ".d.mts", ".d.cts")) and opts.get("skipLibCheck"):
             dts.append(f)
+        elif n := _hiding_comments(f):
+            hiding.setdefault(n, []).append(f)
     for files, why in (
         (nocheck, "The file starts with // @ts-nocheck: tsc checks only its syntax"),
         (js, f"checkJs is off in {name}: tsc checks only the syntax of JavaScript"),
@@ -460,6 +475,10 @@ def tsc_scopes(config: Path, binary: Path, name: str, listed: list[str]) -> Opti
         if files:
             scopes.append({"files": files, "on": [*SYNTAX_CODES, *SYNTAX_PARTLY], "why": why,
                            "partial": {c: f"{why}, and its type checker reports {c} too" for c in SYNTAX_PARTLY}})
+    for n, files in hiding.items():
+        # Such a comment hides no parser error, and TS2578 is about the comment itself: their counts stand.
+        why = f"{n} @ts-expect-error or @ts-ignore comment{'s hide' if n > 1 else ' hides'} type errors in this file, and tsc does not say which"
+        scopes.append({"files": files, "on": None, "off": off, "partial": {**dict.fromkeys((*SYNTAX_CODES, "TS2578"), ""), **partial, "*": why}})
     scopes.append({"files": None, "on": None, "off": off, "partial": partial})
     return scopes
 
