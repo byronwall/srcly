@@ -103,6 +103,11 @@ _ARGUMENT_MUTATORS = frozenset(
     "bisect.insort bisect.insort_left bisect.insort_right heapq.heapify heapq.heappop heapq.heappush heapq.heappushpop heapq.heapreplace "
     "operator.delitem operator.iadd operator.iand operator.iconcat operator.imul operator.ior operator.isub operator.ixor operator.setitem".split()
 )
+# Calls that run a function handed to them, by the name as written.
+_RUNS_ARGUMENT = frozenset(
+    "accumulate dropwhile filter filterfalse groupby iter map max merge min nlargest nsmallest partial partialmethod reduce sort "
+    "sorted starmap sub subn takewhile".split()
+)
 _PURE_DECORATORS = frozenset({"classmethod", "functools.cache", "functools.lru_cache", "staticmethod"})
 _IMMUTABLE_TYPES = frozenset("bool bytes float frozenset int str tuple".split())
 _PLAIN_TYPES = _IMMUTABLE_TYPES | frozenset(
@@ -673,7 +678,7 @@ class _Project:
             if func.attr in _TEXT_METHODS:
                 return True
             # ``Path.replace(target)`` renames a file; ``str.replace`` takes two arguments, ``datetime.replace`` none.
-            if func.attr == "replace" and len(call.args) == 1:
+            if func.attr == "replace" and (len(call.args) == 1 or any(k.arg == "target" for k in call.keywords)):
                 return False
             if func.attr not in _READ_METHODS:
                 return False
@@ -703,6 +708,23 @@ class _Project:
             exception = dotted.split(".")[0] in sys.stdlib_module_names and dotted.endswith(("Error", "Exception", "Warning"))
             return exception or _stdlib_pure(dotted)
 
+        def handed(node: ast.AST, seen: frozenset[str] = frozenset()) -> bool:
+            """Whether ``node`` names a library function that may have an effect when the callee runs it."""
+            if isinstance(node, ast.IfExp):
+                return handed(node.body, seen) or handed(node.orelse, seen)
+            head = _name(node).split(".")[0]
+            if not head or head in seen:
+                return False
+            if head in local and head not in fn.imports:
+                return any(handed(v, seen | {head}) for v in local[head] if v is not None)
+            if head in fn.imports:
+                dotted = fn.qualified(node)
+                return not self.lookup(dotted) and not self.in_project(dotted) and not _stdlib_pure(dotted)
+            return (
+                head not in module.functions and head not in module.classes and head not in module.written
+                and hasattr(builtins, head) and head not in _BUILTINS and not isinstance(getattr(builtins, head), type)
+            )
+
         callee_nodes: set[int] = set()
         inner: set[int] = set()
         for node in fn.nodes:
@@ -724,6 +746,10 @@ class _Project:
                 return f"changes `{node.target.id}` in place at line {line}", []
             elif isinstance(node, ast.Call):
                 suppress = fn.qualified(node.func) == "contextlib.suppress"
+                if _name(node.func).rpartition(".")[2] in _RUNS_ARGUMENT:
+                    for value in (*node.args, *(k.value for k in node.keywords if k.arg in ("key", "func", "function", "repl"))):
+                        if handed(value):
+                            return f"hands `{_name(value) or '?'}` to a call that may run it at line {line}", []
                 if not suppress and not called(node):
                     return f"calls `{_name(node.func) or ast.unparse(node.func)[:40]}` at line {line}", []
             elif isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load) and id(node) not in callee_nodes:

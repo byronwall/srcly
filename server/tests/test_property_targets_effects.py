@@ -1,4 +1,4 @@
-"""``untested-property-target``: a standard helper that changes module state is an effect."""
+"""``untested-property-target``: effects that reach a function through a standard helper or a function passed by name."""
 
 from textwrap import dedent
 
@@ -68,4 +68,39 @@ def test_the_same_helpers_on_values_made_here_leave_the_function_a_target(tmp_pa
         operator.iadd(words, text.split())
         first = next((word for word in words if word), "")
         return next(iter([first])).strip()
+    """) == ["clean_title"]
+
+
+@pytest.mark.parametrize("line", [
+    "list(map(shutil.rmtree, parts))",
+    "sorted(parts, key=os.remove)",
+    "any(map(Path.unlink, parts))",
+    "re.sub('a', os.system, text)",
+    "drop = os.remove\n        list(map(drop, parts))",
+    "list(map(print, parts))",
+    "Path(text).replace(target='gone')",
+], ids=["rmtree", "sort-key", "unlink", "re-sub", "other-name", "print", "rename"])
+def test_a_function_that_hands_on_an_effect_or_renames_is_not_listed(tmp_path, line):
+    assert _named(tmp_path, f"""\
+    import os
+    import re
+    import shutil
+    from pathlib import Path
+
+    def clean_paths(text: str) -> str:
+        parts = text.split(",")
+        {line}
+        return text.strip()
+    """) == []
+
+
+def test_passing_a_harmless_function_by_name_leaves_the_function_a_target(tmp_path):
+    assert _named(tmp_path, """\
+    import math
+    import string
+
+    def clean_title(text: str) -> str:
+        words = sorted(text.split(), key=str.lower)
+        sizes = map(math.floor, map(len, words))
+        return " ".join(word.strip(string.punctuation) for word, size in zip(words, sizes) if size)
     """) == ["clean_title"]
