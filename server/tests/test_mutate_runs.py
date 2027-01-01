@@ -5,10 +5,11 @@ import os
 import shutil
 import subprocess
 import sys
+import types
 
 import pytest
 
-from app.services.mutate import command, runners
+from app.services.mutate import command, lifecycle, runners
 
 PYTEST = [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider"]
 
@@ -362,3 +363,89 @@ def test_na_only_when_no_test_is_left(project, mutate, cold):
     res = mutate("shop.py:discount", tests=["test_shop.py"], cold=cold)
     assert "no test is left to judge a mutant" in res["na"] and "test_small_order fails (assert 5 == 4)" in res["na"]
     assert "rows" not in res
+
+
+# --- the disk ------------------------------------------------------------------------------------------
+
+# Each test run logs its temp folder, fills it, and binds a socket in it, as multiprocessing does.
+TEST_TEMP = '''\
+import json, os, socket, tempfile
+from shelf import pick
+
+
+def test_temp(tmp_path):
+    (tmp_path / "file").write_text("x")
+    locked = tempfile.mkdtemp()
+    with socket.socket(socket.AF_UNIX) as s:
+        s.bind(os.path.join(locked, "listener-abcdefgh"))
+    os.chmod(locked, 0o500)
+    here = tempfile.gettempdir()
+    with open(os.environ["SHELF_FLAG"], "a") as f:
+        f.write(json.dumps([here, str(tmp_path), sorted(os.listdir(os.path.dirname(here)))]) + "\\n")
+    assert pick(["a", "b"], 1) == "b"
+    assert pick(["a", "b"], -1) is None
+'''
+
+
+@pytest.mark.parametrize("cold", [True, False], ids=["cold", "warm"])
+def test_each_run_has_its_own_temp_folder_and_it_is_emptied(project, mutate, monkeypatch, tmp_path, cold):
+    log = tmp_path / "log"
+    monkeypatch.setenv("SHELF_FLAG", str(log))
+    project(shelf=SHELF.format(crash="import time; time.sleep(60)"), test_shelf=TEST_TEMP)
+    res = mutate("shelf.py:pick", tests=["test_shelf.py"], cold=cold, jobs=1, timeout=2)
+    assert _guard(res)["outcome"] == "timeout", res  # killed: it cleans up nothing itself
+    runs = [json.loads(line) for line in log.read_text().splitlines()]
+    assert len(runs) > 5 and len({here for here, _, _ in runs}) == len(runs)
+    for here, tmp, beside in runs:
+        assert f"/t/{os.path.basename(here)}/" in tmp and len(here) < 60
+        assert len(beside) <= 4, beside  # this run's, the baseline beside it, and the warm session's own
+    root = os.path.dirname(runs[0][0])
+    assert not os.path.lexists(root)
+
+
+@pytest.mark.parametrize("cold", [True, False], ids=["cold", "warm"])
+def test_a_full_disk_stops_the_run_with_the_results_so_far(project, mutate, monkeypatch, cold):
+    project(shop=SHOP, test_shop=TEST_SHOP)
+    cls, name = (runners.Cold, "run") if cold else (runners.WarmSession, "mutants")
+    real, calls = getattr(cls, name), []
+
+    def run(self, *args, **kw):
+        calls.append(1)
+        if len(calls) == (4 if cold else 2):
+            monkeypatch.setattr(runners, "floor", 1 << 62)
+        return real(self, *args, **kw)
+
+    monkeypatch.setattr(cls, name, run)
+    res = mutate("shop.py:discount", tests=["test_shop.py"], cold=cold, jobs=1)
+    rows = [r["outcome"] for r in res["rows"]]
+    assert rows[0] == "killed" and rows[-1] == "not-run" and res["counts"]["not-run"] == rows.count("not-run") > 0
+    assert res["end"]["reason"] == "stopped" and "MB free" in res["end"]["why"] and res["stopped"]["reason"] == "disk"
+    report = command._format(res)
+    assert f"{rows.count('not-run')} not run." in report and "Note: stopped early: the disk had less than" in report
+
+
+def test_the_child_that_fills_the_disk_is_stopped_and_the_others_go_on(project, mutate):
+    fill = "import time; open(os.path.join(os.environ['TMPDIR'], 'big'), 'wb').write(b'x' * 3_000_000); time.sleep(60)"
+    # The session's view of the disk: full while a child's big file is there.
+    project(shelf=SHELF.format(crash=fill), test_shelf=TEST_SHELF, conftest='''\
+import glob, os, sys, types
+
+main = sys.modules["__main__"]
+if hasattr(main, "CONFIG"):
+    os.statvfs = lambda path: types.SimpleNamespace(
+        f_frsize=1, f_bavail=0 if glob.glob(main.CONFIG["temp"] + "/*/big") else 1 << 60)
+''')
+    res = mutate("shelf.py:pick", tests=["test_shelf.py"], jobs=3)
+    r = _guard(res)
+    assert r["outcome"] == "not-run" and "3 MB of its own temporary files" in r["why"]
+    assert res["counts"]["not-run"] == 1 and res["counts"]["killed"] >= 2 and "stopped" not in res
+
+
+def test_the_floor_is_set_by_the_environment_and_leaves_a_small_disk_usable(monkeypatch, tmp_path):
+    monkeypatch.setattr(lifecycle.shutil, "disk_usage", lambda p: types.SimpleNamespace(free=800_000_000))
+    assert lifecycle.disk_floor(tmp_path) == 400_000_000
+    monkeypatch.setenv("SRCLY_MUTATE_MIN_FREE_MB", "50")
+    assert lifecycle.disk_floor(tmp_path) == 50_000_000
+    monkeypatch.setenv("SRCLY_MUTATE_MIN_FREE_MB", "lots")
+    with pytest.raises(SystemExit, match="whole number of megabytes"):
+        lifecycle.disk_floor(tmp_path)

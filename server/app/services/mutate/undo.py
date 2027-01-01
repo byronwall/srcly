@@ -265,7 +265,7 @@ def verdict(base: Tests, got: Tests, unit, others, gone=(), blind: Callable[[str
     modules = {edits.module_name(Path(f)) for f in gone}
     if got.outcome == "timeout":
         return Verdict("timeout", got.why)
-    if got.outcome == "crashed":
+    if got.outcome in ("crashed", "not-run"):
         return Verdict("unclear", got.why)  # a process that died says nothing about the edit until someone looks
     new = {k: v for k, v in got.failed.items() if k not in base.failed}
     if not new:
@@ -604,7 +604,7 @@ def run(result: dict, commit: str | None, base: str | None, cmd: list[str], test
                     got = bench.run(keep, max(limit - got.secs, mutate.MIN_LIMIT))
         finally:
             life.to("mutate")
-        if got.outcome in ("timeout", "crashed") or not got.passed and kind != "node":
+        if got.outcome in ("timeout", "crashed", "not-run") or not got.passed and kind != "node":
             return got.why
         if got.failed and re.search(r"stopping after \d+ failures|--bail|(^| )(-x|--exitfirst|--maxfail)", " ".join(cmd)):
             raise SystemExit("srcly mutate: --undo: a test already fails and the command stops at the first failure, so the tests "

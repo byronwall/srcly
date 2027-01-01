@@ -11,7 +11,7 @@ Runners: run the listed tests once against what is on disk in the copy, and name
   the mutated functions' code objects in memory: only the tests that ran the mutated lines, up to ``jobs`` at once.
 
 A run returns ``(outcome, why, passed)``: outcome is killed, survived, timeout, crashed (the test process died from a
-signal, or ended with no result: the runner's ``crash`` says how) or not-a-kill. Each runner's
+signal, or ended with no result: the runner's ``crash`` says how), not-run (the disk filled up) or not-a-kill. Each runner's
 ``failed`` then names the tests that failed, for every runner: a kill names its tests.
 A warm runner that times out is killed; it starts again on the next run, which comes after the
 mutant is off the disk.
@@ -36,7 +36,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Callable
 
-from app.services.mutate.reaper import kill_strays, left_group, tree
+from app.services.mutate.reaper import clear, kill_strays, left_group, tree
 
 HERE = Path(__file__).resolve().parent
 PLUGIN = HERE / "pytest_plugin"  # srcly_ran: the test files pytest selected
@@ -169,6 +169,18 @@ def _env(cwd: Path, base: dict[str, str]) -> dict[str, str]:
 on_group: Callable[[int, bool], None] | None = None
 # The run's scratch folder, set by its lifecycle. Each copy of the checkout is a folder in it.
 scratch: Path | None = None
+# The folder for the test processes' temp folders, and the free bytes under which the run stops, set with it.
+temp: Path | None = None
+floor = 0
+_temps = itertools.count(1)
+
+
+def low_disk() -> bool:
+    return bool(scratch and floor) and shutil.disk_usage(scratch).free < floor
+
+
+def disk_why() -> str:
+    return f"the disk had less than {floor / 1e6:,.0f} MB free"
 
 
 def _sweep(cwd: Path) -> None:
@@ -778,12 +790,14 @@ class Cold:
         while True:
             left = end - time.monotonic()
             try:
-                self.proc.wait(timeout=max(0.0, min(left, 0.25) if stall else left))
+                self.proc.wait(timeout=max(0.0, min(left, 0.25) if stall or floor else left))
                 return ""
             except subprocess.TimeoutExpired:
                 pass
             if time.monotonic() >= end:
                 return f"ran past {timeout:.0f} s"
+            if low_disk():
+                return disk_why()
             try:
                 st = self.now_file.stat()
             except OSError:
@@ -827,6 +841,20 @@ class Cold:
         if self.kind == "bun":
             self.junit.unlink(missing_ok=True)
             full += ["--reporter=junit", f"--reporter-outfile={self.junit}"]
+        # A temp folder of its own, emptied after the run: a killed test cleans up nothing.
+        own = temp / f"c{next(_temps)}" if temp is not None else None
+        if own is not None:
+            own.mkdir()
+            extra["TMPDIR"] = str(own)
+            if self.env.get("PYTEST_DEBUG_TEMPROOT") == str(scratch / "pt"):  # srcly's own, not the caller's
+                extra["PYTEST_DEBUG_TEMPROOT"] = str(own)
+        try:
+            return self._start(full, extra, timeout, stall)
+        finally:
+            if own is not None:
+                clear(str(own))
+
+    def _start(self, full: list[str], extra: dict[str, str], timeout: float, stall: float | None) -> tuple[str, str, int]:
         # The output goes to a file, not a pipe: a child that keeps the pipe open would hold the run until its timeout,
         # though the test process had ended.
         with tempfile.TemporaryFile("w+", errors="replace") as log:
@@ -840,7 +868,7 @@ class Cold:
                 return "not-a-kill", f"the command did not start: {e}", 0
             try:
                 if why := self._wait(timeout, stall):
-                    return "timeout", why, 0
+                    return "not-run" if why == disk_why() else "timeout", why, 0
             finally:
                 _kill(self.proc)
             log.seek(0)
@@ -907,9 +935,13 @@ class _Worker:
         self.restarts = 0
 
     def start(self) -> dict:
+        own = {}
+        if temp is not None:
+            own["TMPDIR"] = str(temp / f"s{next(_temps)}")  # the worker's own; it goes with the scratch folder
+            os.mkdir(own["TMPDIR"])
         self.proc = _started(subprocess.Popen(
             self.argv, cwd=self.cwd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-            text=True, errors="replace", env=_env(self.cwd, self.env), start_new_session=True,
+            text=True, errors="replace", env=_env(self.cwd, {**self.env, **own}), start_new_session=True,
         ), self.cwd)
         self.q: queue.Queue = queue.Queue()
         self.err: collections.deque[str] = collections.deque(maxlen=40)
@@ -1221,7 +1253,7 @@ class WarmSession:
         self.log = scratch / "session.log"
         config = scratch / "session.json"
         config.write_text(json.dumps({"args": [*args, *tests], "targets": [str(t) for t in self.targets], "jobs": jobs,
-                                      "dir": str(self.dir), "log": str(self.log), "coverage_lib": _coverage_lib(scratch),
+                                      "dir": str(self.dir), "temp": str(temp or ""), "log": str(self.log), "coverage_lib": _coverage_lib(scratch),
                                       "touched": touched or {}}))
         self.ran: list[Path] | None = None
         self.failed: list[str] = []
@@ -1405,7 +1437,7 @@ class WarmSession:
         first failure's evidence, or refused, timeout or error. ``file`` is the target the source replaces (the first when left out).
         Each child stops at its first failing test unless ``stop`` is false.
         """
-        return self._ask_all([{"op": "mutant", "src": j[0], "tests": self._listed(j[1]), "stop": stop, "timeout": timeout,
+        return self._ask_all([{"op": "mutant", "src": j[0], "tests": self._listed(j[1]), "stop": stop, "timeout": timeout, "floor": floor,
                                **({"file": str(j[2])} if len(j) > 2 and j[2] is not None else {})}
                               for j in jobs], timeout + 60)
 
