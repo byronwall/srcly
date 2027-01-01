@@ -63,6 +63,7 @@ ORDER = {
     "empty-except": 6, "delete-call": 7, "swap-constant": 8, "off-by-one": 9, "swap-logic": 10, "swap-eq": 11,
     "swap-quantifier": 12, "negate": 13, "drop-await": 14,
     "table-entry": 16, "swap-entry": 17, "swap-chars": 18,
+    "drop-clause": 23,
 }
 # Log and telemetry calls: a mutant that only changes one is noise (Google's "arid" nodes).
 QUIET_RECEIVER = re.compile(r"(?:^|_)(?:log|logger|logging|logfire|console|span|tracer|telemetry|statsd|warnings|stderr|stdout)$", re.I)

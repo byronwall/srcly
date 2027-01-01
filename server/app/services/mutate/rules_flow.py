@@ -1,0 +1,60 @@
+"""
+Operators that take one piece of an expression or of a function's flow away: a clause of a condition, one of two values,
+a caught exception, a raised error, an operand. Python only. ``rules`` runs them after its own.
+"""
+
+from __future__ import annotations
+
+from app.services.mutate.rules import Add, _walk, line, text
+
+NAMES = frozenset({"identifier", "attribute", "subscript"})
+
+
+def add_rules(fn, nodes, add: Add) -> None:
+    clauses(nodes, add)
+
+
+def _replace(add: Add, kind: str, old, new) -> None:
+    add(kind, old.start_byte, old.end_byte, new if isinstance(new, str) else text(new), line(old))
+
+
+def clauses(nodes, add: Add) -> None:
+    """``a and b and c`` without one of its clauses, the same for ``or``, three at most: the last, the first and the one
+    in the middle. Not a clause that only keeps a later one from failing: ``x`` in ``x is not None and x.y``. And
+    ``0 <= x < 10`` → ``0 <= x`` and ``x < 10``."""
+    for n in nodes:
+        if n.type == "comparison_operator" and len(n.named_children) == 3:
+            low, x, high = n.named_children
+            add("drop-clause", low.start_byte, x.start_byte, "", line(n))
+            add("drop-clause", x.end_byte, high.end_byte, "", line(n))
+        if n.type != "boolean_operator" or _operator(n.parent) == _operator(n):
+            continue
+        parts = _parts(n)
+        for i in dict.fromkeys((len(parts) - 1, 0, len(parts) // 2)):
+            if _guards(parts[i], parts[i + 1 :]):
+                continue
+            start = parts[i].start_byte if not i else parts[i - 1].end_byte
+            add("drop-clause", start, parts[1].start_byte if not i else parts[i].end_byte, "", line(parts[i]))
+
+
+def _operator(n) -> str:
+    return text(n.child_by_field_name("operator")) if n is not None and n.type == "boolean_operator" else ""
+
+
+def _parts(n) -> list:
+    left, right = n.child_by_field_name("left"), n.child_by_field_name("right")
+    return [*(_parts(left) if _operator(left) == _operator(n) else [left]), *(_parts(right) if _operator(right) == _operator(n) else [right])]
+
+
+def _guards(clause, later: list) -> bool:
+    """Whether a later clause uses what this one tests: ``x``, ``not x``, ``x is None``, ``isinstance(x, str)``."""
+    x = clause
+    if x.type == "not_operator":
+        x = x.named_children[0]
+    if x.type == "comparison_operator" and len(x.named_children) == 2 and x.named_children[1].type == "none":
+        x = x.named_children[0]
+    elif x.type == "call" and text(x.child_by_field_name("function")) == "isinstance":
+        x = x.child_by_field_name("arguments").named_children[0]
+    return x.type in NAMES and any(text(k) == text(x) for part in later for k in _walk(part) if k.type == x.type)
+
+

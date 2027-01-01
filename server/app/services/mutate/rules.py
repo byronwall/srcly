@@ -42,9 +42,32 @@ def line(n) -> int:
     return n.start_point.row + 1
 
 
+def _walk(node) -> Iterator:
+    stack = [node]
+    while stack:
+        n = stack.pop()
+        yield n
+        stack.extend(n.children)
+
+
+def _joins(before: str, after: str) -> bool:
+    return (before.isalnum() or before == "_") and (after.isalnum() or after in ("_", '"', "'"))
+
+
 def add_rules(fn, root, path: Path, add: Add) -> None:
+    from app.services.mutate import rules_flow  # it reads this module's helpers
+
+    src = path.read_bytes()
+    plain = add
+
+    def add(kind: str, start: int, end: int, new: str, row: int) -> None:
+        """``if(a) and b`` without its first clause is ``if b``, not ``ifb``."""
+        before, after = src[start - 1 : start].decode(errors="replace"), new[:1] or src[end : end + 1].decode(errors="replace")
+        plain(kind, start, end, f" {new}" if _joins(before, after) else new, row)
+
     nodes = list(own(fn))
     tables(fn, root, nodes, add)
+    rules_flow.add_rules(fn, nodes, add)
 
 
 # --- data in tables and strings
