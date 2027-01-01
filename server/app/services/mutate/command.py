@@ -2043,10 +2043,10 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
     def together(width: int, run_tests: list[str]) -> str:
         """Run the unmutated tests in ``width`` copies at once: what went wrong in one of them, or ''."""
         got: list = [None] * width
+        cs = [runners.Cold(s.ccwd, s.cmd, run_tests, s.scratch, s.env) for s in slots[:width]]
 
         def probe(i: int) -> None:
-            s = slots[i]
-            c = runners.Cold(s.ccwd, s.cmd, run_tests, s.scratch, s.env)
+            c = cs[i]
             try:
                 got[i] = c.run(cold_limit[0])
             except Exception as e:  # noqa: BLE001 - a probe that cannot run counts as a clash
@@ -2055,10 +2055,15 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
                 c.close()
 
         ths = [threading.Thread(target=probe, args=(i,), daemon=True) for i in range(width)]
-        for th in ths:
-            th.start()
-        for th in ths:
-            th.join()
+        try:
+            for th in ths:
+                th.start()
+            for th in ths:
+                th.join()
+        except BaseException:  # Ctrl+C: kill the tests, and no thread starts another run
+            for c in cs:
+                c.close()
+            raise
         clash = next((g for g in got if g is None or g[0] != "survived"), False)
         return "" if clash is False else "no answer" if clash is None else f"{clash[0]}: {_one_line(clash[1], 120)}"
 
