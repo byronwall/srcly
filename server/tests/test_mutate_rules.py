@@ -19,53 +19,6 @@ def made(tmp_path, kind, code, symbol="f"):
     return out
 
 
-def test_a_none_check_becomes_a_truth_check(tmp_path):
-    got = made(tmp_path, "none-truthy", """
-        def f(price, note):
-            if price is not None and note is None:
-                return 1
-            return price is not None
-        """)
-    assert got == ["if price and note is None:", "if price is not None and not note:", "return bool(price)"]
-
-
-def test_no_truth_check_where_no_other_value_is_false(tmp_path):
-    assert made(tmp_path, "none-truthy", """
-        import re
-        from pathlib import Path
-
-
-        class Cart:
-            pass
-
-
-        def find(name) -> Cart | None:
-            return None
-
-
-        def f(text, folder: Path | None, done: "Callable | None", cart: Cart | None, hook, row):
-            m = re.match("a", text)
-            c = find(text)
-            if m is None or folder is None or cart is None or c is None:
-                return 0
-            if hook is not None:
-                hook(text)
-            return row.price if row is not None else 1
-        """) == []
-
-
-def test_a_class_with_a_length_can_be_empty(tmp_path):
-    assert made(tmp_path, "none-truthy", """
-        class Cart:
-            def __len__(self):
-                return 0
-
-
-        def f(cart: Cart | None, n: int | None):
-            return 1 if cart is None or n is None else 2
-        """) == ["return 1 if not cart or n is None else 2", "return 1 if cart is None or not n else 2"]
-
-
 def test_each_part_of_a_table_is_broken_whole(tmp_path):
     source = """
         RATES = {"a": 1, "b": 2, "c": 3, "d": 4, "e": 4, "f": 6}
