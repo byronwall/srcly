@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import ast
 import collections
+import contextlib
 import functools
 import hashlib
 import itertools
@@ -1470,6 +1471,12 @@ def _run_many(result: dict, ats: list[str], changed: bool, base: str | None, max
     return _finish_many(result, targets, na=result.get("na"))
 
 
+def _ended(th: threading.Thread) -> None:
+    """Wait for a worker. One that Ctrl+C met while it started cannot be waited for, and finds no work when it does start."""
+    with contextlib.suppress(RuntimeError):
+        th.join(timeout=30)
+
+
 # Why the functions of a whole-diff run have no result. None of these says that the tests do not run the function.
 OUTCOMES = ("killed", "survived", "timeout", "crashed", "not-a-kill", "not-run", *confirm.PUT_OFF)
 NA_TEXT = {
@@ -2225,8 +2232,7 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
                 for c in live:
                     c.close()
                 for th in ths:
-                    if th.ident is not None:
-                        th.join(timeout=30)
+                    _ended(th)
                 raise
             secs = time.perf_counter() - t
             clash = next((g for g in got if g is None or g[0] != "survived"), False)
@@ -2348,7 +2354,7 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
             for c in list(live):
                 c.close()  # kill the tests; each thread restores its file as its run returns
             for th in threads:
-                th.join(timeout=30)
+                _ended(th)
             for c in list(live):
                 c.close()
         if errors:
