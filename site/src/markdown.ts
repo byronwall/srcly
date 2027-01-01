@@ -8,7 +8,7 @@ export const plain = (text: string) => unescape(text.replace(/<[^>]+>/g, ' ').re
 function slugger() {
   const seen = new Map<string, number>();
   return (text: string) => {
-    const slug = text.toLowerCase().replace(/[^\w\s-]/g, '').trim().replace(/\s/g, '-').replace(/-{2,}/g, '-');
+    const slug = text.toLowerCase().replace(/[^\w\s-]/g, '').trim().replace(/\s+/g, '-');
     const count = seen.get(slug) ?? 0;
     seen.set(slug, count + 1);
     return count ? `${slug}-${count}` : slug;
