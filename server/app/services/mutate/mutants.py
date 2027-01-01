@@ -28,6 +28,7 @@ Literal operators (swap-constant, string-literal, regex) also change a module-le
 reads by name (``_BARE_NAME = re.compile(...)``). No operator touches a log or telemetry call, a raise or throw,
 an exception's message, a docstring, a type, JSX, an f-string or a template string: a survivor there is noise.
 ``for``, ``case``, ``with``, ``match`` and ``??`` get no branch mutant; they are counted in ``skipped``.
+``rules`` adds more operators for Python, such as one wrong entry of a table; they run last.
 ``ORDER`` runs first the operators whose survivors were most often real gaps on the replay benchmark (docs/mutation.md).
 """
 
@@ -61,6 +62,7 @@ ORDER = {
     "control": 0, "regex": 1, "drop-guard": 2, "return-value": 3, "drop-kwarg": 4, "string-literal": 5,
     "empty-except": 6, "delete-call": 7, "swap-constant": 8, "off-by-one": 9, "swap-logic": 10, "swap-eq": 11,
     "swap-quantifier": 12, "negate": 13, "drop-await": 14,
+    "table-entry": 16, "swap-entry": 17, "swap-chars": 18,
 }
 # Log and telemetry calls: a mutant that only changes one is noise (Google's "arid" nodes).
 QUIET_RECEIVER = re.compile(r"(?:^|_)(?:log|logger|logging|logfire|console|span|tracer|telemetry|statsd|warnings|stderr|stdout)$", re.I)
@@ -886,6 +888,10 @@ def plan(path: Path, symbol: str, shown: str | None = None, start: int | None = 
         else:
             skipped[note] = skipped.get(note, 0) + 1
 
+    if py:
+        from app.services.mutate import rules  # it reads this module's helpers
+
+        rules.add_rules(fn, root, path, add)
     out.sort(key=lambda m: (ORDER[m.kind], m.start, m.new))
     defs = _defs(root, py)
     units = Units(root, src)

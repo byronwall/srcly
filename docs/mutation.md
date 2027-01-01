@@ -149,7 +149,7 @@ For code whose tests you don't trust yet. `--in <path>` mutates every named func
 
 - **Nothing is left out silently.** A function that no test notices is N/A with its control, as in any run. Files that are not code, and code files with no function, have a `Left out` line, and so does code that no mutant touches: branches outside any function, and functions with no name (a callback) that hold branches. The receipt lists each in `within.skipped`, with `file`, `symbol` (`@<line>`), `reason` (`not-code`, `language`, `no-function`, `module-level` or `no-name`) and `why`.
 - **A budget is shared.** With `--budget`, every control runs first, then the next mutant always comes from the function that has had the least time so far, so neither the first function nor a slow one uses it all. Without one, the functions run in file order, and Ctrl+C leaves the first ones complete.
-- **Look first.** `--in <path> --list` prints every mutant and runs nothing: srcly's own `comment_noise.py`, 279 lines, has 188. [`--resume`](#carry-on-with---resume) goes on with a run that did not finish.
+- **Look first.** `--in <path> --list` prints every mutant and runs nothing: srcly's own `comment_noise.py`, 279 lines, has about 200. [`--resume`](#carry-on-with---resume) goes on with a run that did not finish.
 - A module-level constant that several functions read gets its mutants in each of them, with the same ID.
 
 ## Only the change
@@ -373,8 +373,13 @@ Two kinds of operator, each run one mutant at a time. Branch operators come from
 | swap-quantifier | Python `any(`, `all(`; `.some(`, `.every(` | swapped |
 | negate | `if`, `while`, `?:` | the condition becomes `!(c)` or `not (c)` |
 | drop-await | `await x` | `x` (Python: not a whole statement, which delete-call covers) |
+| table-entry | one value of a module-level table (Python) | `"abc"` → `""`, n → n + 1, `True` ↔ `False` |
+| swap-entry | two neighbors of a table (Python) | exchanged: the values of two keys, or two items of a list that the function indexes |
+| swap-chars | two neighbors in a string that is indexed, `"kMG"[i]` (Python) | exchanged |
 
 swap-constant, string-literal and regex also change a module-level constant the function reads by name, such as `_BARE_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_$]*")` read by `_login_name`. A name counts when the function reads it free: not a parameter, not assigned in the function, not an attribute (`x.LIMIT`), and not only inside a log call or a raise. Its mutants run with that function's control and tests, and show the constant's line.
+
+The three table operators are for data that looks tested because every mutant on its line is caught: blanking a whole table breaks the first test that reads it, and one wrong entry breaks only the test for that entry. A table is a dict, list, tuple or set with three entries or more, in the function or in a module-level constant it reads by name. It gets three mutants at most, always at the same places: two entries exchanged at its end, two in its middle, and, for a module-level table, one value changed near its start. Where the order means nothing (a set, a list that the function only loops over or tests with `in`) nothing is exchanged. A mutant of a module-level table runs cold, as every change to module-level code does.
 
 srcly writes no mutant whose only effect is on what a person or a log reads, because such a survivor is noise (Google's "arid" nodes, the replay benchmark's largest noise class):
 
