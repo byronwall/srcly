@@ -43,6 +43,7 @@ from app.services.mutate import mutants as gen
 from app.services.mutate import runners
 
 LINKED = {"node_modules", ".venv", "venv"}
+STALL = 120.0  # seconds one test may run with nothing changed, without --timeout
 BASELINE_LIMIT = 600.0  # seconds for the unmutated run
 MIN_LIMIT = 5.0
 NA_EXIT = 3
@@ -1817,6 +1818,8 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
                 slots.append(_Slot(other, other / run_dir.relative_to(top),
                                    runners.pytest_temp(runners.copy_env(top, other) | {"SRCLY_ROOT": str(other)}, scratch),
                                    runners.copy_cmd(top, other, given_cmd), scratch / f"cold-{n}"))
+                if "SRCLY_LEAVE_OUT" in env:
+                    slots[-1].env["SRCLY_LEAVE_OUT"] = env["SRCLY_LEAVE_OUT"]
             slots[-1].scratch.mkdir(exist_ok=True)
         return slots[i]
 
@@ -2011,10 +2014,15 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
                 continue
             span = t.spans.get(id(m))
             tests = runner.select(span, control=m.kind == "control", file=copy / t.rel_top)
+            if tests == [] and runner.cold_only:
+                r["went_cold"] = "no test of the warm session ran its lines, and the cold runs have more tests"
+                later.append((r, data, t))
+                continue
             if tests == []:
                 a, b = span
                 lines = f"line {a}" if a == b else f"lines {a}–{b}"
-                r.update(outcome="survived", why=f"no coverage: no test ran {lines} in the baseline", secs=0.0, failed=[],
+                r.update(outcome="survived", why=f"no coverage: no test ran {lines} in the baseline"
+                         + (f" ({_n(len(runner.left_out), 'test')} left out)" if runner.left_out else ""), secs=0.0, failed=[],
                          runner="warm", tests_run=0, coverage="none")
                 continue
             try:
@@ -2109,7 +2117,7 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
                     return None
                 if any(not span[0] <= e["line"] <= span[1] for e in r.get("edits") or []):
                     return None  # an edit outside the function: its tests are not this function's
-                return set(runner.select(span, file=copy / t.rel_top) or [])
+                return set(runner.select(span, file=copy / t.rel_top) or []) | runner.cold_only
             result["stop"] = "first failure; evidence children for weak or unclaimed kills"
             if merge_base:
                 result["touched_tests"] = sorted(runner.touched)
@@ -2122,6 +2130,20 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
             if t.result is not result:
                 _finish(t.result, fmt, na=na)
         return _finish(result, fmt, na=na)
+
+    stall = timeout if timeout is not None else STALL
+
+    def baseline() -> tuple[str, str, int, float]:
+        """
+        The tests with nothing changed. A pytest test that fails or hangs there would seem to catch every mutant, so
+        the runner leaves it out by name; the seconds are then those of the run that passed without it.
+        """
+        if isinstance(runner, runners.WarmVitest) or runner.kind != "pytest":
+            return timed(BASELINE_LIMIT)
+        t = time.perf_counter()
+        first = runner.run if isinstance(runner, runners.WarmSession) else runner.steady
+        got = first(BASELINE_LIMIT, stall)
+        return *got, runner.took if runner.left_out else time.perf_counter() - t
 
     tried: list[dict] = []
     control = None
@@ -2137,6 +2159,8 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
                     touched[t] = sorted(lines)
         if cand.callers:
             result["callers"] = cand.callers
+        env.pop("SRCLY_LEAVE_OUT", None)
+        result.pop("left_out", None)
         t0 = time.perf_counter()
         use(None)
         if not cold and kind in ("vitest", "pytest"):
@@ -2153,7 +2177,8 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
                     (scratch / "cold-baseline").mkdir(exist_ok=True)
                     use(runners.WarmSession(ccwd, cmd, run_tests, py, scratch, env, jobs,
                                             runners.Cold(ccwd, cmd, run_tests, scratch / "cold-baseline", env),
-                                            touched={os.path.realpath(copy / t): v for t, v in touched.items()}))
+                                            touched={os.path.realpath(copy / t): v for t, v in touched.items()},
+                                            stall=stall))
             except (runners.WarmError, OSError) as e:
                 notes.append(f"warm {kind} did not start ({' '.join(str(e).split())}); ran cold")
         if runner is None:
@@ -2162,13 +2187,20 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
 
         # Baseline: the unmutated tests must pass. A warm runner that fails it gets one cold try.
         try:
-            outcome, why, passed, secs = timed(BASELINE_LIMIT)
+            outcome, why, passed, secs = baseline()
         except runners.WarmError as e:
             outcome, why, passed, secs = "not-a-kill", " ".join(str(e).split()), 0, 0.0
         if outcome != "survived" and runner.name != "cold":
             notes.append(f"{runner.name} failed the baseline ({' '.join(why.split())}); ran cold")
             use(runners.Cold(ccwd, cmd, run_tests, scratch, env))
-            outcome, why, passed, secs = timed(BASELINE_LIMIT)
+            outcome, why, passed, secs = baseline()
+        if left := getattr(runner, "left_out", None):
+            only_cold = getattr(runner, "cold_only", set())
+            result["left_out"] = [{"test": t, "why": w, "runs": "cold only" if t in only_cold else "none"} for t, w in left.items()]
+            for tests, what in ((sorted(left.keys() - only_cold), "left out {n}, no use as a judge of mutants: with nothing changed"),
+                                (sorted(only_cold), "only the cold runs have {n}: in a forked child with nothing changed")):
+                if tests:
+                    notes.append(f"{what.format(n=_n(len(tests), 'test'))}, {_some([f'{t} {left[t]}' for t in tests], FULL)}")
         result.update(runner=runner.name, baseline_s=round(secs, 2), baseline=why)
         guard.check()  # the baseline ran every runner's start: stop before the mutants if it installed
         if outcome == "survived" and runner.ran is not None:
@@ -2179,6 +2211,9 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
             tail = getattr(runner, "last_output", "")
             detail = f"\n{tail.strip()[-1500:]}" if tail and fmt == "md" else ""
             result["tried"] = tried
+            if left and outcome == "not-a-kill":
+                return na_all(f"no test is left to judge a mutant: with nothing changed, "
+                              f"{_some([f'{t} {w}' for t, w in left.items()])}{detail}")
             return na_all(f"the tests fail before any mutant ({outcome}: {_one_line(why, 160)}); fix them or narrow "
                           f"--tests{detail}")
         life.to("mutate")

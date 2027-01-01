@@ -94,7 +94,7 @@ def test_coupon(coupon):
 
 
 def test_a_strict_unexpected_pass_fails_the_baseline_warm_and_cold(project, mutate):
-    project(shop=SHOP, test_shop=f"{TEST_SHOP}\n\n@pytest.mark.xfail(strict=True)\ndef test_small_order():\n"
+    project(shop=SHOP, test_shop="import pytest\nfrom shop import discount\n\n\n@pytest.mark.xfail(strict=True)\ndef test_small_order():\n"
                                  "    assert discount(5) == 5\n")
     for cold in (True, False):
         res = mutate("shop.py:discount", tests=["test_shop.py"], jobs=1, cold=cold)
@@ -321,3 +321,44 @@ def test_bun_reruns_the_failing_file_alone(project, capsys):
     command.run("cart.ts:add", ["bun", "test"], fmt="json", tests=["a.test.ts", "b.test.ts"])
     r = _negate(json.loads(capsys.readouterr().out))
     assert r["outcome"] == "not-a-kill" and r["passed_over"] == ["b.test.ts > counts"]
+
+
+# --- tests that fail, hang or crash with nothing changed -----------------------------------------------
+
+TEST_SMALL = "\n\ndef test_small_order():\n    {body}\n"
+
+
+@pytest.mark.parametrize("cold", [True, False], ids=["cold", "warm"])
+@pytest.mark.parametrize("body, why", [
+    ("assert discount(5) == 4", "fails (assert 5 == 4)"),
+    ("discount(5); import time; time.sleep(60)", "runs past 2 s"),
+    ("discount(5); import os; os.abort()", "crashes (SIGABRT)"),
+], ids=["fails", "hangs", "crashes"])
+def test_a_test_that_is_broken_with_nothing_changed_is_left_out_by_name(project, mutate, body, why, cold):
+    project(shop=SHOP, test_shop=TEST_SHOP + TEST_SMALL.format(body=body))
+    res = mutate("shop.py:discount", tests=["test_shop.py"], cold=cold, timeout=2)
+    assert res["left_out"] == [{"test": "test_shop.py::test_small_order", "why": why, "runs": "none"}]
+    assert any(n.startswith("left out 1 test, no use as a judge of mutants") and "test_small_order" in n for n in res["notes"])
+    assert res["runner"] == ("cold" if cold else "warm pytest"), res["notes"]
+    # Only test_bulk_discount is left: `return total` → `return None` survives, and the broken test catches nothing.
+    last = [r for r in res["rows"] if r["kind"] == "return-value"][-1]
+    assert last["outcome"] == "survived" and res["counts"]["timeout"] == 0 and res["counts"]["killed"] >= 2
+    assert not any("test_small_order" in t for r in res["rows"] for t in r["failed"])
+
+
+def test_a_test_that_hangs_only_when_forked_stays_in_the_cold_runs(project, mutate):
+    project(shop=SHOP, test_shop=TEST_SHOP + "\n\nimport os, time\nHERE = os.getpid()\n" + TEST_SMALL.format(
+        body="time.sleep(0 if os.getpid() == HERE else 60)\n    assert discount(5) == 5"))
+    res = mutate("shop.py:discount", tests=["test_shop.py"], timeout=3)
+    assert res["left_out"] == [{"test": "test_shop.py::test_small_order", "why": "runs past 3 s", "runs": "cold only"}]
+    assert res["runner"] == "warm pytest" and any("only the cold runs have 1 test" in n for n in res["notes"])
+    last = [r for r in res["rows"] if r["kind"] == "return-value"][-1]
+    assert (last["outcome"], last["runner"], last["failed"]) == ("killed", "cold", ["test_shop.py::test_small_order"])
+
+
+@pytest.mark.parametrize("cold", [True, False], ids=["cold", "warm"])
+def test_na_only_when_no_test_is_left(project, mutate, cold):
+    project(shop=SHOP, test_shop="from shop import discount\n" + TEST_SMALL.format(body="assert discount(5) == 4"))
+    res = mutate("shop.py:discount", tests=["test_shop.py"], cold=cold)
+    assert "no test is left to judge a mutant" in res["na"] and "test_small_order fails (assert 5 == 4)" in res["na"]
+    assert "rows" not in res

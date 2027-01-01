@@ -12,7 +12,8 @@ Crashes: the file ``$SRCLY_NOW`` names holds the node id of the test that runs n
 ``$SRCLY_DONE`` names appears when pytest's session ends. A process that left the first and not the second died before
 it gave a result, in the test the first one names.
 
-One test alone: when ``$SRCLY_ONLY`` holds a node id, pytest collects as it would and runs only that test.
+Which tests run: when ``$SRCLY_ONLY`` holds a node id, pytest collects as it would and runs only that test. The JSON
+file ``$SRCLY_LEAVE_OUT`` names maps the node ids it leaves out to why.
 
 Kill evidence: when ``$SRCLY_EVIDENCE`` names a file, each failing test's first failure is appended to it as one JSON
 line, ``{"test", "when", "kind", "exc", "where", "msg", "touched"}``, in the order the tests failed, where ``kind`` is
@@ -190,11 +191,15 @@ def _cold_changed():
 
 @pytest.hookimpl(trylast=True)
 def pytest_collection_modifyitems(config, items):
-    if only := os.environ.get("SRCLY_ONLY"):
-        out = [it for it in items if it.nodeid != only]
-        if out:
-            items[:] = [it for it in items if it.nodeid == only]
-            config.hook.pytest_deselected(items=out)
+    only, leave = os.environ.get("SRCLY_ONLY"), {}
+    if name := os.environ.get("SRCLY_LEAVE_OUT"):
+        with open(name) as f:
+            leave = json.load(f)
+    out = [it for it in items if it.nodeid in leave or only and it.nodeid != only]
+    if out:
+        gone = set(map(id, out))
+        items[:] = [it for it in items if id(it) not in gone]
+        config.hook.pytest_deselected(items=out)
 
 
 def pytest_configure(config):

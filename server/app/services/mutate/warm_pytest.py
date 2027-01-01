@@ -7,7 +7,8 @@ plugin that takes over pytest's run loop once the tests are collected, so the pr
 (``conftest.py``, plugins, the test modules), once. Then each stdin line is a job, answered by one ``@@<json>`` line
 with the job's ``id``, in the order the jobs finish:
 
-- ``{"id", "op": "baseline", "timeout"}`` runs every collected test in a forked child: a row per test (outcome and
+- ``{"id", "op": "baseline", "timeout", "leave", "stall"}`` runs every collected test but the node ids in ``leave`` in
+  a forked child: a row per test (outcome and
   seconds), the test files that ran, and which tests ran each line of each target file (coverage.py, when the
   interpreter has it; no data file is written).
 - ``{"id", "op": "mutant", "file", "src", "tests", "stop", "timeout"}`` forks a child that swaps the code object of
@@ -22,7 +23,8 @@ with the job's ``id``, in the order the jobs finish:
 A child that dies before it answers comes back as ``{"error", "crash": {"exit", "test", "output"}}``: its exit code
 (negative for a signal), the test that was running and the last lines of Python's fault handler.
 
-At most ``jobs`` children run at once, each in its own process group, killed at its timeout (``{"timeout": true}``).
+At most ``jobs`` children run at once, each in its own process group, killed at its timeout (``{"timeout": true,
+"test"}``, with the test that was running), or when one test runs longer than ``stall`` seconds (``"stalled": true``).
 Prints ``{ready}`` or ``{error}`` once, after collection. This file imports nothing from srcly.
 """
 
@@ -353,8 +355,9 @@ def _coverage():
 def child(session, job):
     PROBE.rows.clear()
     by_id = {it.nodeid: it for it in session.items}
+    leave = set(job.get("leave") or ())
     if job["op"] == "baseline":
-        items = list(session.items)
+        items = [it for it in session.items if it.nodeid not in leave]
         cov, why = _coverage()
         if cov is None:
             _run_items(session, items, False)
@@ -379,6 +382,8 @@ def child(session, job):
         return _answer(items) | {
             "coverage": covmap,
             "secs_by_test": {k: round(v["s"], 4) for k, v in PROBE.rows.items()},
+            "ok_by_test": {k: len(v.get("ok", ())) for k, v in PROBE.rows.items()},
+            "whys": {k: v["m"] for k, v in PROBE.rows.items() if v["o"] == "failed" and "m" in v},
             "files": sorted({str(by_id[k].path) for k, v in PROBE.rows.items() if v["ran"] and k in by_id}),
         }
     if job.get("src") is not None:  # no source: the same tests, unmutated (a check of a kill, or a parallel probe)
@@ -393,7 +398,7 @@ def child(session, job):
                 CHANGED.update([code, *_codes(code).values()])
         for fn, code in swaps:
             fn.__code__ = code
-    items = list(session.items) if job.get("tests") is None else [by_id[t] for t in job["tests"] if t in by_id]
+    items = [it for it in session.items if it.nodeid not in leave] if job.get("tests") is None else [by_id[t] for t in job["tests"] if t in by_id]
     _run_items(session, items, job.get("stop", True))
     return _answer(items)
 
@@ -506,6 +511,17 @@ def _end_group(pid):
             pass
 
 
+def _stalled(job, now):
+    """Whether the job's child has been in one test longer than ``stall``: it writes each test's start and end."""
+    try:
+        st = os.stat(os.path.join(DIR, f"{job['id']}.now"))
+    except OSError:
+        return False
+    if st.st_mtime_ns != job.get("_seen"):
+        job["_seen"], job["_since"] = st.st_mtime_ns, now
+    return st.st_size > 0 and now - job["_since"] > float(job["stall"])
+
+
 def _forget(job):
     for name in ("now", "fault"):
         _take(f"{job['id']}.{name}")
@@ -564,12 +580,14 @@ def serve(session):
                 _reap(pid, status)
         now = time.monotonic()
         for pid, (job, deadline) in list(running.items()):
-            if now > deadline:
+            stalled = bool(job.get("stall")) and _stalled(job, now)
+            if stalled or now > deadline:
                 _kill([pid])
                 os.waitpid(pid, 0)
                 running.pop(pid)
+                test = _take(f"{job['id']}.now")
                 _forget(job)
-                say({"id": job["id"], "timeout": True})
+                say({"id": job["id"], "timeout": True, "stalled": stalled, "test": test})
 
 
 class Session:
