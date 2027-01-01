@@ -327,7 +327,7 @@ srcly runs four runners, because it must read the command to know which tests ru
 | Runner | Forms srcly reads |
 | --- | --- |
 | Vitest | `vitest`, `vitest run` |
-| pytest | `pytest`, `python -m pytest` |
+| pytest | `pytest`, `python -m pytest` (Python's own `-W`, `-X`, `-B`, `-b`, `-u`, `-q` and `-s` may come first and hold in every run; not `-O`, which removes the asserts, nor `-X pycache_prefix`, whose cached bytecode could stand in for a mutant) |
 | node:test | `node --test` (node's own flags may come first, such as `--experimental-strip-types`) |
 | Bun | `bun test` (Bun's own flags may come first, such as `--smol`; not `--cwd`, which would run the tests in another folder) |
 

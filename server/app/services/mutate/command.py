@@ -1178,10 +1178,12 @@ def _prepare_command(cmd: list[str], cwd: Path, top: Path, paths: list[Path], re
     # srcly owns the test list: one place picks the tests, and the report names them. So srcly runs only
     # runners whose words it reads, and refuses a command that picks tests itself.
     if runners.runner_of(cmd) is None:
+        opt = runners.pytest_python_option(cmd)
+        why = f" srcly cannot run pytest with Python's {opt}. Leave it out." if opt else ""
         raise SystemExit(
             f"srcly mutate: srcly runs Vitest, pytest, node --test or bun test, so that it knows which tests run; it cannot read "
             f"{' '.join(given)}{script}. Name the runner after --, such as -- pnpm vitest run, -- uv run pytest, "
-            "-- node --test or -- bun test. Another runner needs support in srcly first (docs/mutation.md).")
+            f"-- node --test or -- bun test. Another runner needs support in srcly first (docs/mutation.md).{why}")
     undo = [f"{k}={v}" for k, v in runners.env_pairs(cmd) if k in runners.NO_INSTALL and v != runners.NO_INSTALL[k]]
     if undo:
         # The copy links the checkout's venvs and packages: a sync or install would write the checkout through them (#823).
