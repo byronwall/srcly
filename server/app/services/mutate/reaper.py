@@ -23,6 +23,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import threading
 import time
 
 
@@ -177,7 +178,22 @@ def remove(folder: str) -> None:
             os.unlink(link)
     except OSError:
         pass
+    _clear_inside(folder)
     clear(folder)
+
+
+def _clear_inside(folder: str) -> None:
+    """The folders in it (a copy for each parallel cold run) go side by side, in half the time."""
+    try:
+        inside = [e.path for e in os.scandir(folder) if e.is_dir(follow_symlinks=False)]
+    except OSError:
+        inside = []
+    todo = [threading.Thread(target=shutil.rmtree, args=(p,), kwargs={"ignore_errors": True}) for p in inside]
+    for at in range(0, len(todo), 8):
+        for th in todo[at : at + 8]:
+            th.start()
+        for th in todo[at : at + 8]:
+            th.join()
 
 
 def clear(folder: str) -> None:

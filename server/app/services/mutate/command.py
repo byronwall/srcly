@@ -28,7 +28,6 @@ import itertools
 import json
 import os
 import re
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -38,7 +37,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Iterator
 
-from app.services.mutate import caller, callers, holdout, lifecycle, progress, resume
+from app.services.mutate import caller, callers, copies, holdout, lifecycle, progress, resume
 from app.services.mutate import mutants as gen
 from app.services.mutate import runners
 from app.services.mutate import whole as whole_files
@@ -158,7 +157,7 @@ def _copy_checkout(top: Path, dest: Path, workspace_in_copy: bool) -> list[Path]
             links.append((src, out))  # last, once the copy holds the venvs a link may name
         elif src.is_file():
             if parent(out):
-                shutil.copy(src, out)
+                copies.copy_file(src, out)
         elif src.is_dir():  # a submodule
             if parent(out):
                 os.symlink(src, out)
@@ -182,7 +181,7 @@ def _copy_checkout(top: Path, dest: Path, workspace_in_copy: bool) -> list[Path]
         elif src.is_file() and not src.is_symlink() and src.stat().st_size < 1_000_000:
             # Small ignored files a test may read, such as `.env.test`.
             if parent(out):
-                shutil.copy(src, out)
+                copies.copy_file(src, out)
     # A link that names the checkout by its absolute path names the copy, as an environment path does (#771).
     to_copy = runners.to_copy(top, dest)
     for src, out in links:
@@ -1520,12 +1519,19 @@ class Box:
     named: dict  # the paths a venv can be named by, for a copy made later
     guard: Integrity
     secs: float
+    spare: copies.Spare | None = None  # what the copies for parallel cold runs are cloned from
+
+    @property
+    def another_s(self) -> float:
+        """About how many seconds one more copy takes."""
+        return self.spare.secs if self.spare and self.spare.ok else self.secs
 
 
-def open_copy(top: Path, run_dir: Path, cmd: list[str], life, files: dict[str, bytes], workspace_in_copy: bool = False) -> Box:
+def open_copy(top: Path, run_dir: Path, cmd: list[str], life, files: dict[str, bytes], workspace_in_copy: bool = False,
+              more: bool = False) -> Box:
     """
     Copy the checkout for one run. ``files`` (Git-root-relative path to the bytes srcly planned from) must hold those
-    bytes in the checkout and in the copy, where each is a plain file.
+    bytes in the checkout and in the copy, where each is a plain file. ``more``: the run may need further copies.
     """
     life.to("copy")
     t0 = time.perf_counter()
@@ -1542,18 +1548,19 @@ def open_copy(top: Path, run_dir: Path, cmd: list[str], life, files: dict[str, b
             raise SystemExit(f"srcly mutate: {rel} changed while srcly copied the checkout; run it again")
         if target.is_symlink() or not target.resolve().is_relative_to(copy.resolve()) or target.read_bytes() != src:
             raise SystemExit(f"srcly mutate: the copy of {rel} is not a plain copy of the checkout's file")
+    spare = copies.Spare(copy, scratch / copies.SPARE) if more else None  # before anything runs in the copy
     env = runners.copy_env(top, copy)
     env["SRCLY_ROOT"] = str(copy)  # the kill evidence's project root; a parallel cold copy sets its own
     cmd = runners.copy_cmd(top, copy, cmd)
     if runners.kind_of(cmd) == "pytest":
         env = runners.pytest_temp(env, scratch)
-    return Box(scratch, copy, copy / run_dir.relative_to(top), env, cmd, named, guard, round(time.perf_counter() - t0, 2))
+    return Box(scratch, copy, copy / run_dir.relative_to(top), env, cmd, named, guard, round(time.perf_counter() - t0, 2), spare)
 
 
 def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, notes, fmt, life, jobs,
                  many: bool = False) -> int:
     given_cmd = cmd
-    box = open_copy(top, run_dir, cmd, life, {t.rel_top: t.plan.src for t in targets})
+    box = open_copy(top, run_dir, cmd, life, {t.rel_top: t.plan.src for t in targets}, more=jobs > 1)
     result["copy_s"] = box.secs
     scratch, copy, ccwd, env, cmd, named, guard = box.scratch, box.copy, box.ccwd, box.env, box.cmd, box.named, box.guard
     life.progress.copied(top, copy, env)
@@ -1907,16 +1914,17 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
     unproven: dict[tuple, str] = {}  # why a function's control ran cold
 
     def slot(i: int) -> _Slot:
-        """The i-th copy for cold runs: the run's own first, then copies made on demand (each 1–2 s)."""
+        """The i-th copy for cold runs: the run's own first, then copies made on demand."""
         while len(slots) <= i:
             n = len(slots)
             if n == 0:
                 slots.append(_Slot(copy, ccwd, env, cmd, scratch / "cold-0"))
             else:
                 other = scratch / f"repo-{n}"
-                copy_checkout(top, other)
-                link_named_venvs(top, other, named)
-                life.progress.copied_again(other)
+                if not (box.spare and box.spare.another(other)):
+                    copy_checkout(top, other)
+                    link_named_venvs(top, other, named)
+                    life.progress.copied_again(other)  # a clone of the spare holds what the first copy did
                 for t in targets:
                     if (other / t.rel_top).read_bytes() != t.plan.src:
                         raise SystemExit(f"srcly mutate: {t.rel_top} changed while srcly copied the checkout; run it again")
