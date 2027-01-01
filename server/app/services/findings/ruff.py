@@ -310,12 +310,20 @@ def _translate(pattern: str) -> str:
         elif c == "?":
             out += "."
         elif c == "[":
-            close = pattern.find("]", i + 2 if pattern.startswith(("[!", "[^"), i) else i + 1)
+            negated = pattern.startswith(("[!", "[^"), i)
+            first = i + 2 if negated else i + 1
+            # A ``]`` that comes first is a member (``[]]`` is how a glob names a bracket), so look past it.
+            close = pattern.find("]", first + 1)
             if close < 0:
                 raise ValueError(f"unclosed class in {pattern!r}")
-            body = pattern[i + 1 : close]
-            body = "^" + body[1:] if body.startswith("!") else body
-            out, i = out + "[" + body.replace("\\", "\\\\") + "]", close + 1
+            # Every member is literal but ``-``; escape what Python would read as more than that.
+            members = re.sub(r"([\\\[\]&~|^])", r"\\\1", pattern[first:close])
+            one = "[" + ("^" if negated else "") + members + "]"
+            try:
+                re.compile(one)
+            except re.error as exc:  # a range that runs backwards
+                raise ValueError(f"unsupported class in {pattern!r}") from exc
+            out, i = out + one, close + 1
             continue
         elif c == "{":
             close = pattern.find("}", i)
