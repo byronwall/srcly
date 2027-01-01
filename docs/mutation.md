@@ -232,6 +232,12 @@ Cold runs go side by side, each in a copy of its own. On macOS (APFS) the copies
 
 Where the system cannot clone (Linux, a temp folder on another volume than the checkout), srcly copies the bytes. `SRCLY_MUTATE_COPY=bytes` does that everywhere. The results are the same.
 
+While tests run, the folder around that unused clone is closed, and srcly checks each new copy of the source against the checkout before it writes a mutant there. It never writes through a link: when a test has put one in the place of the source or its folder, the run stops.
+
+### A run that is stopped
+
+A test process that is killed, because it ran past a limit, or that dies cleans up nothing. A lock file or half a database that it leaves in its copy could fail the tests of the next mutant, which would then count as killed. So before srcly judges another mutant in that copy with a cold run, the tests must pass there with nothing changed. When they don't, a new copy takes its place, and the tests must pass there too; a note says so. When they fail in the new copy as well, what the stopped run left is outside the copies (a shared database, a fixed port), and the run ends with the results it has. Runs that have no warm session have only one copy, so they end at once. Each check costs one run of the tests, and only after a run that was stopped.
+
 ### Disk space
 
 A test process that srcly kills, and a forked child, clean up nothing. So each test run gets a temp folder of its own (`TMPDIR`, and the root of pytest's `tmp_path` unless you set `PYTEST_DEBUG_TEMPROOT`), and srcly removes it when the run ends. A `--basetemp` in the command applies to cold runs only. The folders are in srcly's scratch folder. Where that path is too long for a socket (macOS allows 104 bytes, and multiprocessing binds one in the temp folder), the tests get it through a short link, `/tmp/srcly-<id>`, which goes with the run. A warm worker process has one such folder for its whole life.

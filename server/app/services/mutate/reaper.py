@@ -170,7 +170,9 @@ LINK = "temp-link"  # the scratch folder's file that names a link to it, outside
 
 
 def remove(folder: str) -> None:
-    """A run's scratch folder and its short link go."""
+    """A run's scratch folder and its short link go. A link in its place is not one that srcly made: it stays."""
+    if os.path.islink(folder):
+        return
     try:
         with open(os.path.join(folder, LINK)) as f:
             link = f.read()
@@ -197,15 +199,22 @@ def _clear_inside(folder: str) -> None:
 
 
 def clear(folder: str) -> None:
-    """Remove a folder, also one in which a test made folders read-only."""
+    """Remove a folder, also one in which a test made folders read-only or closed them. Nothing behind a link changes."""
     shutil.rmtree(folder, ignore_errors=True)
-    if os.path.isdir(folder):
-        for at, _, _ in os.walk(folder):
-            try:
-                os.chmod(at, 0o700)
-            except OSError:
-                pass
+    if os.path.isdir(folder) and not os.path.islink(folder):
+        _open(folder)
+        for at, folders, _ in os.walk(folder):
+            for name in folders:
+                _open(os.path.join(at, name))  # before the walk goes into it
         shutil.rmtree(folder, ignore_errors=True)
+
+
+def _open(folder: str) -> None:
+    try:
+        if not os.path.islink(folder):
+            os.chmod(folder, 0o700)
+    except OSError:
+        pass
 
 
 def main() -> None:

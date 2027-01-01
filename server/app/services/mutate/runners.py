@@ -755,6 +755,7 @@ class Cold:
         self.stuck = ""  # the test that ran past the stall limit in the last run
         self.took = 0.0  # the last run's seconds
         self.left_out: dict[str, str] = {}  # tests ``steady`` leaves out of this and every later run -> why
+        self.stopped = False  # a run here was killed or died, so it cleaned up nothing: see ``sound``
 
     @property
     def runs_alone(self) -> bool:
@@ -774,6 +775,8 @@ class Cold:
         self.left_out = json.loads(file.read_text()) if "SRCLY_LEAVE_OUT" in self.env else {}
         for _ in range(ROUNDS):
             got = self.run(timeout, stall=stall)
+            if got[0] == "survived":
+                self.stopped = False  # what a run before it left behind fails nothing
             if got[0] == "survived" or self.kind != "pytest" or not self.plugin:
                 break
             whys = {k: m for k, m in PYTEST_WHY.findall(ANSI.sub("", self.last_output or ""))}
@@ -788,6 +791,16 @@ class Cold:
             file.write_text(json.dumps(self.left_out))
             self.env["SRCLY_LEAVE_OUT"] = str(file)
         return got
+
+    def sound(self, timeout: float) -> bool:
+        """
+        Whether the tests still pass here with nothing changed, asked only after a run that was killed or died: it may
+        have left a lock file or half a database, which would fail the next mutant's tests, or hide what they see.
+        """
+        if self.stopped:
+            self.focus, self.stopped = None, False
+            self.stopped = self.run(timeout)[0] != "survived" or self.ran == []
+        return not self.stopped
 
     def _wait(self, timeout: float, stall: float | None) -> str:
         """Wait for the process: '' when it ended, else why it must be killed."""
@@ -873,6 +886,7 @@ class Cold:
                 return "not-a-kill", f"the command did not start: {e}", 0
             try:
                 if why := self._wait(timeout, stall):
+                    self.stopped = True
                     return "not-run" if why == disk_why() else "timeout", why, 0
             finally:
                 _kill(self.proc)
@@ -882,6 +896,7 @@ class Cold:
         outcome, why, passed = self._outcome(self.proc.returncode, out)
         self.passed = passed
         if outcome == "crashed":
+            self.stopped = True
             test = self.now_file.read_text() if self.now_file.exists() else ""
             self.crash = crash_of(self.proc.returncode, test, out)
             if self.kind == "pytest" or self.crash["signal"]:
@@ -1080,6 +1095,7 @@ class WarmVitest:
         # The command's leading `env A=b` words run the worker as they run the cold command (#744).
         argv = [*cmd[: env_words(cmd)], node, str(HERE / "warm_vitest.mjs"), *tests]
         self.worker = _Worker(argv, cwd, start_timeout=600, env=env)
+        self.stopped = False  # the worker was killed or died, so it cleaned up nothing in the copy: see ``Cold.sound``
         try:
             self.first = self.worker.start()
             self._refuse(self.first.get("setup") or {})
@@ -1146,6 +1162,7 @@ class WarmVitest:
         self.ran, self.failed = None, []
         answer = self._ask(timeout)
         if answer is None:
+            self.stopped = True
             return "timeout", f"ran past {timeout:.0f} s", 0
         report = answer.get("report")
         self.ran, self.failed = vitest_ran(report), vitest_failed(report, self.cwd)
@@ -1288,6 +1305,7 @@ class WarmSession:
             self._cold_thread = threading.Thread(target=baseline, daemon=True)
             self._cold_thread.start()
         self.serial = ""  # why the tests must run one at a time, when they must
+        self.stopped = False  # a child was killed or died, so it cleaned up nothing in the copy: see ``Cold.sound``
         self.left_out: dict[str, str] = {}  # tests that fail, hang or crash with nothing changed -> why
         self.cold_only: set[str] = set()  # those of them that pass cold
         self.took = 0.0  # the seconds of the baseline that passed
@@ -1319,8 +1337,11 @@ class WarmSession:
                 got[answer.get("id")] = answer
         except (WarmError, OSError, ValueError) as e:
             self.worker.close()
+            self.stopped = True
             why = " ".join(str(e).split())
             return [got.get(j["id"]) or {"error": why} for j in jobs]
+        if any(a.get("timeout") or "error" in a or "crash" in a for a in (got[j["id"]] for j in jobs)):
+            self.stopped = True
         # No sweep here: the unmutated checks of these kills must see what the mutants' jobs saw (a helper one left
         # running fails both, and the mutant then runs cold). Cold runs and the run's end stop such a helper.
         return [got[j["id"]] for j in jobs]

@@ -13,6 +13,7 @@ import re
 import shutil
 import stat
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -50,28 +51,39 @@ def copy_file(src: Path | str, dst: Path | str) -> None:
     if stat.S_IMODE(st.st_mode) & 0o7000 or getattr(st, "st_flags", 0) & ~PLAIN or not clone(src, dst):
         shutil.copy(src, dst)
     else:
-        os.utime(dst)
+        os.utime(dst, follow_symlinks=False)
 
 
 class Spare:
     """
     A clone of the run's copy, taken before anything runs in it, which every further copy is cloned from: the same
-    checkout, at the same moment. A link that names the copy by its absolute path names the new one.
+    checkout, at the same moment. A link that names the copy by its absolute path names the new one. The folder around
+    it is closed while tests run, so that a test which changes files beside its own copy does not change this one.
     """
 
     def __init__(self, copy: Path, folder: Path) -> None:
-        self.copy, self.folder = str(copy), folder
+        self.copy, self.around, self.folder = str(copy), folder, folder / "repo"
+        self.lock = threading.Lock()
+        self.around.mkdir()
         self.links: list[tuple[str, str]] | None = None  # (path in the copy, target) of each link that names the copy
         t = time.perf_counter()
-        self.ok = clone(copy, folder)
+        self.ok = clone(copy, self.folder)
         self.secs = time.perf_counter() - t  # what each further copy costs, when ok
+        self.around.chmod(0)
 
     def another(self, dest: Path) -> bool:
         """``dest`` as one more copy; False, with nothing made, when it cannot be cloned."""
-        if not self.ok or not clone(self.folder, dest):
+        if not self.ok:
             return False
-        if self.links is None:
-            self.links = list(self._own_links())
+        with self.lock:
+            self.around.chmod(0o700)
+            try:
+                if not clone(self.folder, dest):
+                    return False
+                if self.links is None:
+                    self.links = list(self._own_links())
+            finally:
+                self.around.chmod(0)
         own = re.compile(re.escape(self.copy) + f"(?=[/{os.pathsep}]|$)")
         for rel, target in self.links:
             os.unlink(dest / rel)

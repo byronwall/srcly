@@ -20,7 +20,7 @@ def git() -> str:
     time it starts, which takes 20 ms, or half a second on a busy machine, where git itself takes 5. srcly looks where
     the launcher looks, and asks it once when git is not there.
     """
-    if sys.platform != "darwin" or shutil.which("git") != LAUNCHER:
+    if sys.platform != "darwin" or shutil.which("git") != LAUNCHER or "GIT_EXEC_PATH" in os.environ:
         return "git"
     tools = os.environ.get("DEVELOPER_DIR")
     if not tools:
