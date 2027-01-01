@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import signal
 import subprocess
 import time
@@ -315,12 +316,18 @@ def _kill_group(proc: subprocess.Popen) -> None:
         proc.kill()
 
 
+_TERMINAL_CODES = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\))")
+"""Colours and links: some tools write them to a pipe even with ``NO_COLOR`` set."""
+
+
 def first_line(text: str, limit: int = 200) -> str:
-    for line in text.splitlines():
-        line = line.strip()
-        if line:
-            return line[:limit]
-    return ""
+    """
+    A failed tool's reason in plain text: its first line, then up to three of the ``Cause:`` lines under it (ruff and
+    other Rust tools say what went wrong there), each cut at ``limit``.
+    """
+    lines = [line.strip() for line in _TERMINAL_CODES.sub("", text).splitlines() if line.strip()]
+    causes = [line for line in lines[1:] if line.startswith("Cause:")][:3]
+    return "; ".join(line[:limit] for line in [*lines[:1], *causes])
 
 
 def find_up(start: Path, relative: str, stop: Optional[Path] = None) -> Optional[Path]:
