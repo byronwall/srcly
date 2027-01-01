@@ -970,7 +970,7 @@
    },
    {
     "name": "--budget",
-    "help": "With --undo: time for the wider related tests that check each survivor (default 300; 0 runs none).",
+    "help": "Start no new mutant this many seconds after the run began; the report says which did not run. With --undo: time for the wider related tests that check each survivor (default 300; 0 runs none).",
     "positional": false,
     "required": false,
     "takes_value": true

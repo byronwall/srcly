@@ -419,9 +419,9 @@ def test_a_full_disk_stops_the_run_with_the_results_so_far(project, mutate, monk
     res = mutate("shop.py:discount", tests=["test_shop.py"], cold=cold, jobs=1)
     rows = [r["outcome"] for r in res["rows"]]
     assert rows[0] == "killed" and rows[-1] == "not-run" and res["counts"]["not-run"] == rows.count("not-run") > 0
-    assert res["end"]["reason"] == "stopped" and "MB free" in res["end"]["why"] and res["stopped"]["reason"] == "disk"
+    assert res["end"]["reason"] == res["unfinished"]["reason"] == "disk" and "MB free" in res["end"]["why"]
     report = command._format(res)
-    assert f"{rows.count('not-run')} not run." in report and "Note: stopped early: the disk had less than" in report
+    assert f"{rows.count('not-run')} not run." in report and "because the disk had less than" in report
 
 
 def test_the_child_that_fills_the_disk_is_stopped_and_the_others_go_on(project, mutate):
@@ -438,7 +438,7 @@ if hasattr(main, "CONFIG"):
     res = mutate("shelf.py:pick", tests=["test_shelf.py"], jobs=3)
     r = _guard(res)
     assert r["outcome"] == "not-run" and "3 MB of its own temporary files" in r["why"]
-    assert res["counts"]["not-run"] == 1 and res["counts"]["killed"] >= 2 and "stopped" not in res
+    assert res["counts"]["not-run"] == 1 and res["counts"]["killed"] >= 2 and "unfinished" not in res
 
 
 def test_the_floor_is_set_by_the_environment_and_leaves_a_small_disk_usable(monkeypatch, tmp_path):

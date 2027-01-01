@@ -38,7 +38,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Iterator
 
-from app.services.mutate import caller, callers, lifecycle
+from app.services.mutate import caller, callers, lifecycle, progress
 from app.services.mutate import mutants as gen
 from app.services.mutate import runners
 
@@ -497,10 +497,24 @@ def run(at: str | list[str] | None, cmd: list[str], *, tests: list[str] | None =
     result: dict = {"schema": SCHEMA}
     # Every exit, a stop or a crash too, leaves through the lifecycle: it closes what the run made and writes the
     # receipt and the --replay records (lifecycle.py).
-    with lifecycle.Lifecycle(result, receipt) as life:
-        code = _start(life, result, here, at, cmd, tests, cold, timeout, limit, fmt, list_only, patches, replaces, replay,
-                      jobs, changed, base, max_functions, undo, budget, whole_function)
-        life.to("report")
+    ended: BaseException | None = None  # raised again once the report of what finished is out
+    try:
+        with lifecycle.Lifecycle(result, receipt) as life:
+            done = life.progress = progress.Progress(
+                {"cwd": str(here), "at": at, "command": cmd, "tests": tests}, None if undo else budget, life.started)
+            try:
+                code = _start(life, result, here, at, cmd, tests, cold, timeout, limit, fmt, list_only, patches, replaces,
+                              replay, jobs, changed, base, max_functions, undo, budget, whole_function)
+            finally:
+                done.end(result)
+            life.to("report")
+            if done.stopped is not None:
+                raise done.stopped
+    except (KeyboardInterrupt, SystemExit) as e:
+        if not done.done:
+            raise
+        # Rows finished: the report comes first, then the interrupt, the stop or the checkout check's complaint.
+        ended, code = e, 1
     planned = result.pop("_list", False)
     try:
         if fmt == "json":
@@ -518,8 +532,12 @@ def run(at: str | list[str] | None, cmd: list[str], *, tests: list[str] | None =
             Path(tempfile.gettempdir()) / f"srcly-mutate-{os.getpid()}.json", lifecycle.receipt_json(result)))
         print(f"srcly mutate: the run finished but its report failed ({type(e).__name__}: {e}); the receipt is {kept}",
               file=sys.stderr)
+        if ended is not None:
+            raise ended
         return code or 1
-    print(report)
+    print(report, flush=True)
+    if ended is not None:
+        raise ended
     return code
 
 
@@ -530,8 +548,6 @@ def _start(life, result, here, at, cmd, tests, cold, timeout, limit, fmt, list_o
     if undo and (ats or changed or patches or replaces or replay or limit):
         raise SystemExit("srcly mutate: --undo puts back the edits of a change; give no --at, --changed, --patch, --replace, "
                          "--replay or --limit with it")
-    if budget is not None and not undo:
-        raise SystemExit("srcly mutate: --budget goes with --undo")
     many = changed or len(ats) > 1
     if many and (patches or replaces or replay):
         raise SystemExit("srcly mutate: --changed and several --at run srcly's own mutants; run --patch, --replace and "
@@ -1324,7 +1340,7 @@ NA_TEXT = {
     "control-survived": "{n}: the tests pass with a throw at its first line, so none fails when it throws; pass --tests with one that does",
     "control-timeout": "{n}: the control timed out, so srcly cannot tell whether the tests reach it",
     "control-crashed": "{n}: the control crashed the test process, so srcly cannot tell whether the tests reach it",
-    "control-not-run": "{n}: the run stopped before its control, so nothing was tested",
+    "control-not-run": "{n}: the control did not finish, since it filled the disk, so nothing was tested",
     "control-not-a-kill": "{n}: the control run did not count, so srcly cannot tell whether the tests reach it",
     "no-mutation-sites": "{n}: no code to mutate, so nothing was tested",
     "change-not-mutable": "{n}: no operator can change the lines the change touches, so nothing was tested",
@@ -1648,13 +1664,11 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
 
     def disk_full(r: dict) -> bool:
         """Whether the disk is too full to run ``r``'s mutant: it is then not run, and no later mutant is either."""
-        if "stopped" not in result and runners.low_disk():
-            result["stopped"] = {"reason": "disk", "why": runners.disk_why(), "floor_mb": round(runners.floor / 1e6)}
-            notes.append(f"stopped early: {runners.disk_why()}. The mutants that did not run are listed as not run; "
-                         "SRCLY_MUTATE_MIN_FREE_MB sets the floor")
-        if "stopped" not in result:
+        if not life.progress.full and runners.low_disk():
+            life.progress.full = runners.disk_why()  # ends the run, as a time budget does (progress.py)
+        if not life.progress.full:
             return False
-        r.update(outcome="not-run", why=result["stopped"]["why"], failed=[], secs=r.get("secs", 0.0))
+        r.update(outcome="not-run", why=life.progress.full, failed=[], secs=r.get("secs", 0.0))
         r.pop("passed_over", None)
         return True
 
@@ -1823,7 +1837,7 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
                              f"({_one_line(r['why'], 80)}); the cold verdict stands")
         refused = collections.Counter(r["went_cold"] for r, _, _ in vt_later if r.get("went_cold"))
         for why, n in refused.items():
-            notes.append(f"{_n(n, 'mutant')} ran cold: {why}")
+            progress.ran_cold(notes, why, n)
         vt_kills.clear()
         vt_later.clear()
 
@@ -2139,7 +2153,7 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
                              f"({_one_line(r['why'], 80)}); the cold verdict stands")
         refused = collections.Counter(r["went_cold"] for r, _, _ in later if r.get("went_cold"))
         for why, n in refused.items():
-            notes.append(f"{_n(n, 'mutant')} ran cold: {why}")
+            progress.ran_cold(notes, why, n)
         for r in rows:
             r.setdefault("secs", 0.0)
         return rows
@@ -2182,6 +2196,14 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
         first = runner.run if isinstance(runner, runners.WarmSession) else runner.steady
         got = first(BASELINE_LIMIT, stall)
         return *got, runner.took if runner.left_out else time.perf_counter() - t
+
+    def some(part: list[tuple]) -> list[dict]:
+        """A part of the mutants, each (mutant, target), to their final rows."""
+        if isinstance(runner, runners.WarmSession):
+            return batch([(m, None) for m, _ in part], limit, run_tests)
+        got = [mutant(m, limit, run_tests) for m, _ in part]
+        flush(limit, run_tests)
+        return got
 
     tried: list[dict] = []
     control = None
@@ -2281,8 +2303,8 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
             break
         control = mutant(ms[0], limit, run_tests)
         flush(limit, run_tests)  # a warm kill of the control is backed (or run cold) before it decides the list
-        if control["outcome"] == "killed":
-            break
+        if control["outcome"] == "killed" or life.progress.cut:
+            break  # cut: the disk is full, so no mutant runs and nothing is known about the function
         # These tests do not fail when the function throws, so they can kill no mutant: the next hop does not carry them.
         tried.append({"tests_from": cand.source, "tests": result["tests"], "control": control["outcome"], "reach": _reach(control["outcome"]),
                       "why": control["why"]})
@@ -2295,7 +2317,7 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
         return _finish(result, fmt, na=_control_na(t.plan, tried))
     result["tried"] = tried
     if many:
-        return _run_many_in_session(targets, result, fmt, limit, run_tests, runner, batch, mutant, flush, judge)
+        return _run_many_in_session(targets, result, fmt, jobs, isinstance(runner, runners.Cold), some, judge, life.progress)
     t = targets[0]
     ms, row, controls = t.ms, t.row, t.controls
     result["control"] = control
@@ -2314,25 +2336,24 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
     for (fn, _), r in zip(live, extra):
         if r["outcome"] == "timeout":
             dead[fn] = f"the control of {fn} timed out, so srcly cannot tell whether the tests run it"
-        elif r["outcome"] != "killed":
+        elif r["outcome"] != "killed" and not life.progress.cut:
             dead[fn] = (f"the control of {fn} {r['outcome']} ({_one_line(r['why'], 80)}): no test fails when it throws"
                         if r["outcome"] == "survived" else
                         f"the control of {fn} gave no result ({_one_line(r['why'], 80)}), so srcly cannot tell whether the tests run it")
     result["controls"] = extra
     rest = ms[1:] if control is not None else ms
     rows = [r for r in [control, *extra] if r is not None]
-    if isinstance(runner, runners.WarmSession):
-        todo = [m for m in rest if row(m)["function"] not in dead]
-        done = iter(batch([(m, None) for m in todo], limit, run_tests) if todo else [])
-        for m in rest:
-            fn = row(m)["function"]
-            rows.append(row(m) | {"outcome": "not-a-kill", "why": dead[fn], "failed": []} if fn in dead else next(done))
-    else:
-        for m in rest:
-            fn = row(m)["function"]
-            rows.append(row(m) | {"outcome": "not-a-kill", "why": dead[fn], "failed": []} if fn in dead
-                        else mutant(m, limit, run_tests))
-    flush(limit, run_tests)
+    for r in rows:
+        life.progress.keep(t, r)
+    todo = [m for m in rest if row(m)["function"] not in dead]
+    done = iter(life.progress.run([(m, t) for m in todo], some, jobs, isinstance(runner, runners.Cold)))
+    for m in rest:
+        r = row(m)
+        if r["function"] in dead:
+            rows.append(r | {"outcome": "not-a-kill", "why": dead[r["function"]], "failed": []})
+            life.progress.keep(t, rows[-1])
+        else:
+            rows.append(next(done))
     result["rows"] = rows
     judge(t, rows)
     return _finish(result, fmt)
@@ -2365,23 +2386,22 @@ def _control_na(plan, tried: list[dict]) -> str:
             f"Pass --tests with a test that fails when it throws.{hint}")
 
 
-def _run_many_in_session(targets, result, fmt, limit, run_tests, runner, batch, mutant, flush, judge) -> int:
+def _run_many_in_session(targets, result, fmt, jobs, serial, some, judge, prog) -> int:
     """
-    Every function of a whole-diff run, after the one baseline: each function's control (in one warm batch), then the
-    mutants of every function whose control died (in one warm batch, so the session's children span functions). A
-    function whose control did not die is N/A, with its control, as a one-function run with --tests is.
+    Every function of a whole-diff run, after the one baseline: each function's control, then the mutants of every
+    function whose control died (``some`` runs a part of either in one warm batch, so the session's children span
+    functions). A function whose control did not die is N/A, with its control, as a one-function run with --tests is.
     """
-    warm = isinstance(runner, runners.WarmSession)
     with_control = [t for t in targets if t.ms and t.ms[0].kind == "control"]
-    controls = batch([(t.ms[0], None) for t in with_control], limit, run_tests) if warm and with_control else \
-        [mutant(t.ms[0], limit, run_tests) for t in with_control]
-    flush(limit, run_tests)  # every control's verdict is final before the mutants: a warm kill is backed or run cold
+    # Every control's verdict is final before the mutants: a warm kill is backed or run cold.
+    controls = prog.run([(t.ms[0], t) for t in with_control], some, jobs, serial)
     control_of = {id(t): r for t, r in zip(with_control, controls)}
     alive = []
     for t in targets:
-        c = control_of.get(id(t))
         t.result.update(tests=result["tests"], tests_from=result["tests_from"], tried=[])
-        if c is not None and c["outcome"] != "killed":
+        c = control_of.get(id(t))
+        # When the run ended before this function's control, nothing is known about it: its mutants did not run either.
+        if c is not None and c["outcome"] != "killed" and not (c["outcome"] == "not-run" and prog.cut):
             t.result.update(control=c, rows=[c], tried=[{"tests_from": result["tests_from"], "tests": result["tests"],
                                                           "control": c["outcome"], "reach": _reach(c["outcome"]), "why": c["why"]}])
             t.result["na_reason"] = f"control-{c['outcome']}"
@@ -2391,11 +2411,8 @@ def _run_many_in_session(targets, result, fmt, limit, run_tests, runner, batch, 
         t.result["controls"] = []
         alive.append(t)
     rest = [(m, t) for t in alive for m in (t.ms[1:] if control_of.get(id(t)) is not None else t.ms)]
-    done = batch([(m, None) for m, _ in rest], limit, run_tests) if warm and rest else \
-        [mutant(m, limit, run_tests) for m, _ in rest]
-    flush(limit, run_tests)
     rows_of: dict[int, list[dict]] = {id(t): [] for t in alive}
-    for (_, t), r in zip(rest, done):
+    for (m, t), r in zip(rest, prog.run(rest, some, jobs, serial)):
         rows_of[id(t)].append(r)
     for t in alive:
         c = control_of.get(id(t))
@@ -2546,9 +2563,11 @@ def _format_many(res: dict, planned: bool = False) -> str:
     """A whole-diff run: the session once, then each function's own report without the session's lines."""
     ch = res.get("changed")
     fns = res["functions"]
-    ran = sum(1 for f in fns if "na" not in f)
+    na = sum(1 for f in fns if "na" in f)
+    late = sum(1 for f in fns if "na" not in f and (f.get("control") or {}).get("outcome") == "not-run")  # the run ended first
     what = (f"--changed against {ch.get('base') or 'the branch base'}" if ch else "several --at")
-    head = f"srcly mutate {what}: {_n(len(fns), 'function')}" + ("" if planned else f", {ran} ran, {len(fns) - ran} N/A")
+    head = f"srcly mutate {what}: {_n(len(fns), 'function')}" + (
+        "" if planned else f", {len(fns) - na - late} ran, {na} N/A" + (f", {late} not reached" if late else ""))
     out = [head]
     if line := _build_line(res):
         out.append(line)
@@ -2680,7 +2699,7 @@ def _outcomes(fns: list[dict], res: dict) -> list[str]:
     c = res["counts"]
     out = [f"{_n(sum(c.values()), 'mutant')}: {c['killed']} killed, {c['survived']} survived, {c['timeout']} timed out, "
            + (f"{c['crashed']} crashed, " if c.get("crashed") else "") + f"{c['not-a-kill']} not a kill"
-           + (f", {c['not-run']} not run." if c.get("not-run") else ".")]
+           + (f", {c['not-run']} not run." if c.get("not-run") else "."), *progress.lines(res, fns)]
     rows = [(f, r) for f in fns for r in f.get("rows", []) if r["kind"] != "control"]
     asked = [(f, r) for f, r in rows if r["outcome"] == "killed" and (r["source"] != "srcly" or res.get("replay"))]
     if asked:
@@ -2735,7 +2754,8 @@ def _outcomes(fns: list[dict], res: dict) -> list[str]:
         ("weak kill", weak, _weak),
         ("timed out", [(f, r) for f, r in rows if r["outcome"] == "timeout"], lambda r: ""),
         ("not a kill", [(f, r) for f, r in rows if r["outcome"] == "not-a-kill"], lambda r: _one_line(r["why"], 100)),
-        ("not run", [(f, r) for f, r in rows if r["outcome"] == "not-run"], lambda r: _one_line(r["why"], 140)),
+        ("not run", [(f, r) for f, r in rows if r["outcome"] == "not-run" and r["why"] != (res.get("unfinished") or {}).get("why")],
+         lambda r: _one_line(r["why"], 140)),
     ):
         by: dict[str, list[str]] = {}
         for f, r in hits:
