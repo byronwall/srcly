@@ -878,10 +878,19 @@ def _plan_symbol(path: Path, symbol: str, at: str, shown: str, src: bytes):
     return gen.plan(path, f[0], shown, start=f[1])
 
 
+def _acts(condition: str) -> bool:
+    """Whether reading a Python condition can do more than give its value: change something (a call) or raise (a lookup)."""
+    try:
+        tree = ast.parse(f"({condition}\n)", mode="eval")
+    except SyntaxError:
+        return True
+    return any(isinstance(n, (ast.Call, ast.Subscript, ast.BinOp, ast.NamedExpr, ast.Await, ast.Yield, ast.YieldFrom)) for n in ast.walk(tree))
+
+
 def _own_spans(own: list, plan, path: Path, src: bytes) -> dict[int, tuple[int, int] | None]:
     """
     The lines whose tests can tell each of srcly's own mutants apart (the warm pytest session runs only those tests):
-    its own mutant's text (a drop-guard's body), the whole function for the control. Only lines in the body count:
+    its own mutant's text (a drop-guard's body, and its condition when that does something by itself), the whole function for the control. Only lines in the body count:
     the `def` line, decorators and module-level code run at import, before any test, so the map never holds them,
     and a mutant there (a default, a constant the function reads) runs every test (None). Coverage credits a
     statement that spans lines to the lines its bytecode names, so a mutant inside a multi-line string or call widens
@@ -894,7 +903,9 @@ def _own_spans(own: list, plan, path: Path, src: bytes) -> dict[int, tuple[int, 
         if m.kind == "control":
             spans[id(m)] = tuple(plan.lines)
             continue
-        span = m.body if m.kind == "drop-guard" and m.body is not None else (m.line, m.line + m.old.count("\n"))
+        span = (m.line, m.line + m.old.count("\n"))
+        if m.kind == "drop-guard" and m.body is not None:
+            span = (min(m.line, m.body[0]), m.body[1]) if _acts(m.old) else m.body
         if body and body[0] <= span[0] and span[1] <= body[1]:
             wide = (_innermost(stmts, span[0])[0], _innermost(stmts, span[1])[1])
             spans[id(m)] = wide if body[0] <= wide[0] and wide[1] <= body[1] else span

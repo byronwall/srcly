@@ -151,6 +151,39 @@ def test_a_survivor_no_test_reaches_is_still_one_and_says_so(library, capsys):
         assert "survived (no test reaches them)" in out
 
 
+@pytest.mark.parametrize("no_confirm", [True, False])
+def test_a_guard_that_acts_is_no_survivor_because_no_test_enters_it(library, capsys, no_confirm):
+    (library / "library.py").write_text("""def lend(shelf, name):
+    if shelf.pop(name):
+        return "reserved"
+    return name
+
+
+def days(limits, kind):
+    if limits[kind] > 90:
+        return 90
+    return 7
+""")
+    (library / "test_library.py").write_text("""import pytest
+
+from library import days, lend
+
+
+def test_lend():
+    shelf = {"atlas": None, "novel": None}
+    assert lend(shelf, "atlas") == "atlas"
+    assert shelf == {"novel": None}
+
+
+def test_days():
+    with pytest.raises(KeyError):
+        days({}, "atlas")
+""")
+    rows = _rows(_run(capsys, ["library.py:lend", "library.py:days"], no_confirm=no_confirm))
+    guards = [r for r in rows.values() if r["kind"] == "drop-guard"]
+    assert [(r["outcome"], r.get("coverage")) for r in guards] == [("killed", None)] * 2
+
+
 def test_the_default_run_has_none_of_this(library, capsys):
     res = _run(capsys, ALL)
     assert res["counts"]["unconfirmed"] == res["counts"]["needs-cold"] == 0
