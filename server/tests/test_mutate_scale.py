@@ -6,6 +6,7 @@ import signal
 import subprocess
 import sys
 import time
+import types
 from pathlib import Path
 
 import pytest
@@ -449,12 +450,12 @@ def test_gate():
 """
 
 
+@pytest.mark.parametrize("what", [{"at": ["gate.py:gate", "shop.py:discount"]}, {"within": ["gate.py", "shop.py"]}], ids=["at", "in"])
 @pytest.mark.parametrize("cold", [False, True], ids=["warm", "cold"])
-def test_crashed_and_not_run_mutants_are_counted_and_resumed(shop, capsys, parts, cold, monkeypatch):
+def test_crashed_and_not_run_mutants_are_counted_and_resumed(shop, capsys, parts, cold, what, monkeypatch):
     (shop / "gate.py").write_text(GATE)
     (shop / "test_gate.py").write_text(TEST_GATE)
-    at = ["gate.py:gate", "shop.py:discount"]
-    _, whole = _run(capsys, at, jobs=2, cold=cold)
+    _, whole = _run(capsys, **what, jobs=2, cold=cold)
     real = progress.Progress.keep
 
     def spend(self, target, row):
@@ -464,8 +465,8 @@ def test_crashed_and_not_run_mutants_are_counted_and_resumed(shop, capsys, parts
 
     with monkeypatch.context() as m:
         m.setattr(progress.Progress, "keep", spend)
-        _, res = _run(capsys, at, budget=900, jobs=2, cold=cold)
-    n = sum(f["mutants"] for f in res["functions"])
+        _, res = _run(capsys, **what, budget=900, jobs=2, cold=cold)
+    n = sum(f["mutants"] for f in res["functions"] if "na" not in f)  # nothing of an N/A function runs
     c = res["counts"]
     assert c["crashed"] >= 1 and c["not-run"] >= 1 and sum(c.values()) == n
     assert {r["outcome"] for r in _rows(res)} >= {"crashed", "not-run"}
@@ -479,7 +480,7 @@ def test_crashed_and_not_run_mutants_are_counted_and_resumed(shop, capsys, parts
 
 
 def _rows(res) -> list[dict]:
-    return [r for f in res["functions"] for r in f["rows"] if r["kind"] != "control"]
+    return [r for f in res["functions"] for r in f.get("rows", []) if r["kind"] != "control"]
 
 
 def test_a_run_that_the_disk_ended_goes_on_with_another_floor(shop, capsys, parts, monkeypatch):
@@ -606,3 +607,90 @@ def test_resume_says_why_it_cannot(shop, capsys):
         command.run(None, [], carry_on="r20300101-000000-abcd")
     with pytest.raises(SystemExit, match="give only --budget"):
         command.run("shop.py:discount", PYTEST, carry_on="last")
+
+
+# --- --in: every function of a file or folder ------------------------------------------------------------------------
+
+
+def _by_symbol(res) -> dict[str, dict]:
+    return {f["symbol"].partition("@")[0]: f for f in res["functions"]}
+
+
+@pytest.mark.parametrize("cold", [False, True], ids=["warm", "cold"])
+def test_in_mutates_every_function_as_runs_of_their_own_would(shop, capsys, cold):
+    (shop / "shop.py").write_text(SHOP.replace("def unused", "if len(__name__) > 99:\n    X = 1\nkey = lambda n: n if n else 1\n\n\ndef unused"))
+    code, res = _run(capsys, within=["shop.py"], cold=cold)
+    assert code == 0
+    fns = _by_symbol(res)
+    assert list(fns) == ["discount", "shipping", "Cart.__init__", "Cart.add", "Cart.size", "unused", "plain"]
+    _, alone = _run(capsys, "shop.py:Cart.add", cold=cold)
+    assert {r["id"]: r["outcome"] for r in fns["Cart.add"]["rows"]} == {r["id"]: r["outcome"] for r in alone["rows"]}
+    # Each function has its own control; one no test runs is N/A, never "0 killed".
+    assert fns["unused"]["na_reason"] == "control-survived" and "na" not in fns["discount"]
+    assert fns["plain"]["na_reason"] == "no-mutation-sites"
+    left = {(s["symbol"], s["reason"]) for s in res["within"]["skipped"]}
+    assert {reason for _, reason in left} == {"module-level", "no-name"}
+    if not cold:
+        # Its own tests, from coverage: one of the three runs `add`.
+        assert all(r["tests_run"] <= 1 for r in fns["Cart.add"]["rows"] if r.get("runner") == "warm")
+
+
+def test_in_a_folder_names_what_it_left_out_and_gives_no_score(shop, capsys):
+    (shop / "pkg").mkdir()
+    (shop / "pkg/a.py").write_text("def up(n):\n    return n + 1 if n > 0 else 0\n")
+    (shop / "pkg/main.go").write_text("package main\n")
+    (shop / "pkg/notes.md").write_text("# notes\n")
+    (shop / "pkg/names.py").write_text("X = 1\n")
+    (shop / "pkg/test_a.py").write_text("from pkg.a import up\n\n\ndef test_up():\n    assert up(1) == 2\n    assert up(0) == 0\n")
+    (shop / "junk.py").write_text("def junk(n):\n    return n > 1\n")
+    command.run(None, PYTEST, within=["pkg"], receipt="r.json")
+    said = capsys.readouterr().out
+    res = json.loads((shop / "r.json").read_text())
+    assert [(f["file"], f["symbol"]) for f in res["functions"]] == [("pkg/a.py", "up@1")]
+    assert {s["file"]: s["reason"] for s in res["within"]["skipped"]} == {
+        "pkg/main.go": "language", "pkg/names.py": "no-function", "pkg/notes.md": "not-code", "pkg/test_a.py": "not-code"}
+    assert said.startswith("srcly mutate --in pkg: 1 function, 1 ran, 0 N/A")
+    assert "Left out, no function: pkg/names.py" in said and "Left out, not code (tests, documents, configuration): pkg/notes.md, pkg/test_a.py" in said
+    assert "%" not in said and "score" not in said
+
+
+def test_in_lists_without_running_and_refuses_other_targets(shop, capsys):
+    _, res = _run(capsys, within=["shop.py"], cmd=[], list_only=True)
+    assert sum(len(f["planned"]) for f in res["functions"]) > 20
+    with pytest.raises(SystemExit, match="give no --at or --changed"):
+        command.run("shop.py:discount", PYTEST, within=["shop.py"])
+    with pytest.raises(SystemExit, match="no such file or folder"):
+        command.run(None, PYTEST, within=["gone.py"])
+    code, res = _run(capsys, within=["test_shop.py"])
+    assert code == command.NA_EXIT and "no function to mutate in test_shop.py" in res["na"]
+
+
+def test_a_budget_is_shared_by_the_functions(shop, capsys, parts):
+    def spend(p):
+        if p.done >= 12:
+            p.started -= 1000
+
+    parts.append(spend)
+    _, res = _run(capsys, within=["shop.py"], budget=900, jobs=2)
+    fns = _by_symbol(res)
+    ran = {n: sum(r["kind"] != "control" and r["outcome"] != "not-run" for r in fns[n]["rows"]) for n in ("discount", "shipping", "Cart.add", "Cart.size")}
+    assert all(ran.values()), ran  # the first function has more mutants than the six that ran
+    assert res["unfinished"]["reason"] == "budget" and res["counts"]["not-run"]
+    # The rest comes with --resume, which takes the paths from the record.
+    parts.clear()
+    res = _resume(capsys)
+    assert "unfinished" not in res and res["resumed"]["reused"] == sum(ran.values())
+
+
+def test_a_slow_function_does_not_take_the_others_share():
+    slow, fast = types.SimpleNamespace(), types.SimpleNamespace()
+    todo = [(k, slow) for k in range(50)] + [(k, fast) for k in range(50)]
+    share = progress.Share(list(range(100)), todo)
+    order = []
+    for _ in range(20):
+        for k in share.next(4):
+            order.append(todo[k][1])
+            share.spent(todo[k][1], {"secs": 9.0 if todo[k][1] is slow else 1.0})
+    quick = [t is fast for t in order]
+    assert sum(quick) == 50 and quick.count(False) == 30  # nine fast ones for each slow one, until they run out
+    assert sum(quick[:30]) > quick[:30].count(False) * 3

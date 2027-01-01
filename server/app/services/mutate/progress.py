@@ -16,6 +16,8 @@ later counts over an earlier one. Only the newest ``KEEP`` folders stay.
 
 from __future__ import annotations
 
+import collections
+import heapq
 import json
 import os
 import re
@@ -139,18 +141,21 @@ class Progress:
                     rows[k] = self.old.take(t.row(m), t.plan.symbol, self.state)
             self.done += sum(r is not None for r in rows)
         left = [k for k, r in enumerate(rows) if r is None]
-        i = 0
+        share = Share(left, todo) if self.budget is not None else None
         try:
-            while i < len(left) and self.cut is None:
+            while left and self.cut is None:
                 if self.budget is not None and time.time() - self.started >= self.budget:
                     self.over = True
                     break
-                part = left[i : i + (1 if serial else self._part(jobs))]
+                n = 1 if serial else self._part(jobs)
+                part = share.next(n) if share else left[:n]
                 t0 = time.time()
                 for k, r in zip(part, some([todo[k] for k in part])):
                     rows[k] = r
                     self.keep(todo[k][1], r)
-                i += len(part)
+                    if share:
+                        share.spent(todo[k][1], r)
+                left = [k for k in left if rows[k] is None]
                 self.done += len(part)
                 self._fit(time.time() - t0, jobs)
                 self._say()
@@ -212,7 +217,7 @@ class Progress:
         if time.time() - self._said < SAY_EVERY or self.done >= self.total:
             return
         self._said = time.time()
-        print(f"srcly mutate: {self.done} of {self.total} mutants in {minutes(time.time() - self.started)}; finished rows are in "
+        print(f"srcly mutate: {self.done} of {self.total} mutants and controls in {minutes(time.time() - self.started)}; finished rows are in "
               f"{self.folder / ROWS}", file=sys.stderr, flush=True)
 
     def end(self, result: dict) -> None:
@@ -236,6 +241,39 @@ class Progress:
 def not_run(fn: dict, why: str) -> list[dict]:
     """The function's mutants that did not run because the run ended."""
     return [r for r in fn.get("rows", []) if r["kind"] != "control" and r["outcome"] == "not-run" and r["why"] == why]
+
+
+class Share:
+    """
+    With a time budget, which mutants run next: always from the function that has had the least time so far, so a slow
+    function or the first one in the file cannot use it all. Within a function they keep their order.
+    """
+
+    def __init__(self, left: list[int], todo: list[tuple]):
+        self.queues: dict[int, collections.deque[int]] = {}
+        for k in left:
+            self.queues.setdefault(id(todo[k][1]), collections.deque()).append(k)
+        self.todo = todo
+        self.secs = dict.fromkeys(self.queues, 0.0)
+        self.ran = dict.fromkeys(self.queues, 0)
+
+    def next(self, n: int) -> list[int]:
+        """The next ``n`` mutants. One that has not run yet counts as its function's average, or the run's."""
+        mean = sum(self.secs.values()) / sum(self.ran.values()) if any(self.ran.values()) else 1.0
+        each = {t: self.secs[t] / self.ran[t] if self.ran[t] else mean for t in self.queues}
+        heap = [(self.secs[t], i, t) for i, t in enumerate(self.queues) if self.queues[t]]
+        heapq.heapify(heap)
+        part = []
+        while heap and len(part) < n:
+            secs, i, t = heapq.heappop(heap)
+            part.append(self.queues[t].popleft())
+            if self.queues[t]:
+                heapq.heappush(heap, (secs + each[t], i, t))
+        return part
+
+    def spent(self, target, row: dict) -> None:
+        self.secs[id(target)] += max(row.get("secs") or 0.0, 0.01)
+        self.ran[id(target)] += 1
 
 
 def interrupt(e: BaseException) -> bool:

@@ -41,6 +41,7 @@ from typing import Iterator
 from app.services.mutate import caller, callers, lifecycle, progress, resume
 from app.services.mutate import mutants as gen
 from app.services.mutate import runners
+from app.services.mutate import whole as whole_files
 
 LINKED = {"node_modules", ".venv", "venv"}
 STALL = 120.0  # seconds one test may run with nothing changed, without --timeout
@@ -481,11 +482,11 @@ def run(at: str | list[str] | None, cmd: list[str], *, tests: list[str] | None =
         patches: list[str] | None = None, replaces: list[str] | None = None, replay: str | None = None,
         receipt: str | None = None, jobs: int | None = None, changed: bool = False, base: str | None = None,
         max_functions: int | None = None, undo: str | bool | None = None, budget: float | None = None,
-        whole_function: bool = False, carry_on: str | None = None) -> int:
+        whole_function: bool = False, carry_on: str | None = None, within: list[str] | None = None) -> int:
     """
     One run: ``--at``'s own mutants, the caller-written ``--patch`` and ``--replace`` mutants, or both, on one file;
     or ``--replay`` one recorded mutant; or one session for several functions: every function a diff changed
-    (``changed``) or several ``--at``. Every run prints its report (or JSON receipt), writes the receipt to
+    (``changed``), every function of some files (``within``), or several ``--at``. Every run prints its report (or JSON receipt), writes the receipt to
     ``receipt`` when given, and records each mutant it planned for ``--replay``. With a
     base, only srcly's own mutants of statements the change touches run, unless ``whole_function``. ``undo``
     puts the edits of a change back instead (``undo.py``): True for the uncommitted change or ``base``'s, else a commit.
@@ -493,7 +494,8 @@ def run(at: str | list[str] | None, cmd: list[str], *, tests: list[str] | None =
     """
     here = Path.cwd().resolve()
     asked = {"at": at, "cmd": cmd, "tests": tests, "cold": cold, "timeout": timeout, "limit": limit, "patches": patches,
-             "replaces": replaces, "changed": changed, "base": base, "max_functions": max_functions, "whole": whole_function}
+             "replaces": replaces, "changed": changed, "base": base, "max_functions": max_functions, "whole": whole_function,
+             "within": within}
     # Paths the caller gave are the caller's, also when --replay runs from the recorded folder.
     if receipt:
         receipt = str(here / receipt)
@@ -556,15 +558,17 @@ def run(at: str | list[str] | None, cmd: list[str], *, tests: list[str] | None =
 
 
 def _start(life, result, here, *, at, cmd, tests, cold, timeout, limit, fmt, list_only, patches, replaces, replay, jobs,
-           changed, base, max_functions, undo=None, budget=None, whole=False) -> int:
+           changed, base, max_functions, undo=None, budget=None, whole=False, within=None) -> int:
     """The run from its arguments to its last mutant; ``run`` owns its end."""
     ats = [a for a in (at if isinstance(at, list) else [at]) if a]
-    if undo and (ats or changed or patches or replaces or replay or limit):
-        raise SystemExit("srcly mutate: --undo puts back the edits of a change; give no --at, --changed, --patch, --replace, "
+    if undo and (ats or changed or within or patches or replaces or replay or limit):
+        raise SystemExit("srcly mutate: --undo puts back the edits of a change; give no --at, --in, --changed, --patch, --replace, "
                          "--replay or --limit with it")
-    many = changed or len(ats) > 1
+    if within and (ats or changed):
+        raise SystemExit("srcly mutate: --in mutates every function of a file or folder; give no --at or --changed with it")
+    many = changed or bool(within) or len(ats) > 1
     if many and (patches or replaces or replay):
-        raise SystemExit("srcly mutate: --changed and several --at run srcly's own mutants; run --patch, --replace and "
+        raise SystemExit("srcly mutate: --in, --changed and several --at run srcly's own mutants; run --patch, --replace and "
                          "--replay once per function")
     if changed and ats:
         raise SystemExit("srcly mutate: --changed mutates the diff's functions; give --at in a run of its own")
@@ -597,7 +601,7 @@ def _start(life, result, here, *, at, cmd, tests, cold, timeout, limit, fmt, lis
     jobs = jobs or default_jobs()
     if many:
         return _run_many(result, ats, changed, base, max_functions, cmd, tests, cold, timeout, limit, fmt, list_only,
-                         jobs, life, whole)
+                         jobs, life, whole, within or [])
     return _run(result, at, cmd, tests, cold, timeout, limit, fmt, list_only, patches or [], replaces or [], record,
                 jobs, life, base, whole)
 
@@ -1193,9 +1197,10 @@ def _own_target(path: Path, top: Path, cwd: Path, plan, limit: int | None, sessi
 
 
 def _run_many(result: dict, ats: list[str], changed: bool, base: str | None, max_functions: int | None, cmd, tests,
-              cold, timeout, limit, fmt, list_only, jobs, life, whole=False) -> int:
+              cold, timeout, limit, fmt, list_only, jobs, life, whole=False, within=()) -> int:
     """
-    One session for several functions: every changed function of a diff (``--changed``), or each ``--at``. One copy,
+    One session for several functions: every changed function of a diff (``--changed``), every function of some files
+    (``--in``), or each ``--at``. One copy,
     one runner start, one baseline (one coverage run for warm pytest), one control per function, and every mutant of
     every function whose control died in one warm batch. Each function's receipt is a complete one-function receipt in
     ``functions``; the session's own fields and times are in the run's receipt.
@@ -1230,6 +1235,9 @@ def _run_many(result: dict, ats: list[str], changed: bool, base: str | None, max
         result["changed"] = {**which, "functions": 0, "skipped": skipped}
         for ch in found:
             picks.append((ch["path"], "", ch))
+    elif within:
+        picks = whole_files.picks(within, cwd, top, skip)
+        result["within"] = {"paths": within, "files": len({p for p, *_ in picks}), "functions": len(picks), "skipped": skipped}
     targets: list[_Target] = []
     seen: set[tuple[str, int]] = set()
     ctx: dict = {}  # the command as it runs, for the --replay records
@@ -1241,7 +1249,7 @@ def _run_many(result: dict, ats: list[str], changed: bool, base: str | None, max
         if ch.get("status") == "deleted":
             skip(ch, shown, name, "deleted", "the change deletes it")
             continue
-        if "at" not in ch and ch.get("fileClass") != "code":
+        if changed and ch.get("fileClass") != "code":
             skip(ch, shown, name, "not-code", f"srcly mutate changes code, and this is a {ch.get('fileClass')} file")
             continue
         if gen.language(path) is None and "at" in ch:
@@ -1255,6 +1263,8 @@ def _run_many(result: dict, ats: list[str], changed: bool, base: str | None, max
         src = path.read_bytes()
         if "at" in ch:
             plan = _plan_symbol(path, symbol, ch["at"], shown, src)
+        elif within:
+            plan = gen.plan(path, name, shown, start=ch["start"])
         else:
             f = gen.starting_in(path, src, ch["startLine"], ch["endLine"], name)
             if f is None:
@@ -1271,7 +1281,7 @@ def _run_many(result: dict, ats: list[str], changed: bool, base: str | None, max
             continue
         seen.add(key)
         t = _own_target(path, top, cwd, plan, limit, result, ctx, whole)
-        if "at" not in ch:
+        if changed:
             t.result["changed"] = {k: ch[k] for k in ("id", "startLine", "endLine", "netAdded", "netDeleted", "status")}
         targets.append(t)
     if not targets and changed and all(s["reason"] in ("deleted", "not-code") for s in skipped):
@@ -1318,8 +1328,10 @@ def _run_many(result: dict, ats: list[str], changed: bool, base: str | None, max
     if not cmd:
         raise SystemExit("srcly mutate: give the test command after --, such as -- pnpm vitest run")
     if not live:
-        return _finish_many(result, targets, na="no changed function has a mutant" if targets else
-                            "no function to mutate: the diff changed no code function under this folder")
+        return _finish_many(result, targets, na=(
+            "no function of it has a mutant" if within and targets else f"no function to mutate in {', '.join(within)}" if within else
+            "no changed function has a mutant" if targets else
+            "no function to mutate: the diff changed no code function under this folder"))
     run_dir, cmd = _prepare_command(cmd, cwd, top, list(dict.fromkeys(t.path for t in live)), result, notes)
     ctx["cmd"] = cmd
     if tests:
@@ -1341,7 +1353,7 @@ def _run_many(result: dict, ats: list[str], changed: bool, base: str | None, max
         if not inside:
             result.update(tests=[], tests_from="refs")
             return _finish_many(result, targets, na=(
-                "no test file imports the changed files (the list `srcly refs` gives; a whole-diff run does not follow "
+                f"no test file imports the {'' if within else 'changed '}files (the list `srcly refs` gives; a run of several functions does not follow "
                 "callers); pass --tests <test file> ..."))
         cand = Candidate("refs", inside, [])
     _run_in_copy(top, cwd, run_dir, live, cmd, iter([cand]), cold, timeout, result, notes, fmt, life, jobs, many=True)
@@ -2582,7 +2594,9 @@ def _format_many(res: dict, planned: bool = False) -> str:
     fns = res["functions"]
     na = sum(1 for f in fns if "na" in f)
     late = sum(1 for f in fns if "na" not in f and f.get("rows") and all(r["outcome"] == "not-run" for r in f["rows"]))  # it ended first
-    what = (f"--changed against {ch.get('base') or 'the branch base'}" if ch else "several --at")
+    within = res.get("within")
+    what = (f"--changed against {ch.get('base') or 'the branch base'}" if ch else
+            f"--in {' '.join(within['paths'])}" if within else "several --at")
     head = f"srcly mutate {what}: {_n(len(fns), 'function')}" + (
         "" if planned else f", {len(fns) - na - late} ran, {na} N/A" + (f", {late} not reached" if late else ""))
     out = [head]
@@ -2596,7 +2610,8 @@ def _format_many(res: dict, planned: bool = False) -> str:
         if s["reason"] in left:
             continue
         out.append(f"Skipped {s['file']}:{s['symbol']}: {s['why']}")
-    out += _scope_line(res)
+    out += whole_files.lines(within["skipped"]) if within else []
+    out += _scope_line(res) if not within or res.get("merge_base") else []
     if not planned:
         # The diff's base and merge base are per function (each has its own changed lines and "Change:" line below);
         # the session's lines are only how the run went, and `_format` reads changed_lines whenever `base` is there.
