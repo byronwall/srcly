@@ -74,6 +74,12 @@ def parse_duration(text: str) -> int:
     return 0
 ```
 
+To start on a finding, give its place to `--starter`. srcly prints a property test, Hypothesis for Python or fast-check for TypeScript and JavaScript, with the inputs drawn from the annotations. It writes nothing. The property comes from the function's shape, so read the checks at the top of the test before you keep it.
+
+```bash
+uvx srcly findings . --starter shop/duration.py:1
+```
+
 ### settled-result-ignored
 
 `Promise.allSettled` never rejects. When nothing reads its result, a failed write is lost and the caller sees success.

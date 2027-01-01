@@ -252,6 +252,8 @@ class PropertyTargetTool(Tool):
         self.registry = registry
         self.unused = unused
         """(path relative to the root, name) of code srcly found unused: an unused export, or ``*`` for an unreachable file."""
+        self.result: Optional[PropertyScan] = None
+        """The last run's targets, for ``srcly findings --starter``."""
 
     def check(self):
         from app.services.dataflow import availability
@@ -287,7 +289,7 @@ class PropertyTargetTool(Tool):
             one = found.unannotated == 1
             self.notes = {RULE: f"{found.unannotated} Python {'function has' if one else 'functions have'} a parameter or result with no annotation: no shape was looked for in {'it' if one else 'them'}."}
         tests = scan_tests(root)
-        result = PropertyScan(files=files, targets=targets)
+        result = self.result = PropertyScan(files=files, targets=targets)
         saved.save(KIND, root, {"root": str(root), "code": cache.code_stamp(), "result": result.model_dump()})
         findings = [
             Finding(
