@@ -9,12 +9,14 @@ from __future__ import annotations
 from app.services.mutate import mutants as gen
 from app.services.mutate.rules import EMPTY, Add, _walk, line, text
 
+ARITHMETIC = frozenset({"+", "-", "*", "/", "//", "%", "**", "|", "&"})
 NAMES = frozenset({"identifier", "attribute", "subscript"})
 
 
 def add_rules(fn, nodes, add: Add) -> None:
     clauses(nodes, add)
     raises(fn, add)
+    operands(nodes, add)
 
 
 def _replace(add: Add, kind: str, old, new) -> None:
@@ -89,3 +91,18 @@ def raises(fn, add: Add) -> None:
     for n in _clauses_of(fn):
         if n.type == "raise_statement" and "NotImplementedError" not in text(n) and not _in_group(n):
             _replace(add, "drop-raise", n, "return")
+
+
+def _identity(op: str, right) -> bool:
+    """swap-constant makes the same program: ``x + 1`` → ``x + 0``."""
+    return op in ("+", "-", "**") and text(right) == "1"
+
+
+def operands(nodes, add: Add) -> None:
+    """``a + b`` → ``a``, for each arithmetic operator."""
+    for n in nodes:
+        if n.type != "binary_operator":
+            continue
+        op, left, right = text(n.child_by_field_name("operator")), n.child_by_field_name("left"), n.child_by_field_name("right")
+        if op in ARITHMETIC and not _identity(op, right) and not gen._timing(right):
+            _replace(add, "drop-operand", n, left)

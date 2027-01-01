@@ -87,6 +87,7 @@ def test_python_operators_in_run_order():
         ("drop-clause", 6, " and flag", ""),
         ("drop-clause", 20, "flag or ", ""),
         ("drop-clause", 20, " or a == b", ""),
+        ("drop-operand", 20, "(flag or a == b) + nested()", "(flag or a == b)"),
     ]
     assert plan.skipped == {"for": 1}
     assert plan.nested_functions == 1

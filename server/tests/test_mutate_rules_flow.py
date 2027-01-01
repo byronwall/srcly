@@ -43,6 +43,13 @@ def test_a_raise_returns(tmp_path):
         """) == ["return", "return  # passes the error on"]
 
 
+def test_an_operand_is_dropped(tmp_path):
+    assert made(tmp_path, "drop-operand", """
+        def f(price, unit, n):
+            return str(price % 100) + unit, n + 1
+        """) == ["return str(price % 100), n + 1", "return str(price) + unit, n + 1"]
+
+
 def test_a_clause_that_goes_leaves_a_space_after_the_keyword(tmp_path):
     assert made(tmp_path, "drop-clause", """
         def f(a, b):
