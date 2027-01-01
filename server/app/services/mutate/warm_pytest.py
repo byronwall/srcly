@@ -34,6 +34,7 @@ import ast
 import collections
 import faulthandler
 import gc
+import importlib.util
 import json
 import os
 import pathlib
@@ -744,6 +745,10 @@ class Session:
         return True
 
 
+# A process that a test starts through multiprocessing (spawn or a fork server) first loads its parent's main module, by
+# name or by path. That is this file, and loading it collects every test again. Under `python -m pytest` the main
+# module is pytest's own, which multiprocessing leaves alone: this session says the same.
+sys.modules["__main__"].__spec__ = importlib.util.find_spec("pytest.__main__")
 code = pytest.main(CONFIG["args"], plugins=[Session(), PROBE])
 _stop_watching()
 if not said:
