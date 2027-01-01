@@ -9,6 +9,10 @@ The argument: the drawn inputs are plain data, and the list only makes plain dat
 dicts, sets, tuples, regex objects). So no value in the call can be a path, file, socket or object of the project, and a
 method call on any of them cannot write, delete, send or start anything. A hang or a lot of memory is still possible.
 
+Which file an import means depends on how the tests are run, which srcly does not know (``pythonpath``, a second source
+folder, a sibling package). So an import counts as an installed package or the standard library only when nothing in the
+repository could answer to its name, and as a project file only when just one thing could.
+
 Importing the module runs code too. The same list, plus what a module body usually does, is applied to the top level of
 the module and of the project modules it imports. Installed packages are imported as they are.
 """
@@ -17,6 +21,7 @@ from __future__ import annotations
 
 import ast
 import builtins
+import os
 from pathlib import Path
 
 _BUILTINS = frozenset(
@@ -85,6 +90,57 @@ class _No(Exception):
     pass
 
 
+# Folders whose files no import of the project's tests reaches by name.
+_NOT_SOURCE = frozenset({"node_modules", "__pycache__", "site-packages"})
+_MOST_FILES = 50_000
+_PROJECT_FILES = ("pyproject.toml", "setup.py", "setup.cfg")
+
+
+def _project(folder: Path) -> bool:
+    return any((folder / name).is_file() for name in _PROJECT_FILES)
+
+
+def _repository(root: Path) -> Path:
+    """The top of the repository ``root`` is in, where a sibling package would be; ``root`` when there is none."""
+    for folder in (root, *root.parents):
+        if (folder / ".git").exists():
+            return root if folder == Path.home() else folder
+    return root
+
+
+def _providers(top: Path) -> dict[str, set[Path]]:
+    """Every name some folder under ``top`` could answer an import with: a Python file, or a folder with one below it."""
+    found: dict[str, set[Path]] = {}
+    seen = 0
+
+    def walk(folder: Path) -> bool:
+        nonlocal seen
+        has = False
+        try:
+            entries = list(os.scandir(folder))
+        except OSError:
+            raise _No(f"srcly could not list {folder.name}, to tell where imports come from") from None
+        for entry in entries:
+            seen += 1
+            if seen > _MOST_FILES:
+                raise _No("the repository has too many files to tell where imports come from")
+            if entry.name.startswith(".") or entry.name in _NOT_SOURCE:
+                continue
+            path = Path(entry.path)
+            if entry.is_dir():
+                # A linked folder is not walked, so its name counts whatever it holds.
+                if not (path / "pyvenv.cfg").is_file() and (entry.is_symlink() or walk(path)):
+                    found.setdefault(entry.name, set()).add(path)
+                    has = True
+            elif entry.name.endswith((".py", ".pyc", ".so", ".pyd")):
+                found.setdefault(entry.name.split(".")[0], set()).add(path)
+                has = True
+        return has
+
+    walk(top)
+    return found
+
+
 def _dotted(node: ast.AST) -> str:
     parts = []
     while isinstance(node, ast.Attribute):
@@ -137,6 +193,19 @@ def _stored(body: list[ast.stmt]) -> set[str]:
     return names
 
 
+def _loaded(body: list[ast.stmt]) -> set[str]:
+    """Every name read while the module is imported: outside function bodies."""
+    names: set[str] = set()
+    queue: list[ast.AST] = list(body)
+    while queue:
+        node = queue.pop()
+        if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load):
+            names.add(node.id)
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            queue.extend(ast.iter_child_nodes(node))
+    return names
+
+
 def _typing_names(tree: ast.Module) -> frozenset[str]:
     names: set[str] = set()
     for node in ast.walk(tree):
@@ -144,7 +213,8 @@ def _typing_names(tree: ast.Module) -> frozenset[str]:
             names.update(f"{a.asname or a.name}.TYPE_CHECKING" for a in node.names if a.name == "typing")
         elif isinstance(node, ast.ImportFrom) and node.module == "typing" and not node.level:
             names.update(a.asname or a.name for a in node.names if a.name == "TYPE_CHECKING")
-    return frozenset(names - _stored(tree.body))
+    elsewhere = {a.asname or a.name for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) and n.module != "typing" for a in n.names}
+    return frozenset(names - _stored(tree.body) - elsewhere)
 
 
 class _Module:
@@ -158,6 +228,7 @@ class _Module:
         self.types = _typing_names(tree)
         self.stored = _stored(tree.body)
         bound: dict[str, int] = {}
+        bases: dict[str, set[str]] = {}  # the bases of each class in ``errors``
         for node in _top(tree.body, self.types):
             names = []
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
@@ -168,6 +239,7 @@ class _Module:
                       and not node.keywords and not node.decorator_list
                       and all(isinstance(s, ast.Pass) or isinstance(s, ast.Expr) and isinstance(s.value, ast.Constant) for s in node.body)):
                     self.errors.add(node.name)
+                    bases[node.name] = {_dotted(b) for b in node.bases}
             elif isinstance(node, (ast.Import, ast.ImportFrom)):
                 for alias in node.names:
                     if alias.name == "*":
@@ -188,7 +260,12 @@ class _Module:
                 bound[name] = bound.get(name, 0) + 1
         declared = {n for g in ast.walk(tree) if isinstance(g, ast.Global) for n in g.names}
         self.bound = set(bound) | declared
-        self.again = again = {n for n, count in bound.items() if count > 1} | declared
+        # A base named like a built-in exception may be the module's own class.
+        self.errors -= {name for name, named in bases.items() if named & self.bound}
+        again = {n for n, count in bound.items() if count > 1} | declared
+        if path.name == "__init__.py":  # importing a submodule gives the package's name to the module
+            again |= {p.stem for p in path.parent.iterdir() if p.is_dir() or p.suffix == ".py"}
+        self.again = again
         for kind in (self.functions, self.aliases):
             for name in again:
                 kind.pop(name, None)
@@ -218,6 +295,9 @@ class _Gate:
         self.modules: dict[Path, _Module] = {}
         self.checked: set[tuple[Path, str]] = set()
         self.imported: set[Path] = set()
+        self.root = root
+        self.top = _repository(root)
+        self._names: dict[str, set[Path]] | None = None
 
     # ---- which file an import means ------------------------------------
 
@@ -238,6 +318,41 @@ class _Gate:
             self.modules[path] = _Module(path, tree, lambda name: self.find(name.split(".")[0], [*self.bases, path.parent]) is not None)
         return self.modules[path]
 
+    def answers(self, name: str, folders: list[Path]) -> None:
+        """Say no unless the file srcly would read for ``import name`` is the only thing that could answer it."""
+        if self._names is None:
+            self._names = _providers(self.top)
+        read = next((p for folder in folders for p in (folder / name, folder / f"{name}.py") if p.exists()), None)
+        others = self._names.get(name, set()) - {read}
+        if read is None:
+            # The folder the scan starts in, and the packages around it, can be imported from above it.
+            own, folder = {self.root.name}, self.root
+            while (folder / "__init__.py").is_file():
+                own.add(folder.name)
+                folder = folder.parent
+            if others or name in own:
+                raise _No(f"`import {name}` may be the project's own code, in a folder srcly cannot tell the tests use")
+            return
+        # A file inside a package, or a built copy, is not what a plain import of the name reaches. Nor is a folder with no
+        # ``__init__.py`` when what was read is a module or a real package: Python takes those first, wherever they are.
+        real = read.is_file() or (read / "__init__.py").is_file()
+        # Read from the target's own project folder, the name is not taken from another project in the repository.
+        base = self.bases[0]
+        own = read.parent == base and (_project(base) or base.name == "src" and _project(base.parent))
+        if any(not (p.parent / "__init__.py").is_file() and not {"build", "dist"} & set(p.relative_to(self.top).parts)
+               and not (real and p.is_dir() and not (p / "__init__.py").is_file()) and not (own and self.another_project(p))
+               for p in others):
+            raise _No(f"more than one file or folder could answer `import {name}`")
+
+    def another_project(self, path: Path) -> bool:
+        """Whether ``path`` is in a Python project that the target's folder is not part of."""
+        for folder in path.parents:
+            if _project(folder):
+                return not self.bases[0].is_relative_to(folder)
+            if folder == self.top:
+                break
+        return False
+
     # ---- what importing runs -------------------------------------------
 
     def importing(self, path: Path) -> None:
@@ -245,6 +360,10 @@ class _Gate:
         if path in self.imported:
             return
         self.imported.add(path)
+        name = path.parent.name if path.name == "__init__.py" else path.stem
+        beside = path.parent.parent if path.name == "__init__.py" else path.parent
+        if any(p.suffix in (".so", ".pyd") for p in beside.glob(f"{name}.*")):
+            raise _No(f"a compiled `{name}` is beside {path.name}, and Python imports that one")
         for base in self.bases:
             if path.is_relative_to(base):
                 for folder in path.relative_to(base).parents:
@@ -283,6 +402,10 @@ class _Gate:
                 values = any(isinstance(s, (ast.Assign, ast.AnnAssign)) and s.value is not None for s in node.body)
                 if node.bases and (enum or values) and any(isinstance(s, ast.FunctionDef) and s.name in _VALUE_HOOKS for s in node.body):
                     no(node, "makes a class whose own method may run for its values")
+                if enum and any(_dotted(b) not in _TYPES and not _dotted(b).endswith(("Enum", "Flag")) for b in node.bases):
+                    no(node, "makes an enum with a class that may run for its values")
+                if enum and any(isinstance(s, ast.FunctionDef) for s in node.body) and node.name in _loaded(self.module(path).tree.body):
+                    no(node, "uses an enum with methods")
                 self.statements(path, node.body)
             elif isinstance(node, (ast.Assign, ast.AnnAssign, ast.AugAssign)):
                 for target in node.targets if isinstance(node, ast.Assign) else [node.target]:
@@ -303,6 +426,7 @@ class _Gate:
         """``contextlib.contextmanager`` for the name at module level; a project's own module is never a listed one."""
         head, _, rest = _dotted(node).partition(".")
         module = self.module(path)
+        means = head  # the last import of the name wins, and what it names is not looked up again
         for statement in _top(module.tree.body, module.types):
             if not isinstance(statement, (ast.Import, ast.ImportFrom)):
                 continue
@@ -310,14 +434,14 @@ class _Gate:
                 if (alias.asname or alias.name.split(".")[0]) != head:
                     continue
                 if isinstance(statement, ast.Import):
-                    head = alias.name if alias.asname else head
+                    means = alias.name if alias.asname else head
                 elif statement.level:
-                    head = f".{alias.name}"
+                    means = f".{alias.name}"
                 else:
-                    head = f"{statement.module}.{alias.name}"
-        if head.split(".")[0] and self.find(head.split(".")[0], [*self.bases, path.parent]):
-            head = f".{head}"
-        return f"{head}.{rest}".rstrip(".")
+                    means = f"{statement.module}.{alias.name}"
+        if means.split(".")[0] and self.find(means.split(".")[0], [*self.bases, path.parent]):
+            means = f".{means}"
+        return f"{means}.{rest}".rstrip(".")
 
     def decorators(self, path: Path, node: ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef) -> None:
         module = self.module(path)
@@ -335,6 +459,8 @@ class _Gate:
     def inert(self, path: Path, node: ast.AST) -> None:
         """An expression in a module or class body: its calls must be listed."""
         if isinstance(node, ast.Lambda):
+            for default in (*node.args.defaults, *(d for d in node.args.kw_defaults if d is not None)):
+                self.inert(path, default)
             return
         if isinstance(node, ast.NamedExpr):
             raise _No(f"importing {path.name} binds a name inside an expression at line {node.lineno}")
@@ -370,10 +496,15 @@ class _Gate:
             folders = [*self.bases, path.parent]
             wanted = [(f"{node.module}.{a.name}", folders) for a in node.names] + [(node.module or "", folders)]
         for dotted, folders in wanted:
-            if dotted.split(".")[0] in ("antigravity", "this"):
+            parts = dotted.split(".")
+            if parts[0] in ("antigravity", "this"):
                 raise _No(f"importing {path.name} imports `{dotted}`, which does something on import")
-            if found := self.find(dotted, folders):
-                self.importing(found)
+            if parts[0] and not (isinstance(node, ast.ImportFrom) and node.level):
+                self.answers(parts[0], folders)
+            # Python imports each package on the way, also one that holds the rest without an ``__init__.py``.
+            for end in range(1 if dotted else 0, len(parts) + 1):
+                if found := self.find(".".join(parts[:end]), folders):
+                    self.importing(found)
 
     # ---- what the call runs --------------------------------------------
 
@@ -463,6 +594,8 @@ class _Gate:
                 no(at, "has a `with` block")
             if isinstance(at, ast.FunctionDef) and at is not node and at.decorator_list:
                 no(at, "decorates a nested function")
+            if isinstance(at, ast.Name) and at.id.startswith("__") and at.id != "__name__":
+                no(at, f"uses `{at.id}`")
             if isinstance(at, ast.Attribute) and at.attr.startswith("__"):
                 no(at, f"reads `{at.attr}`")
             if isinstance(at, (ast.Attribute, ast.Subscript)) and isinstance(at.ctx, (ast.Store, ast.Del)):
@@ -572,6 +705,8 @@ def why_not_runnable(root: Path, base: Path, file: str, names: list[str]) -> str
     gate = _Gate(base.resolve(), root.resolve())
     path = (root / file).resolve()
     try:
+        if path.is_relative_to(base.resolve()):
+            gate.answers(Path(path.relative_to(base.resolve()).parts[0]).stem, [base.resolve()])
         gate.importing(path)
         module = gate.module(path)
         for name in names:

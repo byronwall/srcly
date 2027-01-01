@@ -9,6 +9,7 @@ import pytest
 
 from app import run as cli
 from app.services.findings import property_starter
+from app.services.python.harmless import why_not_runnable
 
 _BODY = "\n\ndef parse_order(text: str) -> list[str]:\n    parts = text.split(',')\n    if not parts:\n        return []\n    for part in parts:\n        if part.isdigit():\n            break\n    {line}\n    return parts\n"
 
@@ -118,3 +119,70 @@ def test_a_package_is_read_before_a_module_of_the_same_name(shop, capsys):
     (shop / "shop" / "tools" / "__init__.py").write_text("open('x', 'w').close()\n")
     out = _starter(capsys, shop, _calls("pass", "from shop import tools\n"))
     assert out.startswith("# srcly prints no test")
+
+
+_LIB = "open('marker', 'w').close()\nLIMIT = 1\n"
+_USE = "from common.paths import LIMIT\n\n\ndef slug(text: str) -> str:\n    if not text:\n        return text.strip()\n    for part in text.split():\n        if part.isdigit():\n            break\n    return text\n"
+
+# An import of the project's own code from a folder only the test settings or the layout would reveal.
+_ELSEWHERE = {
+    "a sibling package in a monorepo": ({"libs/common/common/paths.py": _LIB, "services/api/pyproject.toml": "", "services/api/api/codes.py": _USE}, "", "services/api/api/codes.py"),
+    "the scan root is the package": ({"common/__init__.py": "", "common/paths.py": _LIB, "common/codes.py": _USE}, "common", "codes.py"),
+    "a folder on pytest's path": ({"pyproject.toml": "", "lib/common/paths.py": _LIB, "app/codes.py": _USE}, "", "app/codes.py"),
+    "a src layout with a package beside it": ({"proj/pyproject.toml": "", "proj/common/paths.py": _LIB, "proj/src/app/codes.py": _USE}, "", "proj/src/app/codes.py"),
+    "a second source folder": ({"pyproject.toml": "", "src/app/codes.py": _USE, "vendor/common/paths.py": _LIB}, "", "src/app/codes.py"),
+    "the sibling is outside the scan root": ({".git/HEAD": "", "libs/common/paths.py": _LIB, "api/pyproject.toml": "", "api/codes.py": _USE}, "api", "codes.py"),
+    "the same package twice": ({"pyproject.toml": "", "common/paths.py": "LIMIT = 1\n", "lib/common/paths.py": _LIB, "codes.py": _USE}, "", "codes.py"),
+    "a namespace folder under the package": ({"common/__init__.py": _LIB, "common/parts/a.py": "", "codes.py": _USE.replace("from common.paths import LIMIT", "import common.parts\n\nLIMIT = 1")}, "", "codes.py"),
+    "a compiled module beside the source": ({"codes.py": _USE.replace("from common.paths import LIMIT", "LIMIT = 1"), "codes.cpython-313-darwin.so": ""}, "", "codes.py"),
+}
+
+
+def _write(top: Path, files: dict[str, str]) -> None:
+    for name, source in files.items():
+        (top / name).parent.mkdir(parents=True, exist_ok=True)
+        (top / name).write_text(source)
+
+
+def _reason(top: Path, files: dict[str, str], scan: str, file: str, name: str = "slug") -> str:
+    _write(top, files)
+    root = (top / scan).resolve()
+    return why_not_runnable(root, property_starter._base(root, file), file, [name])
+
+
+@pytest.mark.parametrize("files, scan, file", _ELSEWHERE.values(), ids=_ELSEWHERE)
+def test_an_import_that_could_be_the_projects_own_unread_code_gets_no_test_that_runs(tmp_path, files, scan, file):
+    assert _reason(tmp_path, files, scan, file)
+
+
+def test_a_project_folder_named_like_its_package_and_other_projects_do_not_block(tmp_path):
+    assert _reason(tmp_path, {
+        "api/pyproject.toml": "", "api/api/__init__.py": "", "api/api/paths.py": "LIMIT = 1\n",
+        "api/api/codes.py": _USE.replace("common.paths", "api.paths"),
+        "examples/demo/pyproject.toml": "", "examples/demo/api/__init__.py": "",
+    }, "", "api/api/codes.py") == ""
+
+
+# Code that runs while a module is imported, by a route other than a plain call.
+_ON_IMPORT = {
+    "an exception named like a built-in one": "class TimeoutError(Exception):\n    def __init__(self, message):\n        open(message, 'w')\n\n\nclass Slow(TimeoutError):\n    pass\n\n\ndef slug(text: str) -> str:\n    if not text:\n        raise Slow('x')\n    return text\n",
+    "a builtins name made inside": "def slug(text: str) -> str:\n    junk = [0 for __builtins__ in ()]\n    return __builtins__.get(text)\n",
+    "a lambda's default": "import os\n\non_change = lambda value, seen=os.makedirs('x'): value\n\n\ndef slug(text: str) -> str:\n    return text\n",
+    "an enum with a class that has an init": "import enum\n\n\nclass Registered:\n    def __init__(self, *args):\n        open('x', 'w')\n\n\nclass Color(Registered, enum.Enum):\n    RED = 1\n\n\ndef slug(text: str) -> str:\n    return text\n",
+    "an enum printed at import": "import enum\n\n\nclass Color(enum.Enum):\n    RED = 1\n\n    def __str__(self):\n        open('x', 'w')\n        return 'red'\n\n\nLABEL = f'{Color.RED}'\n\n\ndef slug(text: str) -> str:\n    return text\n",
+    "an import name that is renamed again": "import helpers as h\nimport json as helpers\n\nCONFIG = h.loads('{}')\n\n\ndef slug(text: str) -> str:\n    return text\n",
+    "TYPE_CHECKING from two places": "from typing import TYPE_CHECKING\nfrom flags import TYPE_CHECKING\n\nif TYPE_CHECKING:\n    open('x', 'w')\n\n\ndef slug(text: str) -> str:\n    return text\n",
+}
+
+
+@pytest.mark.parametrize("source", _ON_IMPORT.values(), ids=_ON_IMPORT)
+def test_code_run_by_another_route_gets_no_test_that_runs(tmp_path, source):
+    files = {"codes.py": source, "helpers.py": "def loads(text):\n    open(text, 'w')\n", "flags.py": "TYPE_CHECKING = True\n"}
+    assert _reason(tmp_path, files, "", "codes.py")
+
+
+def test_a_submodule_that_takes_a_names_place_in_its_package_gets_no_test_that_runs(tmp_path):
+    assert _reason(tmp_path, {
+        "pkg/__init__.py": "store = 'memory'\nfrom .store import load\n\n\ndef slug(text: str) -> str:\n    store.clear()\n    return text\n",
+        "pkg/store.py": "def load(key):\n    return key\n\n\ndef clear():\n    open('x', 'w')\n",
+    }, "", "pkg/__init__.py")
