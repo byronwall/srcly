@@ -54,6 +54,49 @@ With a base (`--base`, or the one `--changed` finds for the branch), srcly plans
 
 The report counts the killed mutants and groups the survivors by statement, leads first ([ranking](#kill-strength-low-signal-survivors-and-ranking)). It prints the first 15 statements in full, then one line for each other statement, so every statement with a survivor is named. A mutant you wrote, or replayed, has its own line when it is killed, with the tests that failed. Weak kills, timeouts and runs that are not a kill have one line per reason. `--format json` and `--receipt` hold every mutant.
 
+## Does a survivor change anything? (`--probe`)
+
+```bash
+cd server && srcly mutate --in app/services/cart.py --probe 'uv run python probe.py' -- uv run pytest -q
+srcly mutate --resume --probe 'uv run python probe.py' --probe-limit 50      # the newest run's results, now with a probe
+```
+
+A survivor says that no test noticed a change. It does not say that the change matters. `--probe` takes a command of yours that runs the code on many inputs and prints what comes out, in a fixed order:
+
+```python
+from shop import price
+
+for total in (1, 99, 100, 101, 500):
+    for member in (False, True):
+        print(total, member, price(total, member))
+```
+
+srcly runs it on clean code and then once for each survivor, and compares standard output, byte for byte, and the exit code. The report lists the proven survivors first, each with the first line that differs:
+
+```text
+Probe (uv run python probe.py): of 9 survivors, 5 proven to change the output, 2 with the same output (still leads), 2 not reached by the probe. 21 runs in 0.9 s.
+```
+
+| Verdict | Rule |
+| --- | --- |
+| proven | The output or the exit code differs, twice the same way, and the clean probe still prints the clean output afterwards. The change does something: a test can catch it. |
+| crashed | The probe died from a signal or an exception that nobody caught, twice. |
+| same | The output and the exit code are the same. It is still a lead: the probe may not try the input that shows the change. srcly never says that a change is equivalent. When only standard error differs, the report says so. |
+| not reached | The clean probe never runs the line, never enters the guard's body, or never loads the file, so the mutant did not run. Give the probe an input that gets there. |
+| timeout | It ran past ten times the clean probe (5 seconds at least), and again when it ran alone. |
+| unstable | Two runs with the change disagree, or the clean probe no longer printed the clean output after it. It proves nothing. |
+| not probed | `--probe-limit`, `--probe-only`, the time budget or an interrupt left it out. The report says which. |
+
+- **The probe proves itself first.** Before any test runs, the clean probe runs twice. srcly stops when it fails, prints nothing, or prints two different things (a time, a random value, the order of a set). Each copy of the checkout also runs it clean before its first survivor, after every ten, and after its last. When that output changes, every verdict since the last good clean run is taken back.
+- **The command** starts as your tests do: `uv run python probe.py` beside `uv run pytest`. It runs with no shell, from the copy's version of the current folder, in a fresh process each time, several at once (`--jobs`). Put pipes and redirects in a script. The probe imports the changed code from the copy. A script that Git ignores is not in the copy, so srcly copies the files that the command names there, and the report says so. A file that the script itself opens is not copied when Git ignores it. A script outside the repository runs from where it is.
+- **It runs for real.** srcly changes the code under your probe, so give it no side effect outside the checkout: no database, no network write, no e-mail.
+- **Which survivors.** `--probe-limit N` probes the N most useful ones: leads before low-signal ones, and one survivor of each statement before the second of any. `--probe-only <id> ...` names them. Survivors that the probe never reaches do not count for the limit.
+- **After [`--no-confirm`](#leave-the-cold-runs-out---no-confirm)** srcly probes the unconfirmed mutants too. One that is proven changes the output, but it stays under "Passed in memory, not confirmed": a full run of the tests may still catch it.
+- **Which lines the probe runs.** For Python, srcly notes the lines that the clean probe runs, in child Python processes too. When the probe starts another program, those lines are not certain, so srcly calls none unreached. Then, and for other languages, a throw at the function's first line decides: when the probe prints the same with it, the function's survivors are "not reached". A mutant you wrote always runs.
+- **Its results** are on each survivor's row in the receipt (`probe`: `verdict`, `why`, `diff`, `stderr`, `secs`), with the run's own `probe` (`command`, `counts`, `reach`, `copied`, `runs`, `secs`, `notes`), and in `probes.jsonl` in the run's record. A resumed run never reuses them, because a probe can read anything. `--resume` with a new probe script keeps every recorded test result.
+
+How it can still mislead: a proven difference can be trivial (a word in a message, the last digit of a float), so read the line that the report shows. A probe that prints too little proves nothing about what it does not print.
+
 ## Which of my edits does no test notice? (`--undo`)
 
 ```bash

@@ -37,7 +37,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Iterator
 
-from app.services.mutate import caller, callers, confirm, copies, holdout, lifecycle, progress, reaper, resume
+from app.services.mutate import caller, callers, confirm, copies, holdout, lifecycle, probe, progress, reaper, resume
 from app.services.mutate import mutants as gen
 from app.services.mutate import runners
 from app.services.mutate import whole as whole_files
@@ -496,7 +496,8 @@ def run(at: str | list[str] | None, cmd: list[str], *, tests: list[str] | None =
         max_functions: int | None = None, undo: str | bool | None = None, budget: float | None = None,
         whole_function: bool = False, carry_on: str | None = None, within: list[str] | None = None,
         hold_out: float | None = None, held_out: str | None = None, no_confirm: bool = False,
-        confirm_run: str | None = None, top: int | None = None, ids: list[str] | None = None, needs_cold: bool = False) -> int:
+        confirm_run: str | None = None, top: int | None = None, ids: list[str] | None = None, needs_cold: bool = False,
+        probing: probe.Probe | None = None) -> int:
     """
     One run: ``--at``'s own mutants, the caller-written ``--patch`` and ``--replace`` mutants, or both, on one file;
     or ``--replay`` one recorded mutant; or one session for several functions: every function a diff changed
@@ -508,6 +509,7 @@ def run(at: str | list[str] | None, cmd: list[str], *, tests: list[str] | None =
     ``hold_out`` sets a percent of the mutants aside, and ``held_out`` runs the ones a recorded run set aside (``holdout.py``).
     ``no_confirm`` leaves the cold runs of the mutants out, and ``confirm_run`` gives a recorded run's its
     cold runs: all of them, the first ``top``, those in ``ids`` or only the ``needs_cold`` ones (``confirm.py``).
+    ``probing`` runs a command of the caller's on each survivor (``probe.py``).
     """
     here = Path.cwd().resolve()
     asked = {"at": at, "cmd": cmd, "tests": tests, "cold": cold, "timeout": timeout, "limit": limit, "patches": patches,
@@ -524,6 +526,9 @@ def run(at: str | list[str] | None, cmd: list[str], *, tests: list[str] | None =
     try:
         with lifecycle.Lifecycle(result, receipt) as life:
             old = None
+            life.probe = probing
+            if probing and (undo or list_only):
+                raise SystemExit("srcly mutate: --probe runs on survivors; give no --undo or --list with it")
             chosen = None
             if (top or ids or needs_cold) and not confirm_run:
                 raise SystemExit("srcly mutate: --top, --id and --needs-cold choose the mutants of --confirm")
@@ -562,6 +567,8 @@ def run(at: str | list[str] | None, cmd: list[str], *, tests: list[str] | None =
             if hold.percent is not None and (undo or replay):
                 raise SystemExit("srcly mutate: --hold-out sets srcly's own mutants aside; give no --undo or --replay with it")
             wrote = [*(old.asked.get("receipts", []) if old else []), *([receipt] if receipt else [])]
+            if old and probing:
+                wrote += probing.new_since(old)
             done = life.progress = progress.Progress(None if replay else {"cwd": str(here), "asked": asked, "receipts": wrote}
                                                      | ({k: old.asked.get(k) for k in ("order", "finished")} if chosen else {}),
                                                      None if undo else budget, life.started, old, hold, no_confirm)
@@ -2613,6 +2620,8 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
         flush(limit, run_tests)
         return got
 
+    if life.probe:
+        life.probe.check(slot, targets, top, cwd)  # first: a probe that proves nothing stops the run before an hour of tests
     tried: list[dict] = []
     control = None
     for cand in cands:
@@ -2727,8 +2736,14 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
         return _finish(result, fmt, na=_control_na(t.plan, tried))
     result["tried"] = tried
     life.progress.ready([os.path.relpath(cwd / x, top) for x in result["tests"]], env, kind, result.get("left_out", []))
+
+    def probed(code: int) -> int:
+        if life.probe:
+            life.probe.run(targets, slot, slots, jobs, life.progress, result)
+        return code
+
     if many:
-        return _run_many_in_session(targets, result, fmt, jobs, one_by_one, some, judge, life.progress, leftovers)
+        return probed(_run_many_in_session(targets, result, fmt, jobs, one_by_one, some, judge, life.progress, leftovers))
     t = targets[0]
     ms, row, controls = t.ms, t.row, t.controls
     result["control"] = control
@@ -2767,7 +2782,7 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
             rows.append(next(done))
     result["rows"] = rows
     judge(t, rows)
-    return _finish(result, fmt)
+    return probed(_finish(result, fmt))
 
 
 def _worth_copies(n: int, jobs: int, each: float, copy_s: float) -> bool:
@@ -3164,6 +3179,7 @@ def _outcomes(fns: list[dict], res: dict) -> list[str]:
             elif r.get("claimed"):
                 why += " (claimed: a test the change touched checked it)"
             out.append(_lead(f["file"], r) + why)
+    out += probe.lines(res)
     low = {"survived": c["survived"] - res.get("leads", c["survived"]),
            confirm.UNCONFIRMED: c[confirm.UNCONFIRMED] - res.get("confirmation", {}).get("unconfirmed_leads", 0)}
     for outcome, noun, title in (
@@ -3230,6 +3246,7 @@ def _by_statement(rows: list[tuple[dict, dict]], noun: str) -> list:
                 marks.append("no test runs it")
             if r.get("tags"):
                 marks.append(f"low signal: {', '.join(r['tags'])}")
+            marks += probe.mark(r)
             out.append(f"  {_edit(r)}" + (f" ({'; '.join(marks)})" if marks else ""))
     return out
 

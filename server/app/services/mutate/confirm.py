@@ -53,9 +53,14 @@ def _rows(result: dict) -> list[tuple[str, dict]]:
 
 
 def by_statement(rows: list[tuple[dict, dict]]) -> dict[tuple, list[tuple[dict, dict]]]:
-    """(function, row) pairs grouped by (file, statement) as the report lists them: the statement of the best lead first."""
+    """
+    (function, row) pairs grouped by (file, statement) as the report lists them: the statement of the best lead first,
+    and among leads what a probe proved.
+    """
+    from app.services.mutate import probe  # it imports this module through ``progress``
+
     groups: dict[tuple, list[tuple[dict, dict]]] = {}
-    for _, (f, r) in sorted(enumerate(rows), key=lambda x: (not x[1][1].get("lead", True), x[1][1].get("rank", 0), x[0])):
+    for _, (f, r) in sorted(enumerate(rows), key=lambda x: (not x[1][1].get("lead", True), probe.order(x[1][1]), x[1][1].get("rank", 0), x[0])):
         groups.setdefault((f["file"], r.get("statement") or r["line"]), []).append((f, r))
     return groups
 
