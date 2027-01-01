@@ -14,5 +14,6 @@ Research records: audits, pilots, and design studies. They hold evidence and rea
 | [metric-pilot-2026-10/](metric-pilot-2026-10/README.md) | Metric pilot that tuned the default thresholds |
 | [metrics-2026-10-15/](metrics-2026-10-15/README.md) | Better information from srcly metrics |
 | [on-demand-evidence.md](on-demand-evidence.md) | On-demand evidence collection |
+| [mutate-speed-2027-01.md](mutate-speed-2027-01.md) | Faster `srcly mutate` runs: what can be skipped or shared with the same verdicts, and the build order |
 | [python-dataflow-audit-2026-10/](python-dataflow-audit-2026-10/README.md) | Python data-flow usability audit |
 | [tsx-dataflow-audit-2026-10/](tsx-dataflow-audit-2026-10/README.md) | TSX data-flow usability audit on visual-notes |
