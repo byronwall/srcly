@@ -102,3 +102,34 @@ def test_a_change_that_cannot_matter_to_a_table_is_left_out(tmp_path):
         """
     assert made(tmp_path, "swap-chars", source) == []
     assert made(tmp_path, "swap-entry", source) == ["return [10, 0, 0xa][k]"]
+
+
+def test_an_argument_that_is_needed_becomes_none(tmp_path):
+    assert made(tmp_path, "none-arg", """
+        def price(item, shop, sale=False):
+            return shop[item]
+
+
+        def f(item, shop, rows):
+            return price(item, shop, True), str(item), len(rows), price(item, 3)
+        """) == ["return price(item, None, True), str(item), len(rows), price(item, 3)",
+                 "return price(item, shop, True), str(None), len(rows), price(item, 3)"]
+
+
+def test_an_argument_nobody_reads_never_becomes_none(tmp_path):
+    assert made(tmp_path, "none-arg", """
+        def price(item, shop):
+            return item
+
+
+        class Cart:
+            def add(self, item, note):
+                return item
+
+            def drop(self, item):
+                return item
+
+
+        def f(self, item, shop):
+            return price(item, shop), self.add(item, shop), self.drop(item)
+        """) == ["return price(item, shop), self.add(item, shop), self.drop(None)"]

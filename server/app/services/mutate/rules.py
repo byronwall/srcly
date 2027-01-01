@@ -7,6 +7,7 @@ They run after the operators in ``mutants``, which keep the IDs and the order th
 from __future__ import annotations
 
 import ast
+import functools
 from pathlib import Path
 from typing import Callable, Iterator
 
@@ -71,7 +72,20 @@ def add_rules(fn, root, path: Path, add: Add) -> None:
 
     nodes = list(own(fn))
     tables(fn, root, nodes, add)
+    nones(root, path, nodes, add)
     rules_flow.add_rules(fn, nodes, add)
+
+
+def _parameters(fn) -> list:
+    params = fn.child_by_field_name("parameters")
+    return params.named_children if params is not None else []
+
+
+def _parameter_name(p) -> str:
+    if p.type == "identifier":
+        return text(p)
+    ident = p.child_by_field_name("name") or next((c for c in p.named_children if c.type == "identifier"), None)
+    return text(ident) if ident is not None else ""
 
 
 # --- data in tables and strings
@@ -227,3 +241,110 @@ def _swap_chars(s, add: Add) -> None:
         new = body[:i] + body[i + 1] + body[i] + body[i + 2 :]
         if new != body:
             add("swap-chars", c[0], c[1], new, line(s))
+
+
+# --- None for an argument that is needed
+
+
+def _module_file(path: Path, module: str) -> Path | None:
+    """The file of ``from <module> import ...``, in this file's package or under a folder above it."""
+    dots = len(module) - len(module.lstrip("."))
+    parts = [p for p in module.strip(".").split(".") if p]
+    bases = [path.parents[dots - 1]] if dots else list(path.parents)[:6]
+    for base in bases:
+        for f in (base.joinpath(*parts).with_suffix(".py") if parts else base / "__init__.py", base.joinpath(*parts, "__init__.py")):
+            if f.is_file():
+                return f
+    return None
+
+
+def _imported(root, path: Path, name: str, find: Callable) -> list:
+    """``find(root, name)`` in the project's file that ``name`` is imported from."""
+    for top in root.named_children:
+        if top.type != "import_from_statement":
+            continue
+        for k in top.children_by_field_name("name"):
+            asked = k.child_by_field_name("alias") or k
+            if text(asked) != name:
+                continue
+            f = _module_file(path, text(top.child_by_field_name("module_name")))
+            if f is None:
+                return []
+            other = gen._parse(f, f.read_bytes(), "python")
+            return find(getattr(other, "root_node", other), text(k.child_by_field_name("name") or k))
+    return []
+
+
+def _functions(root, name: str) -> list:
+    return [d for d in _defs(root).get(name, []) if gen._owner(d) is None and not _is_method(d)]
+
+
+@functools.lru_cache(maxsize=1)
+def _defs(root) -> dict[str, list]:
+    """Once per file: a whole-file run plans every function of it."""
+    return gen._defs(root, True)
+
+
+def _defaults(f, method: bool) -> list[str | None]:
+    """Each positional parameter's default; None for a parameter that is needed."""
+    out: list[str | None] = []
+    params = f.child_by_field_name("parameters")
+    for p in (params.named_children if params is not None else []):
+        if p.type in ("comment", "positional_separator"):
+            continue
+        if p.type in ("keyword_separator", "list_splat_pattern", "dictionary_splat_pattern") or (
+                p.type == "typed_parameter" and p.named_children and p.named_children[0].type.endswith("splat_pattern")):
+            break
+        value = p.child_by_field_name("value") if p.type in ("default_parameter", "typed_default_parameter") else None
+        out.append(text(value) if value is not None else None)
+    return out[1:] if method else out
+
+
+def nones(root, path: Path, nodes, add: Add) -> None:
+    """``f(a, b)`` → ``f(a, None)``, the last argument that ``f`` needs, for a function of this project and for
+    ``str``: a test that runs the call and never looks at what it was given does not notice."""
+    for n in nodes:
+        args = n.child_by_field_name("arguments") if n.type == "call" else None
+        if args is None or args.type != "argument_list":
+            continue
+        kids = [c for c in args.named_children if c.type != "comment"]
+        if not kids or any(c.type in ("list_splat", "dictionary_splat") for c in kids):
+            continue
+        receiver, name = gen._callee_parts(n)
+        if receiver == "" and name == "str":
+            needed = 1
+        else:
+            found = _called(root, path, receiver, name)
+            if len(found) != 1:
+                continue
+            needed = sum(d is None for d in _defaults(found[0], bool(receiver)))
+            if needed and not _reads(found[0], needed - (not receiver)):
+                continue
+        given = [c for c in kids if c.type != "keyword_argument"]
+        if len(given) < needed:
+            continue  # by keyword, which drop-kwarg covers
+        given = given[:needed]
+        if given and given[-1].type in ("identifier", "attribute", "subscript", "call", "binary_operator", "conditional_expression", "list", "dictionary"):
+            add("none-arg", given[-1].start_byte, given[-1].end_byte, "None", line(given[-1]))
+
+
+def _reads(f, at: int) -> bool:
+    """Whether ``f`` reads its parameter ``at``, ``self`` counted."""
+    params = [p for p in _parameters(f) if p.type not in ("comment", "positional_separator")]
+    name = _parameter_name(params[at])
+    return any(n.type == "identifier" and text(n) == name for n in _walk(f.child_by_field_name("body")))
+
+
+def _called(root, path: Path, receiver: str, name: str) -> list:
+    """The functions of this file, or of a file it imports from, that a call may mean."""
+    if receiver not in ("", "self", "cls"):
+        return []
+    found = [f for f in _defs(root).get(name, []) if bool(receiver) == _is_method(f)]
+    return found or ([] if receiver else _imported(root, path, name, _functions))
+
+
+def _is_method(f) -> bool:
+    p = f.parent
+    while p is not None and p.type in ("block", "decorated_definition"):
+        p = p.parent
+    return p is not None and p.type == "class_definition"
