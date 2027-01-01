@@ -17,6 +17,7 @@ What keeps a verdict honest:
 - A difference counts only when a second run of the same mutant prints it again, and when the clean probe still prints the
   clean output afterwards (every ``EVERY`` mutants, and after the last one of each copy). Else every verdict since the last
   good clean run is withdrawn: a mutant left something behind, or the output varies.
+- It is tried on a few changes that the tests catch (``selfcheck.py``): one that notices none of them proves nothing.
 - ``probe_reach/sitecustomize.py`` notes which lines a clean probe runs. A survivor on a line it never ran is **not
   reached** and does not run: up to that line both runs are the same. Where no such map can be had (another language, a
   child program srcly cannot watch), a throw at the function's first line tells whether the probe notices the function.
@@ -28,6 +29,7 @@ the receipt and in the run's ``probes.jsonl``. They are never reused: a probe ca
 from __future__ import annotations
 
 import collections
+import itertools
 import json
 import os
 import re
@@ -42,7 +44,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from app.services.mutate import mutants as gen
-from app.services.mutate import progress, runners
+from app.services.mutate import progress, runners, selfcheck
 from app.services.mutate.reaper import clear
 
 PROBED = ("survived", "unconfirmed")  # the outcomes of a mutant that no test is known to catch
@@ -88,6 +90,7 @@ class Probe:
         self.reached: dict[str, set[int]] | None = None  # mutated file -> the lines the clean probe ran; None: unknown
         self.elsewhere: dict[str, str] = {}  # mutated file -> another copy of it that the probe loaded
         self.notes: list[str] = []
+        self.self_check: dict | None = None  # whether it notices changes the tests catch (selfcheck.py)
         self._ready: set[Path] = set()
         self._dirty: set[Path] = set()  # copies in which the clean probe prints something else now
         self._live: set[subprocess.Popen] = set()
@@ -256,6 +259,12 @@ class Probe:
             return f"the probe never enters the guard on line {m.line}"
         return f"the probe does not run line {m.line}"
 
+    def _unseen(self, t, m, r: dict) -> str:
+        """Why a change that the tests catch is no check of the probe. One the caller wrote has to be on a line it runs too."""
+        if hasattr(m, "stmt") or self.reached is None:
+            return self._unreached(t, m)
+        return "" if {r["line"], r.get("statement")} & self.reached.get(t.rel_top, set()) else f"the probe does not run line {r['line']}"
+
     # --- the survivors --------------------------------------------------------------------------------------------
 
     def run(self, targets, slot, slots, jobs: int, prog, result: dict) -> None:
@@ -280,7 +289,7 @@ class Probe:
                 _set(i, "not-probed", prog.why)
             todo = []
         if todo:
-            self._survivors(todo, slot, slots, jobs, prog)
+            self._survivors(todo, targets, slot, slots, jobs, prog)
         rows = [r for i in items for r in i.rows]
         counts = collections.Counter(i.rows[0]["probe"]["verdict"] for i in items)
         unconfirmed = sum(1 for i in items if i.rows[0]["outcome"] != "survived")
@@ -288,6 +297,7 @@ class Probe:
             "command": self.text, "clean_s": round(self.clean.secs, 2), "copied": self.copied, "runs": self.runs,
             "secs": round(time.perf_counter() - t0, 2), "survivors": len(items), "counts": dict(counts),
             "reach": "lines" if self.reached is not None else "unknown", "notes": self.notes,
+            **({"self_check": self.self_check} if self.self_check else {}),
             **({"unconfirmed": unconfirmed} if unconfirmed else {})}
         self._keep(prog, rows)
 
@@ -310,21 +320,28 @@ class Probe:
             turn[id(i)], nth[at] = nth[at], nth[at] + 1
         return sorted(items, key=lambda i: (not i.rows[0].get("lead", True), turn[id(i)]))
 
-    def _survivors(self, todo: list[_Item], slot, slots, jobs: int, prog) -> None:
+    def _survivors(self, todo: list[_Item], targets, slot, slots, jobs: int, prog) -> None:
         # A copy costs a second or two: no more of them than the work pays for.
         width = min(jobs, len(todo), max(len(slots), int(len(todo) * self.clean.secs / 2) + 1))
         use = [slot(i) for i in range(width)]
+        checks: list[_Item] = []
         try:
             use = self._side_by_side(use, slot, slots)
             if self.reached is None:
                 todo = self._functions(todo, use, prog)
-            late = self._spread(todo, use, prog)
+            if todo:
+                checks = [_Item(t, m, [t.row(m)]) for t, m in selfcheck.pick(targets, self._unseen, todo)]
+            # In turns, so an early stop leaves some of both.
+            mixed = [i for pair in itertools.zip_longest(todo, checks) for i in pair if i is not None]
+            late = self._spread(mixed, use, prog)
             # Alone now: a slow machine is not a mutant that hangs.
             self._spread(late, use[:1], prog, alone=True)
         except (KeyboardInterrupt, SystemExit) as e:
             if not progress.interrupt(e):
                 raise
             prog.stopped = e  # raised again once the report is out
+        if checks or todo:
+            self.self_check = selfcheck.result(checks, self.reached is not None)
         for i in todo:
             if "probe" not in i.rows[0]:
                 _set(i, "not-probed", prog.why or self._ended or "every copy changed what the clean probe prints")
@@ -621,6 +638,7 @@ def lines(res: dict) -> list[str]:
                         + [f"{open_} unconfirmed mutant{'' if open_ == 1 else 's'}"] * bool(open_))
     out = ["", f"Probe ({p['command']}): of {what}, "
                + ", ".join(f"{c[k]} {text}" for k, text in SAID if c.get(k)) + f". {p['runs']} runs in {_secs(p['secs'])}."]
+    out += selfcheck.line(p.get("self_check"))
     if c.get("same"):
         out.append("The same output is not proof that a change is harmless: the probe may not try the input that shows it.")
     if open_:

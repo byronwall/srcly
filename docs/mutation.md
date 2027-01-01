@@ -74,7 +74,8 @@ for total in (1, 99, 100, 101, 500):
 srcly runs it on clean code and then once for each survivor, and compares standard output, byte for byte, and the exit code. The report lists the proven survivors first, each with the first line that differs:
 
 ```text
-Probe (uv run python probe.py): of 9 survivors, 5 proven to change the output, 2 with the same output (still leads), 2 not reached by the probe. 21 runs in 0.9 s.
+Probe (uv run python probe.py): of 9 survivors, 5 proven to change the output, 2 with the same output (still leads), 2 not reached by the probe. 35 runs in 1.4 s.
+Self-check: the probe noticed 6 of 8 changes that the tests catch, each on a line it runs.
 ```
 
 | Verdict | Rule |
@@ -88,6 +89,7 @@ Probe (uv run python probe.py): of 9 survivors, 5 proven to change the output, 2
 | not probed | `--probe-limit`, `--probe-only`, the time budget or an interrupt left it out. The report says which. |
 
 - **The probe proves itself first.** Before any test runs, the clean probe runs twice. srcly stops when it fails, prints nothing, or prints two different things (a time, a random value, the order of a set). Each copy of the checkout also runs it clean before its first survivor, after every ten, and after its last. When that output changes, every verdict since the last good clean run is taken back.
+- **It is tried on changes that the tests catch.** srcly runs the probe on up to eight mutants that the tests kill, each on a line the probe runs and, on pytest, caught by a test's own assertion. They come from the survivors' functions first, and their IDs decide the rest, so the choice is stable. "The probe noticed 5 of 8" says how far to trust the same output. When it notices none, the report warns that the probe cannot tell good code from bad. When there is no such mutant, it says that the self-check was not done. The receipt has them in `probe.self_check`.
 - **The command** starts as your tests do: `uv run python probe.py` beside `uv run pytest`. It runs with no shell, from the copy's version of the current folder, in a fresh process each time, several at once (`--jobs`). Put pipes and redirects in a script. The probe imports the changed code from the copy. A script that Git ignores is not in the copy, so srcly copies the files that the command names there, and the report says so. A file that the script itself opens is not copied when Git ignores it. A script outside the repository runs from where it is.
 - **It runs for real.** srcly changes the code under your probe, so give it no side effect outside the checkout: no database, no network write, no e-mail.
 - **Which survivors.** `--probe-limit N` probes the N most useful ones: leads before low-signal ones, and one survivor of each statement before the second of any. `--probe-only <id> ...` names them. Survivors that the probe never reaches do not count for the limit.
