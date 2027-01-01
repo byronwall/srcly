@@ -1020,6 +1020,20 @@
     "takes_value": true
    },
    {
+    "name": "--hold-out",
+    "help": "Set this percent of the mutants aside: they do not run, and the report gives only their number. The sample follows from the mutants' IDs, so it stays the same. Write tests from the report, then see with --held-out whether they catch what they were not written for.",
+    "positional": false,
+    "required": false,
+    "takes_value": true
+   },
+   {
+    "name": "--held-out",
+    "help": "Run only the mutants that a run with --hold-out set aside, by its ID (without one: this checkout's newest such run), with its functions and command. Name new test files with --tests when that run did.",
+    "positional": false,
+    "required": false,
+    "takes_value": true
+   },
+   {
     "name": "--receipt",
     "help": "Also write the JSON receipt (every field --format json prints) to FILE.",
     "positional": false,

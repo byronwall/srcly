@@ -28,7 +28,7 @@ import time
 from pathlib import Path
 from typing import Callable
 
-from app.services.mutate import caller, inputs
+from app.services.mutate import caller, holdout, inputs
 
 KEEP = 50  # run records; a mutant's own --replay record is not one of them
 PART_SECS = 20.0  # what one part of the mutants should take: what an interrupt can lose, and a budget overrun
@@ -55,8 +55,9 @@ def newest() -> list[Path]:
 class Progress:
     """One run's finished rows and its time budget. ``asked`` is None for a run that keeps no record (``--replay``)."""
 
-    def __init__(self, asked: dict | None, budget: float | None = None, started: float | None = None, old=None):
+    def __init__(self, asked: dict | None, budget: float | None = None, started: float | None = None, old=None, hold=None):
         self.asked, self.budget = asked, budget
+        self.hold = hold or holdout.Holdout()
         self.old = old  # the record a resumed run carries on (resume.Old)
         self.started = started or time.time()
         self.id = old.folder.name if old else (
@@ -205,7 +206,8 @@ class Progress:
         (self.folder / f"state-{self.session}.json").write_text(json.dumps(self.state))
 
     def _about(self, **more) -> None:
-        text = json.dumps({"id": self.id, "started": self.started, "top": str(self.top), **self.asked, **more}, indent=1)
+        text = json.dumps({"id": self.id, "started": self.started, "top": str(self.top), "held": sorted(self.hold.ids),
+                           **self.asked, **more}, indent=1)
         (self.folder / "run.json").write_text(text)
 
     def close(self) -> None:
@@ -223,6 +225,7 @@ class Progress:
     def end(self, result: dict) -> None:
         """The receipt's fields: the run's ID, and what did not run."""
         self.close()
+        self.hold.end(result)
         if self.old is not None and self.state:
             result["resumed"] = {"run": self.id, **self.old.counts}
         if self._file is not None or (self.old is not None and self.state):

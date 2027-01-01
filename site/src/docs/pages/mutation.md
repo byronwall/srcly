@@ -111,6 +111,8 @@ uvx srcly mutate --replay mcbb7069ef12 --tests tests/test_cart.py
 
 `--replay` uses the recorded folder and command. The survivor is closed when the outcome is killed.
 
+To see whether your new tests are good or only fit the list, start with `--hold-out 20`: srcly sets a fifth of the mutants aside and tells you only how many. When the listed survivors are closed, `uvx srcly mutate --held-out` runs the others.
+
 ## Write your own mutant
 
 Use this when you review a change and want to know whether a test would catch one exact mistake:

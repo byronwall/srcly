@@ -51,29 +51,32 @@ class Old:
         return {**{k: v for k, v in row.items() if k not in EXTRA}, **plan, "reused": True}
 
 
-def load(name: str, here: Path) -> Old:
-    """The record of run ``name`` (``last``: the newest one of this checkout)."""
+def load(name: str, here: Path, held: bool = False) -> Old:
+    """The record of run ``name`` (``last``: the newest one of this checkout; with ``held``, that set mutants aside)."""
     from app.services.mutate import progress
     from app.services.mutate.command import git_top
     from app.services.mutate.lifecycle import _alive
 
+    flag = "--held-out" if held else "--resume"
     runs = progress.runs_dir()
     if name == "last":
         top = str(git_top(here))
-        ours = [d for d in progress.newest() if _json(d / "run.json").get("top") == top]
+        ours = [d for d in progress.newest() if (r := _json(d / "run.json")).get("top") == top and (r.get("held") or not held)]
         if not ours:
-            raise SystemExit(f"srcly mutate: --resume: no run of this checkout in {runs}")
+            raise SystemExit(f"srcly mutate: {flag}: no run of this checkout {'with --hold-out ' if held else ''}in {runs}")
         folder = ours[0]
     else:
         folder = runs / name
         if not re.fullmatch(r"r\d{8}-\d{6}-[0-9a-f]{4}", name) or not (folder / "run.json").is_file():
-            raise SystemExit(f"srcly mutate: --resume {name}: no record of that run in {runs} (a run prints its ID when it does "
+            raise SystemExit(f"srcly mutate: {flag} {name}: no record of that run in {runs} (a run prints its ID when it does "
                              f"not finish; the newest {progress.KEEP} are kept)")
     asked = _json(folder / "run.json")
+    if held and not asked.get("held"):
+        raise SystemExit(f"srcly mutate: --held-out {folder.name}: that run set no mutant aside (--hold-out)")
     if (pid := asked.get("pid")) and pid != os.getpid() and _alive(pid):
-        raise SystemExit(f"srcly mutate: --resume {folder.name}: that run is still running (process {pid})")
+        raise SystemExit(f"srcly mutate: {flag} {folder.name}: that run is still running (process {pid})")
     if not Path(asked["cwd"]).is_dir():
-        raise SystemExit(f"srcly mutate: --resume {folder.name}: the folder it ran from is gone: {asked['cwd']}")
+        raise SystemExit(f"srcly mutate: {flag} {folder.name}: the folder it ran from is gone: {asked['cwd']}")
     rows: dict[tuple[str, str], dict] = {}
     for line in (folder / progress.ROWS).read_bytes().splitlines() if (folder / progress.ROWS).exists() else []:
         try:

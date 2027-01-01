@@ -38,7 +38,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Iterator
 
-from app.services.mutate import caller, callers, lifecycle, progress, resume
+from app.services.mutate import caller, callers, holdout, lifecycle, progress, resume
 from app.services.mutate import mutants as gen
 from app.services.mutate import runners
 from app.services.mutate import whole as whole_files
@@ -482,7 +482,8 @@ def run(at: str | list[str] | None, cmd: list[str], *, tests: list[str] | None =
         patches: list[str] | None = None, replaces: list[str] | None = None, replay: str | None = None,
         receipt: str | None = None, jobs: int | None = None, changed: bool = False, base: str | None = None,
         max_functions: int | None = None, undo: str | bool | None = None, budget: float | None = None,
-        whole_function: bool = False, carry_on: str | None = None, within: list[str] | None = None) -> int:
+        whole_function: bool = False, carry_on: str | None = None, within: list[str] | None = None,
+        hold_out: float | None = None, held_out: str | None = None) -> int:
     """
     One run: ``--at``'s own mutants, the caller-written ``--patch`` and ``--replace`` mutants, or both, on one file;
     or ``--replay`` one recorded mutant; or one session for several functions: every function a diff changed
@@ -491,11 +492,12 @@ def run(at: str | list[str] | None, cmd: list[str], *, tests: list[str] | None =
     base, only srcly's own mutants of statements the change touches run, unless ``whole_function``. ``undo``
     puts the edits of a change back instead (``undo.py``): True for the uncommitted change or ``base``'s, else a commit.
     ``carry_on`` is a recorded run to go on with (``--resume``): what to mutate, the command and the tests are its own.
+    ``hold_out`` sets a percent of the mutants aside, and ``held_out`` runs the ones a recorded run set aside (``holdout.py``).
     """
     here = Path.cwd().resolve()
     asked = {"at": at, "cmd": cmd, "tests": tests, "cold": cold, "timeout": timeout, "limit": limit, "patches": patches,
              "replaces": replaces, "changed": changed, "base": base, "max_functions": max_functions, "whole": whole_function,
-             "within": within}
+             "within": within, "hold_out": hold_out, "held": None}
     # Paths the caller gave are the caller's, also when --replay runs from the recorded folder.
     if receipt:
         receipt = str(here / receipt)
@@ -507,20 +509,30 @@ def run(at: str | list[str] | None, cmd: list[str], *, tests: list[str] | None =
     try:
         with lifecycle.Lifecycle(result, receipt) as life:
             old = None
-            if carry_on:
-                if list_only or replay or undo or any(v for k, v in asked.items() if k != "timeout"):
-                    raise SystemExit("srcly mutate: --resume goes on with a recorded run as it was asked; give only --budget, "
-                                     "--jobs, --timeout, --format or --receipt with it")
-                old = resume.load(carry_on, here)
-                asked = {**asked, **old.asked["asked"], **({"timeout": timeout} if timeout is not None else {})}
+            if carry_on or held_out:
+                may = ("timeout", "tests") if held_out else ("timeout",)
+                if list_only or replay or undo or (carry_on and held_out) or any(v for k, v in asked.items() if k not in may):
+                    raise SystemExit(f"srcly mutate: {'--held-out' if held_out else '--resume'} goes on with a recorded run as it was "
+                                     f"asked; give only --budget, --jobs, --timeout, {'--tests, ' if held_out else ''}--format or "
+                                     "--receipt with it")
+                old = resume.load(carry_on or held_out, here, held=bool(held_out))
+                given = {"timeout": timeout} if timeout is not None else {}
+                if tests:
+                    given["tests"] = [str(here / t) for t in tests]
+                asked = {**asked, **old.asked["asked"], **given}
                 here = Path(old.asked["cwd"])
                 os.chdir(here)
+                if held_out:
+                    asked, old = {**asked, "hold_out": None, "held": old.asked["held"]}, None  # a run of its own
+            hold = holdout.Holdout(asked["hold_out"], asked["held"])
+            if hold.percent is not None and (undo or replay):
+                raise SystemExit("srcly mutate: --hold-out sets srcly's own mutants aside; give no --undo or --replay with it")
             wrote = [*(old.asked.get("receipts", []) if old else []), *([receipt] if receipt else [])]
             done = life.progress = progress.Progress(None if replay else {"cwd": str(here), "asked": asked, "receipts": wrote},
-                                                     None if undo else budget, life.started, old)
+                                                     None if undo else budget, life.started, old, hold)
             try:
                 code = _start(life, result, here, fmt=fmt, list_only=list_only, replay=replay, jobs=jobs, undo=undo,
-                              budget=budget, **asked)
+                              budget=budget, **{k: v for k, v in asked.items() if k not in ("hold_out", "held")})
             finally:
                 done.end(result)
             life.to("report")
@@ -937,6 +949,10 @@ def _run(result: dict, at, cmd, tests, cold, timeout, limit, fmt, list_only, pat
             notes.append(f"the file changed since {record['id']} ran: it is now at line {hit[0].line}, as {sid(hit[0])}")
             result["replayed_as"] = sid(hit[0])
         own = [m for m in own if m.kind == "control"] + hit
+    if record is None and not (specs and not at):
+        own, aside = life.progress.hold.split(own, sid)
+        if aside:
+            result["aside"] = aside
     ms = own + cms
     groups = {sid(m): fn_name for m in own}
     controls: dict[str, gen.Mutant | None] = {}
@@ -1040,6 +1056,9 @@ def _run(result: dict, at, cmd, tests, cold, timeout, limit, fmt, list_only, pat
         if left := _scope_na(result, plan):
             result.update(tests=[], tests_from="refs", notes=notes, na_reason=left[0])
             return _finish(result, fmt, na=left[1])
+        if result.get("aside"):
+            result.update(tests=[], tests_from="refs", notes=notes, na_reason="held-out")
+            return _finish(result, fmt, na=f"--hold-out set every mutant of {plan.symbol} aside")
         nested = plan.nested_functions
         where = f"; its branches are in {nested} nested function{'s' if nested != 1 else ''}, mutate one by name" if nested else ""
         result.update(tests=[], tests_from="refs", notes=notes)
@@ -1156,7 +1175,7 @@ def _place(row: dict, stmts: list, change: Change | None) -> None:
 
 
 def _own_target(path: Path, top: Path, cwd: Path, plan, limit: int | None, session: dict, ctx: dict,
-                whole: bool = False) -> _Target:
+                whole: bool = False, hold=None) -> _Target:
     """A function of a whole-diff run: srcly's own mutants, with the control first."""
     src, rel_top, shown = plan.src, path.relative_to(top).as_posix(), os.path.relpath(path, cwd)
     change = Change()
@@ -1168,6 +1187,10 @@ def _own_target(path: Path, top: Path, cwd: Path, plan, limit: int | None, sessi
     own = _scope(plan.mutants, plan, change, res, whole)
     if limit is not None:
         own = [m for m in own if m.kind == "control"] + [m for m in own if m.kind != "control"][:limit]
+    if hold is not None:
+        own, aside = hold.split(own, lambda m: _sid(rel_top, src, m))
+        if aside:
+            res["aside"] = aside
     fn_name = plan.symbol if plan.start >= 0 else None
     file_sha = hashlib.sha256(src).hexdigest()
 
@@ -1280,7 +1303,9 @@ def _run_many(result: dict, ats: list[str], changed: bool, base: str | None, max
                 skip(ch, shown, name, "same-function", f"{plan.symbol} covers it")
             continue
         seen.add(key)
-        t = _own_target(path, top, cwd, plan, limit, result, ctx, whole)
+        t = _own_target(path, top, cwd, plan, limit, result, ctx, whole, life.progress.hold)
+        if life.progress.hold.only is not None and not any(m.kind != "control" for m in t.ms):
+            continue  # a run of the held-out mutants only, and none of them is here
         if changed:
             t.result["changed"] = {k: ch[k] for k in ("id", "startLine", "endLine", "netAdded", "netDeleted", "status")}
         targets.append(t)
@@ -1293,6 +1318,10 @@ def _run_many(result: dict, ats: list[str], changed: bool, base: str | None, max
             if left := _scope_na(t.result, t.plan):
                 t.result["na_reason"] = left[0]
                 _finish(t.result, fmt, na=left[1])
+                continue
+            if t.result.get("aside"):
+                t.result["na_reason"] = "held-out"
+                _finish(t.result, fmt, na=f"--hold-out set every mutant of {t.plan.symbol} aside")
                 continue
             nested = t.plan.nested_functions
             where = (f"; its branches are in {nested} nested function{'s' if nested != 1 else ''}, mutate one by name"
@@ -1368,6 +1397,7 @@ NA_TEXT = {
     "control-crashed": "{n}: the control crashed the test process, so srcly cannot tell whether the tests reach it",
     "control-not-run": "{n}: the control did not finish, since it filled the disk, so nothing was tested",
     "control-not-a-kill": "{n}: the control run did not count, so srcly cannot tell whether the tests reach it",
+    "held-out": "{n}: --hold-out set every mutant aside",
     "no-mutation-sites": "{n}: no code to mutate, so nothing was tested",
     "change-not-mutable": "{n}: no operator can change the lines the change touches, so nothing was tested",
     "no-changed-line": "{n}: the change adds or edits no line of it (it may only delete lines), so nothing was tested",
@@ -2578,7 +2608,7 @@ def _lead(file: str, r: dict) -> str:
 
 
 def _format_plan(res: dict) -> str:
-    out = [_head(res), *_scope_line(res), ""]
+    out = [_head(res), *_scope_line(res), *holdout.lines(res), ""]
     for m in res["planned"]:
         name = f" {m['name']}" if m.get("name") else ""
         tags = f" (low signal: {', '.join(m['tags'])})" if m.get("tags") else ""
@@ -2647,6 +2677,7 @@ def _format_many(res: dict, planned: bool = False) -> str:
             out.append(f"N/A, {NA_TEXT.get(reason, '{n}: ' + reason).format(n=_n(len(at), 'function'))}: {', '.join(at)}")
         out += ["", *_outcomes(fns, res)]
         return "\n".join(out)
+    out += holdout.lines(res)
     for f in fns:
         out += ["", _format_plan(f)]
     return "\n".join(out)
@@ -2745,7 +2776,8 @@ def _outcomes(fns: list[dict], res: dict) -> list[str]:
     line. The receipt holds every row.
     """
     c, broken = res["counts"], _broken(res)
-    out = [*resume.line(res), f"{_n(sum(c.values()), 'mutant')}: {c['killed']} killed, {c['survived']} survived"
+    out = [*resume.line(res), *holdout.lines(res),
+           f"{_n(sum(c.values()), 'mutant')}: {c['killed']} killed, {c['survived']} survived"
            + (" (not finished)" if c["survived"] and broken else "") + f", {c['timeout']} timed out, "
            + (f"{c['crashed']} crashed, " if c.get("crashed") else "") + f"{c['not-a-kill']} not a kill"
            + (f", {c['not-run']} not run." if c.get("not-run") else "."), *progress.lines(res, fns)]

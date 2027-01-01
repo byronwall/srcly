@@ -306,6 +306,20 @@ srcly also keeps no result of a run whose inputs moved under it: a package insta
 
 It cannot see what is not in this list: a service, a database, the network, the clock, a file the tests open outside the checkout, a tool they start from `PATH`, a package that `npx` or `bunx` fetches, or a flaky test. After a change there, start a new run.
 
+## Are the new tests good, or do they fit the list? (`--hold-out`)
+
+```bash
+srcly mutate --in src/cart.py --hold-out 20 -- uv run pytest -q   # write tests from this report
+srcly mutate --resume                                             # the listed mutants, with the new tests
+srcly mutate --held-out                                           # the ones that were set aside
+```
+
+Tests written from a list of survivors can match that list and nothing else. `--hold-out <percent>` sets a sample of srcly's own mutants aside. They do not run, and the report, `--list` and the receipt give only how many they are (`held_out`; per function, `aside`). `--held-out <run>` runs only those, with that run's functions and command, as a run of its own. Without an ID it takes this checkout's newest run that held some out. When the first run named its tests with `--tests`, name the new test files too.
+
+Then compare the two reports. When the listed survivors are killed now and the held-out ones still survive, the new tests fit the list. srcly prints the counts of each run and no rate.
+
+The sample follows from each mutant's ID, so the same code gives the same sample on any machine, and 20 percent holds all that 10 percent does. A mutant that moves to another line has a new ID: after an edit to the mutated file, the held-out run says how many are no longer in the code. The run's record keeps the IDs of the held-out mutants only, but the operators are public and the code is there: this keeps a person or an agent from writing tests to the list by accident, not from looking on purpose.
+
 ## Kill strength, low-signal survivors and ranking
 
 A kill by a test that never checks the result reads as coverage, and a survivor in a log line reads like a gap in a guard. srcly tells them apart on pytest runs, with the pytest plugin it already loads (cold) and inside the warm session.

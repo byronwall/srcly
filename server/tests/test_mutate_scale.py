@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from app.services.mutate import command, inputs, progress, resume, runners
+from app.services.mutate import command, holdout, inputs, progress, resume, runners
 
 SHOP = '''\
 """A small shop."""
@@ -756,3 +756,59 @@ def test_a_kill_that_is_weak_when_the_search_stops_is_weak_so_far(shop, capsys):
     _, res = _run(capsys, "fee.py:fee")
     guard = next(r for r in res["rows"] if r["kind"] == "drop-guard")
     assert guard["strength"] == "weak" and "evidence_left" not in guard  # it looked at every test
+
+
+# --- --hold-out and --held-out -----------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("at, within", [("shop.py:shipping", None), (None, ["shop.py"])], ids=["one", "in"])
+def test_held_out_mutants_are_a_number_until_their_own_run(shop, capsys, at, within):
+    _, whole = _run(capsys, at, within=within, cmd=[], list_only=True)
+    every = {p["id"]: p for f in whole.get("functions", [whole]) for p in f["planned"] if p["kind"] != "control"}
+    command.run(at, PYTEST, within=within, hold_out=40, receipt="r.json")
+    said = capsys.readouterr().out
+    text = (shop / "r.json").read_text()
+    res = json.loads(text)
+    shown = {r["id"] for f in res.get("functions", [res]) for r in f.get("rows", []) if r["kind"] != "control"}
+    aside = {i for i in every if holdout.held(i, 40)}
+    assert aside and res["held_out"] == {"percent": 40, "mutants": len(aside)}
+    assert not any(i in said or i in text for i in aside)
+    assert shown <= set(every) - aside
+    assert f"Held out: {len(aside)} mutant" in said and f"--held-out {res['run']['id']}" in said
+    # Its own run: those, and no other.
+    code = command.run(None, [], held_out="last", fmt="json")
+    only = json.loads(capsys.readouterr().out)
+    ran = {r["id"] for f in only.get("functions", [only]) for r in f.get("rows", []) if r["kind"] != "control"}
+    na = {i for i in aside if (every[i]["function"] or "").startswith("unused")}
+    assert code == 0 and ran == aside - na and only["only_held_out"] == {"mutants": len(aside), "gone": 0}
+    assert only["run"]["id"] != res["run"]["id"]
+
+
+def test_the_sample_is_stable_and_grows_with_the_percent():
+    ids = [f"m{i:011x}" for i in range(2000)]
+    ten, forty = ({i for i in ids if holdout.held(i, p)} for p in (10, 40))
+    assert ten < forty and 150 < len(ten) < 250 and 720 < len(forty) < 880
+    assert ten == {i for i in ids if holdout.held(i, 10)} and holdout.held("m00000000005", 40) == ("m00000000005" in forty)
+    with pytest.raises(SystemExit, match="above 0 and below 100"):
+        holdout.Holdout(100)
+
+
+def test_resume_keeps_the_held_out_mutants_aside_and_a_new_test_file_can_judge_them(shop, capsys):
+    _, res = _run(capsys, "shop.py:discount", tests=["test_shop.py"], hold_out=50)
+    again = _resume(capsys)
+    assert again["held_out"] == res["held_out"] and _verdicts(again) == _verdicts(res)
+    (shop / "test_edge.py").write_text("from shop import discount\n\n\ndef test_edge():\n    assert discount(100, True) == 100\n"
+                                       "    assert discount(101, True) == 91\n")
+    command.run(None, [], held_out=res["run"]["id"], tests=["test_shop.py", "test_edge.py"], fmt="json")
+    only = json.loads(capsys.readouterr().out)
+    assert only["tests"] == ["test_shop.py", "test_edge.py"] and only["counts"]["survived"] == 0
+
+
+def test_held_out_says_what_it_cannot_do(shop, capsys):
+    _run(capsys, "shop.py:discount")
+    with pytest.raises(SystemExit, match="no run of this checkout with --hold-out"):
+        command.run(None, [], held_out="last")
+    with pytest.raises(SystemExit, match="set no mutant aside"):
+        command.run(None, [], held_out=progress.newest()[0].name)
+    with pytest.raises(SystemExit, match="give only --budget"):
+        command.run("shop.py:discount", PYTEST, held_out="last")
