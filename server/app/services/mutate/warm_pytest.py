@@ -262,6 +262,10 @@ class Probe:
         r["s"] += report.duration
         if report.when == "call" and (not report.skipped or hasattr(report, "wasxfail")):
             r["ran"] = True
+        # What pytest's own summary counts as passed, xpassed or xfailed: an expected failure can also come from the
+        # setup (`xfail(run=False)`, a fixture that fails) or the teardown, and each phase counts once.
+        if (report.passed and report.when == "call") or (report.skipped and hasattr(report, "wasxfail")):
+            r.setdefault("ok", set()).add(report.when)
         if report.failed and r["o"] != "failed":
             r["o"] = "failed"
             crash = getattr(report.longrepr, "reprcrash", None)
@@ -366,7 +370,7 @@ def _answer(items):
     rows = PROBE.rows
     failed = [k for k, v in rows.items() if v["o"] == "failed"]
     out = {"failed": failed, "why": rows[failed[0]].get("m", failed[0]) if failed else "",
-           "passed": sum(1 for v in rows.values() if v["o"] == "passed" and v["ran"]),
+           "passed": sum(len(v.get("ok", ())) for v in rows.values()),
            "ran": sum(1 for v in rows.values() if v["ran"]), "tests_run": len(rows), "listed": len(items)}
     if CHANGED and failed:
         out["evidence"] = [rows[k]["e"] for k in failed if "e" in rows[k]]

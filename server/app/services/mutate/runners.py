@@ -460,10 +460,23 @@ def vitest_outcome(report: dict | None, code: int) -> tuple[str, str, int]:
     return "survived", f"{passed} tests passed", passed
 
 
+# pytest's last line, such as ``1 failed, 2 passed, 1 xfailed in 0.05s``: a plugin can print after it.
+PYTEST_SUMMARY = re.compile(r"^[= ]*(?=\d).*\b\d+ (?:passed|failed|xfailed|xpassed|skipped|errors?)\b.* in [\d.]+s\b")
+ANSI = re.compile(r"\x1b\[[0-9;]*m")
+
+
 def pytest_outcome(code: int, out: str) -> tuple[str, str, int]:
-    m = re.search(r"(\d+) passed", out)
-    passed = int(m.group(1)) if m else 0
-    tail = next((ln for ln in reversed(out.strip().splitlines()) if ln.strip()), "")
+    """
+    ``(outcome, why, passed)``. ``passed`` counts what the warm session counts as passed: also the expected failures
+    (``xfail``) and the unexpected passes a non-strict ``xfail`` allows, which pytest's summary lists apart (#1331).
+    """
+    lines = [ln for ln in out.strip().splitlines() if ln.strip()]
+    tail = lines[-1] if lines else ""
+    summary = next((ln for ln in map(lambda ln: ANSI.sub("", ln), reversed(lines)) if PYTEST_SUMMARY.match(ln)), None)
+    if summary is None:  # a reporter plugin with its own ending (pytest-sugar): its first "N passed"
+        m = re.search(r"\d+ passed", out)
+        summary = m.group(0) if m else ""
+    passed = sum(int(n) for n in re.findall(r"(\d+) (?:passed|xfailed|xpassed)\b", summary))
     if code == 0:
         return "survived", _short(tail.strip("= ")), passed
     if code == 1:
