@@ -66,30 +66,59 @@ def test_a_class_with_a_length_can_be_empty(tmp_path):
         """) == ["return 1 if not cart or n is None else 2", "return 1 if cart is None or not n else 2"]
 
 
-def test_a_module_level_table_gets_three_small_changes(tmp_path):
-    got = made(tmp_path, "swap-entry", """
-        RATES = {"a": 1, "b": 2, "c": 3, "d": 4, "e": 5}
+def test_each_part_of_a_table_is_broken_whole(tmp_path):
+    source = """
+        RATES = {"a": 1, "b": 2, "c": 3, "d": 4, "e": 4, "f": 6}
 
 
         def f(x):
-            return RATES[x]
-        """)
-    assert got == ['RATES = {"a": 1, "b": 3, "c": 2, "d": 4, "e": 5}', 'RATES = {"a": 1, "b": 2, "c": 3, "d": 5, "e": 4}']
-    plan = gen.plan(tmp_path / "shop.py", "f")
-    assert [m.new for m in plan.mutants if m.kind == "table-entry"] == ["3"]
+            return {}
+        """
+    values = ['RATES = {"a": 2, "b": 3, "c": 3, "d": 4, "e": 4, "f": 6}', 'RATES = {"a": 1, "b": 2, "c": 4, "d": 6, "e": 4, "f": 6}',
+              'RATES = {"a": 1, "b": 2, "c": 3, "d": 4, "e": 6, "f": 1}']
+    assert made(tmp_path, "table-part", source.replace("{}", "RATES[x]")) == values
+    assert made(tmp_path, "table-part", source.replace("{}", "x in RATES and RATES[x]")) == values
+    assert made(tmp_path, "table-part", source.replace("{}", "x in RATES")) == [  # only the keys count there
+        'RATES = {"c": 3, "d": 4, "e": 4, "f": 6}', 'RATES = {"a": 1, "b": 2, "e": 4, "f": 6}', 'RATES = {"a": 1, "b": 2, "c": 3, "d": 4}']
 
 
 def test_the_order_of_a_list_matters_only_when_it_is_indexed(tmp_path):
-    code = """
+    source = """
         SIZES = ["s", "m", "l", "xl"]
 
 
         def f(x):
             return {}
         """
-    assert made(tmp_path, "swap-entry", code.replace("{}", "x in SIZES")) == []
-    assert made(tmp_path, "swap-entry", code.replace("{}", "SIZES[x]")) == [
-        'SIZES = ["s", "l", "m", "xl"]', 'SIZES = ["s", "m", "xl", "l"]']
+    assert made(tmp_path, "table-part", source.replace("{}", "x in SIZES")) == [
+        'SIZES = ["m", "l", "xl"]', 'SIZES = ["s", "l", "xl"]', 'SIZES = ["s", "m"]']
+    assert made(tmp_path, "table-part", source.replace("{}", "SIZES[x]")) == [
+        'SIZES = ["m", "m", "l", "xl"]', 'SIZES = ["s", "l", "l", "xl"]', 'SIZES = ["s", "m", "xl", "s"]']
+
+
+def test_a_table_over_several_lines_loses_whole_entries(tmp_path):
+    made(tmp_path, "table-part", """
+        KINDS = frozenset({
+            "book",  # paper
+            "map",
+            "card",  # the last
+        })
+
+
+        def f(x):
+            return x in KINDS
+        """)
+    plan = gen.plan(tmp_path / "shop.py", "f")
+    src = (tmp_path / "shop.py").read_bytes()
+    got = [eval(m.apply(src).split(b"\n\n\n")[0].split(b"=", 1)[1]) for m in plan.mutants if m.kind == "table-part"]
+    assert got == [{"map", "card"}, {"book", "card"}, {"book", "map"}]
+
+
+def test_a_table_of_the_function_has_neighbors_swapped(tmp_path):
+    assert made(tmp_path, "swap-entry", """
+        def f(x):
+            return {"a": 1, "b": 2, "c": 3, "d": 4, "e": 5}[x]
+        """) == ['return {"a": 1, "b": 3, "c": 2, "d": 4, "e": 5}[x]', 'return {"a": 1, "b": 2, "c": 3, "d": 5, "e": 4}[x]']
 
 
 def test_two_characters_of_an_indexed_string_change_places(tmp_path):
@@ -113,17 +142,10 @@ def test_the_operators_that_were_there_keep_their_ids_and_their_order(tmp_path, 
 
 def test_a_change_that_cannot_matter_to_a_table_is_left_out(tmp_path):
     source = """
-        ROWS = [{"id": 1}, {"id": 2}, {"id": 3}]
-        POWERS = (2**0, 2**1, 2**2)
-
-
         def f(k):
             if k in {"a": 1, "b": 2, "c": 3}:
                 return [0, 10, 0xa][k]
-            return ROWS[k], POWERS[k], '''a"b'''[k]
+            return '''a"b'''[k]
         """
-    assert made(tmp_path, "table-entry", source) == ['ROWS = [{"id": 0}, {"id": 2}, {"id": 3}]']
     assert made(tmp_path, "swap-chars", source) == []
-    assert made(tmp_path, "swap-entry", source) == [
-        'ROWS = [{"id": 2}, {"id": 1}, {"id": 3}]', 'ROWS = [{"id": 1}, {"id": 3}, {"id": 2}]', "POWERS = (2**1, 2**0, 2**2)",
-        "POWERS = (2**0, 2**2, 2**1)", "return [10, 0, 0xa][k]"]
+    assert made(tmp_path, "swap-entry", source) == ["return [10, 0, 0xa][k]"]

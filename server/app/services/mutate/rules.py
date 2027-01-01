@@ -272,31 +272,6 @@ def _leaves(table) -> list:
     return [leaf for r in rows for leaf in _leaves(r)] or ([table] if len(entries) >= 3 else [])
 
 
-def _literal(entry):
-    stack = [entry]
-    while stack:
-        n = stack.pop(0)
-        if n.type in ("string", "integer", "true", "false"):
-            return n
-        if n.type == "binary_operator" and text(n.child_by_field_name("operator")) == "**" and text(n.child_by_field_name("right")) == "0":
-            continue  # 1 whatever its base is
-        kids = [n.child_by_field_name("value")] if n.type == "pair" else n.named_children
-        stack = [c for c in kids if c.type != "comment"] + stack
-    return None
-
-
-def _changed(lit) -> tuple[int, int, str] | None:
-    """``(start, end, new text)`` of a literal changed as string-literal and swap-constant change one."""
-    if lit.type == "string":
-        c = gen._string_content(lit)
-        if c is None or gen._is_prose(text(lit)[1:-1]):
-            return None
-        return c[0], c[1], "" if c[1] > c[0] else "srcly"
-    v = text(lit)
-    new = {"True": "False", "False": "True", "0": "1", "1": "0"}.get(v) or (str(int(v) + 1) if v.isdigit() else None)
-    return (lit.start_byte, lit.end_byte, new) if new else None
-
-
 def _table(value):
     """The table literal of ``{...}``, ``frozenset({...})``."""
     value = gen._unwrap(value)
@@ -319,9 +294,9 @@ def _constants(root, names: set[str]) -> dict[str, object]:
 
 
 def tables(fn, root, nodes, add: Add) -> None:
-    """At most three mutants for each table: two entries swapped at its end, two in its middle, and for a module-level
-    table one value changed. Swaps only where the place of an entry means something: a dict's values, or a list that is
-    indexed."""
+    """A module-level table in three parts, each broken whole: one survivor says that no test checks any entry of its
+    part. In a table of the function itself, where each literal has a mutant already, two entries swapped at its end and
+    two in its middle, where the place of an entry means something: a dict's values, or a list that is indexed."""
     indexed = {text(n.child_by_field_name("value")) for n in nodes
                if n.type == "subscript" and not any(c.type == "slice" for c in n.named_children)}
     local = {}
@@ -338,7 +313,7 @@ def tables(fn, root, nodes, add: Add) -> None:
             name = local.get(n.start_byte, "")
             found.append((text(n) if direct else name, n, False))
     for name, value, module in found:
-        if not module and _only_keys(value):
+        if not module and value.type == "dictionary" and _only_keys(value):
             continue
         place = name in indexed
         if value.type == "string":
@@ -349,26 +324,57 @@ def tables(fn, root, nodes, add: Add) -> None:
         leaves = _leaves(table) if table is not None else []
         if not leaves:
             continue
+        if module:
+            uses = [n for n in nodes if n.type == "identifier" and text(n) == name]
+            whole = table if len(_entries(table)) >= 3 else leaves[0]
+            keyed = whole.type == "dictionary" and not (uses and all(_only_keys(n) for n in uses))
+            _parts(whole, keyed or (place and whole.type in ("list", "tuple")), add)
+            continue
         nested = not gen._same(leaves[0], table)
         ordered = [leaf for leaf in leaves if leaf.type == "dictionary" or (leaf.type != "set" and (place or nested))]
         if ordered:
             _swap_entries(ordered[-1], len(_entries(ordered[-1])) - 2, add)
             _swap_entries(ordered[0], len(_entries(ordered[0])) // 2 - 1, add)
-        if module:
-            leaf = leaves[len(leaves) // 2]
-            entries = _entries(leaf)
-            entry = entries[len(entries) // 4]
-            lit = _literal(entry)
-            new = _changed(lit) if lit is not None else None
-            if new is not None:
-                add("table-entry", *new, line(lit))
+
+
+def _parts(table, placed: bool, add: Add) -> None:
+    """Each third of ``table``. Where the place of a value means something (``placed``: a dict's values, a list that is
+    indexed), each gets the value after it; else the entries go: a set, a list that is only searched or looped over."""
+    entries = _entries(table) if placed or table.type != "dictionary" else [c for c in table.named_children if c.type == "pair"]
+    n = len(entries)
+    for a, b in ((n * i // 3, n * (i + 1) // 3) for i in range(3)):
+        if not placed:
+            if b < n:
+                add("table-part", entries[a].start_byte, entries[b].start_byte, "", line(entries[a]))
+            else:
+                add("table-part", entries[a - 1].end_byte, entries[-1].end_byte, "", line(entries[a]))
+            continue
+        src, out, at = table.text, [], entries[a].start_byte
+        for i in range(a, b):
+            out.append(src[at - table.start_byte : entries[i].start_byte - table.start_byte].decode())
+            out.append(_another(entries, i))
+            at = entries[i].end_byte
+        if any(_another(entries, i) != text(entries[i]) for i in range(a, b)):
+            add("table-part", entries[a].start_byte, entries[b - 1].end_byte, "".join(out), line(entries[a]))
+
+
+def _another(entries: list, i: int) -> str:
+    """The value of the next entry that has another one; the same text when none has, or when it is a sentence."""
+    own = text(entries[i])
+    if gen._is_prose(own.strip("'\"")):
+        return own
+    later = (text(e) for e in (*entries[i + 1 :], *entries[:i]))
+    return next((t for t in later if not _same_value(t, own)), own)
 
 
 def _only_keys(table) -> bool:
-    """``k in {...}`` reads no value of the dict."""
+    """``k in {...}`` and ``for k in {...}`` read no value of the dict."""
     p = table.parent
-    return table.type == "dictionary" and p is not None and p.type == "comparison_operator" and gen._same(p.named_children[-1], table) and any(
-        c.type in ("in", "not in") for c in p.children)
+    if p is None:
+        return False
+    if p.type in ("for_statement", "for_in_clause"):
+        return gen._same(p.child_by_field_name("right"), table)
+    return p.type == "comparison_operator" and gen._same(p.named_children[-1], table) and any(c.type in ("in", "not in") for c in p.children)
 
 
 def _same_value(a: str, b: str) -> bool:
