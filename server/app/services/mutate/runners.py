@@ -825,6 +825,8 @@ class Cold:
         if self.stopped:
             self.focus, self.stopped = None, False
             outcome, why, _ = self.run(timeout)
+            if outcome == "timeout" and not self.closed:
+                outcome, why, _ = self.run(2 * timeout)  # the machine may have stalled: that is not something left behind
             self.stopped = outcome != "survived" or self.ran == []
             self.lost = why if outcome == "not-run" else ""  # the disk filled up: that says nothing about the tests
         return not self.stopped

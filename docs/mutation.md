@@ -469,7 +469,7 @@ A package script runs as its own command (see above), so srcly can read Vitest's
 | --- | --- |
 | killed | A test failed. The report names every test that failed (`failed` in the receipt): pytest's node ids (failures and errors), Vitest's `<file> > <describe> > <test>`, node --test's test names. A Vitest run that fails with every test passing (an unhandled rejection) is killed too. |
 | survived | Every listed test passed. With the warm pytest session: no test ran the mutant's lines in the baseline (`coverage: none`, not run), or the warm child's covering tests passed and the cold run of every listed test agreed. |
-| timeout | The run passed max(5 s, 10 × the baseline), or `--timeout`. srcly kills the whole process group and its descendants. It counts as detected but is listed apart. |
+| timeout | The run passed max(5 s, 10 × the baseline), or `--timeout`. srcly kills the whole process group and its descendants. A mutant that timed out cold, and not in the warm session too, runs [once more](#a-timeout-runs-once-more) before it counts. It counts as detected but is listed apart. |
 | crashed | The test process died from a signal (a segmentation fault, an abort) or ended with no result (`os._exit`, a runner that wrote no report), and no test had failed by then. It says nothing about the mutant until someone looks: see [Crashes](#crashes). |
 | not run | The run [ended early](#a-run-that-ends-early), or this mutant filled the disk. It is never counted with the survivors. |
 | unconfirmed | Only with [`--no-confirm`](#leave-the-cold-runs-out---no-confirm): the tests that reach the mutant passed in memory, and no cold run said whether it survives. |
@@ -530,6 +530,15 @@ A note says when srcly went one at a time and why. `--jobs 1` always does. The `
 ### pytest's cache
 
 A project can have `--lf` in its `addopts`. pytest then runs only the tests that failed last, and between two mutants that is the other mutant's doing: the run would skip the one test that catches this mutant. So each cold pytest run gets an empty cache folder of its own (`cache_dir`), and every listed test runs. A command that turns pytest's cache plugin off keeps it off.
+
+### A timeout runs once more
+
+A busy machine can stop for some seconds, and a test run that waits it out looks like a mutant that hangs. So a mutant whose only cold run timed out runs again, with twice the limit, or with your `--timeout` when you gave one. That happens after the last mutant, when a short stall is over. Those mutants first run side by side, so the ones that hang wait together, once; they stay timeouts, and `why` gives both times. One that ends there then runs alone, and that result counts. A note says how many ran again and how they ended, and `first_try` in the row keeps what the first run said.
+
+- A mutant that timed out in the warm session and then cold has two runs that agree, and does not run a third time.
+- A control runs again at once, because its end decides whether its function's mutants run.
+- After a run that was stopped, srcly runs the tests with nothing changed before the next mutant. When that check times out, it runs again too, before srcly takes it for something left behind.
+- When `--budget` ended the run, nothing runs again, and a note says how many timed out only once.
 
 ### A kill holds up alone
 

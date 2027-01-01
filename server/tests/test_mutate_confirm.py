@@ -461,8 +461,9 @@ def test_mutants_that_hang_wait_together_with_more_time(library, capsys, beside)
     res = _run(capsys, "library.py:fine", cold=True, jobs=3, limit=3)
     assert set(_verdicts(res).values()) == {"timeout"} and res["cold_jobs"] == 3
     limits = [limit for (_, mutated), limit in zip(beside.seen, beside.limits) if mutated]
-    assert len(limits) == 2 + 3  # each mutant once
-    assert limits[0] == min(limits) and limits[-3] == limits[-2] == limits[-1] > limits[0]
+    assert len(limits) == 2 + 3 + 3  # each mutant once, and once more
+    assert limits[0] == min(limits) and limits[2] == limits[3] == limits[4] > limits[0]
+    assert limits[5:] == [2 * limits[2]] * 3 and max(live for live, mutated in beside.seen[-3:] if mutated) > 1
 
 
 def test_tests_that_collide_run_one_at_a_time(library, capsys, beside):
