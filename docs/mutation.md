@@ -255,6 +255,10 @@ A test that fails or hangs on the unchanged code would seem to catch every mutan
 
 The run is N/A only when no test is left. srcly gives up on the warm session, and runs cold, when more than three tests hang in a forked child, or when more tests fail only there than pass. When tests fail only beside other copies of themselves, none is left out: they run one at a time. A test file that does not load, and a command whose pytest does not load srcly's plugin, still make the run N/A, as does a failing baseline with Vitest, `node --test` or Bun, and `--undo` keeps its own count of failing tests.
 
+### pytest's cache
+
+A project can have `--lf` in its `addopts`. pytest then runs only the tests that failed last, and between two mutants that is the other mutant's doing: the run would skip the one test that catches this mutant. So each cold pytest run gets an empty cache folder of its own (`cache_dir`), and every listed test runs. A command that turns pytest's cache plugin off keeps it off.
+
 ### A kill holds up alone
 
 Some tests fail only after many others ran in the same process: a mutant makes one test leave a list or a cache behind, and a later test, which checks something else, trips over it. So srcly runs the test that killed a mutant again, by itself, with the mutant applied.

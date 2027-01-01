@@ -868,6 +868,8 @@ class Cold:
         if own is not None:
             own.mkdir()
             extra["TMPDIR"] = str(own)
+            if self.plugin:
+                extra["SRCLY_PYTEST_CACHE"] = str(own / "pytest-cache")
             if self.env.get("PYTEST_DEBUG_TEMPROOT") == str(scratch / "pt"):  # srcly's own, not the caller's
                 extra["PYTEST_DEBUG_TEMPROOT"] = str(own)
         try:

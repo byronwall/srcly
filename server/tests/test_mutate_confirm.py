@@ -308,3 +308,26 @@ def test_confirm_refuses_what_it_cannot_do(library, capsys):
             command.run(None, [], confirm_run="last", **kw)
     with pytest.raises(SystemExit, match="choose the mutants of --confirm"):
         command.run("library.py:fine", PYTEST, top=3)
+
+
+# --- pytest's cache ----------------------------------------------------------------------------------------------------
+
+
+def test_no_cold_run_skips_a_test_because_of_what_another_mutant_failed(library, capsys):
+    """With ``--lf`` the run after a kill has only the test that failed: a mutant that another test kills would survive."""
+    (library / "library.py").write_text("def fine(days):\n    if days < 1:\n        return 0\n    return days\n")
+    (library / "test_library.py").write_text("from library import fine\n\n\ndef test_none():\n    assert fine(0) == 0\n\n\n"
+                                             "def test_days():\n    assert fine(1) == 1\n\n\ndef test_more():\n    assert fine(9) == 9\n")
+    cmd = [sys.executable, "-m", "pytest", "-q"]
+    want = {k: r["outcome"] for k, r in _rows(_run(capsys, "library.py:fine", jobs=1)).items()}
+    (library / "pytest.ini").write_text("[pytest]\naddopts = --lf\n")
+    rows = _rows(_run(capsys, "library.py:fine", cmd=cmd, cold=True, jobs=1))
+    assert {k: r["outcome"] for k, r in rows.items()} == want
+    first = {r["failed"][0] for r in rows.values() if r["failed"]}
+    assert len(first) > 1  # no one test kills them all
+
+
+def test_the_cache_folder_is_left_alone_when_the_plugin_is_off(library, capsys):
+    (library / "pytest.ini").write_text("[pytest]\naddopts = -p no:cacheprovider --strict-config\n")
+    res = _run(capsys, "library.py:fine", cmd=[sys.executable, "-m", "pytest", "-q"], cold=True, limit=1)
+    assert "na" not in res and res["control"]["outcome"] == "killed"
