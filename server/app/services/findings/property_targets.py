@@ -3,17 +3,16 @@
 test could check, with 3 or more decision points and no test that names it
 (TASK-0115).
 
-The engine's ``propertyTargets`` op finds the shapes from the checker's types
-and keeps only pure functions (``functionEffects``): a round trip (an inverse
-pair, scored as one target), a comparator passed to a sort, an idempotent
-cleanup, and a string parser. This module adds what the scan knows: decision
+The TypeScript engine (``propertyTargets``) and the Python source analyzer
+(``app.services.python.property_targets``) find pure functions with a shape:
+a round trip (an inverse pair, scored as one target), a comparator passed to a
+sort, a Python sort key, an idempotent cleanup, or a string parser. This module adds decision
 points from the branch markers (``scope_evidence.branches``), the tests that
 name the function (``scope_evidence.named_by``), and the file's class. The
 finding names the property as a starting point; the value proof found that a
 contract read off the shape alone is often too broad.
 
-Only ``srcly findings`` runs it: it starts the data-flow engine, which a scan
-does not. Its last result per root is saved, and ``explain --at`` reads it for
+Only ``srcly findings`` runs it. Its last result per root is saved, and ``explain --at`` reads it for
 a "Property" line while the file and srcly's own code are unchanged.
 """
 
@@ -23,24 +22,29 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any, Iterable, Optional
 
+from pydantic import BaseModel
+
 from app.services import cache, scope_evidence
 from app.services.dataflow import saved
-from app.services.dataflow.models import PropertyTarget, PropertyTargetsResult
+from app.services.dataflow.models import PropertyTargetsResult
 from app.services.file_classes import classify
 from app.services.findings.model import Finding
 from app.services.findings.tools import Tool, ToolFailed, timeout_for
+from app.services.python import property_targets as python_targets
 
 RULE = "untested-property-target"
 MIN_POINTS = 3
 KIND = "property-targets"
-READS = "JavaScript and TypeScript"
+READS = "JavaScript, TypeScript and Python"
 """The languages the rule reads: ``srcly findings`` names them when it checked no file, so N/A is not read as "nothing to test"."""
-SUFFIXES = (".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs")
+JS_SUFFIXES = (".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs")
+SUFFIXES = (*JS_SUFFIXES, ".py")
 _TEST_SKIP = {"node_modules", ".git", "dist", "build", "coverage", ".venv", "venv", "__pycache__"}
 
 SHAPE_LABEL = {
     "round-trip": "round trip",
     "comparator": "comparator",
+    "sort-key": "sort key",
     "idempotent": "idempotent cleanup",
     "parser": "string parser (fuzz target)",
 }
@@ -50,7 +54,7 @@ SHAPE_LABEL = {
 class Assessed:
     """A target with what the scan adds."""
 
-    target: PropertyTarget
+    target: python_targets.Target
     path: Path
     """The decoder's (or the function's) absolute path."""
     points: Optional[int]
@@ -71,14 +75,20 @@ class Assessed:
 
     def law(self) -> str:
         t = self.target
+        python = t.file.endswith(".py")
         if t.shape == "round-trip" and t.partner:
             # On a decoded value, so it runs as printed and holds for a parser that normalizes.
-            return f"for p = {t.name}(s), {t.name}({t.call or t.partner.name + '(p)'}) equals p"
+            some = " that is not None" if python and t.returns.endswith("| None") else ""
+            return f"for p = {t.name}(s){some}, {t.name}({t.call or t.partner.name + '(p)'}) equals p"
         if t.shape == "comparator":
             nulls = ", nulls sort to one end" if t.nullable else ""
             return f"antisymmetric, transitive, {t.name}(a, a) is 0{nulls}"
+        if t.shape == "sort-key":
+            return f"for any a and b, {t.name}(a) and {t.name}(b) compare without raising"
         if t.shape == "idempotent":
             return f"{t.name}({t.name}(x)) equals {t.name}(x)"
+        if python:
+            return f"on any string, raises nothing but ValueError, and every result is a well-formed {t.returns}"
         return f"never throws on any string, and every result is a well-formed {t.returns}"
 
     def points_text(self) -> str:
@@ -109,8 +119,15 @@ class Assessed:
         )
 
 
+class PropertyScan(BaseModel):
+    """What both analyzers found, as it is saved."""
+
+    files: list[str]
+    targets: list[python_targets.Target]
+
+
 def assess(
-    root: Path, engine_root: Path, result: PropertyTargetsResult, test_files: Iterable[str], unused: Optional[set[tuple[str, str]]] = None
+    root: Path, engine_root: Path, result: PropertyScan, test_files: Iterable[str], unused: Optional[set[tuple[str, str]]] = None
 ) -> list[Assessed]:
     """Every target with its decision points, the tests that name it, and whether it is a finding.
     ``root``: the scan root that classes and tests are read from; target paths are relative to ``engine_root``."""
@@ -137,6 +154,8 @@ def assess(
             else:
                 rel_of(c.file)
     named = scope_evidence.named_by(root, test_files, wanted) if wanted else {}
+    # Only a Python test can name Python code: a TypeScript test's `parse` is another function.
+    named = {key: {p for p in found if not key[0].endswith(".py") or p.suffix == ".py"} for key, found in named.items()}
     out = []
     for t in result.targets:
         places = (t, t.partner) if t.partner else (t,)
@@ -146,6 +165,9 @@ def assess(
         tests = sorted(set.intersection(*sets)) if sets else []
         rel = rels[t.file]
         cls = classify(rel, root)[0]
+        python = t.file.endswith(".py")
+        # A public Python function may be a library's entry point; a private one that no code uses is dead.
+        uncalled = not t.callers and (not python or all(p.name.startswith("_") for p in places))
 
         def dead(c) -> bool:
             """Unused by srcly's dead-code findings, or (one hop up) used only by code that is."""
@@ -157,9 +179,9 @@ def assess(
         skip = (
             f"a {cls} file" if cls != "code"
             else "a script (CLI parsers throw on purpose)" if "scripts" in PurePosixPath(rel).parts
-            else "no code in the program calls it" if not t.callers
-            else "srcly finds its file unreachable" if unused and (rel, "*") in unused
-            else "only unused code calls it" if unused and all(dead(c) for c in t.callers if c.depth == 1)
+            else "no code in the program calls it" if uncalled
+            else "srcly finds its file unreachable" if not python and unused and (rel, "*") in unused
+            else "only unused code calls it" if unused and t.callers and all(dead(c) for c in t.callers if c.depth == 1)
             else ""
         )
         via = [
@@ -167,9 +189,9 @@ def assess(
             for c in t.callers
             if c.name.isidentifier() and c.depth == 1 and named[(rels[c.file], c.name)]
         ]
-        # A comparator makes only an order, and a test of the code that sorts with it sees that order.
+        # A comparator or sort key makes only an order, and a test of the code that sorts with it sees that order.
         # (For the other shapes a caller's test did not tell real hits from tested ones on the labels.)
-        if not skip and t.shape == "comparator" and via:
+        if not skip and t.shape in ("comparator", "sort-key") and via:
             skip = f"a test of `{via[0][0]}`, which uses it, sees the order"
         out.append(
             Assessed(
@@ -201,13 +223,13 @@ def scan_tests(root: Path) -> list[str]:
         dirs[:] = [d for d in dirs if d not in _TEST_SKIP and not d.startswith(".")]
         for name in files:
             rel = (Path(folder) / name).relative_to(root).as_posix()
-            if name.endswith((*SUFFIXES, ".py")) and classify(rel, root)[0] == "test":
+            if name.endswith(SUFFIXES) and classify(rel, root)[0] == "test":
                 out.append(rel)
     return sorted(out)
 
 
 class PropertyTargetTool(Tool):
-    """Starts an engine over the whole root, asks ``propertyTargets``, closes it, and assesses each target."""
+    """Read Python source and ask the TypeScript engine for JavaScript and TypeScript targets."""
 
     rules = (RULE,)
 
@@ -227,23 +249,38 @@ class PropertyTargetTool(Tool):
 
     def check(self):
         from app.services.dataflow import availability
-        from app.services.dataflow import engine as dataflow_engine
-        from app.services.dataflow.engine import EngineError
 
-        registry = self.registry or dataflow_engine.registry
         root = self.root.resolve()
-        # A root with no TypeScript or JavaScript, or a Python root (a stray JS file in a Python backend): the rule
-        # does not apply, whether or not Node is there. It checked no file, so its own count is N/A and the total is not.
-        if availability.count_source_files(root, limit=1) == 0 or availability.provider(root) != "typescript":
+        code = _code_files(root)
+        found = python_targets.read(root, [p for p in code if p.suffix == ".py"])
+        targets, files, self.unread = found.targets, found.files, found.unread
+        js_files = [p for p in code if p.suffix in JS_SUFFIXES]
+        # The provider is chosen from the files, with or without Node: a Python project's stray JS is not analyzed.
+        if availability.provider(root) != "typescript":
+            self.unread.update({str(p): "JavaScript in a Python project" for p in js_files})
+        elif availability.count_source_files(root, limit=1):
+            try:
+                ts = self._typescript(root)
+            except ToolFailed as exc:
+                if not files:
+                    raise
+                self.unread.update({str(p): str(exc) for p in js_files})
+            else:
+                files.extend(ts.files)
+                targets.extend(python_targets.Target.model_validate(t.model_dump()) for t in ts.targets)
+                # Code no tsconfig names (a browser extension's JS) was not checked: say so, so the count is partial.
+                checked = {str((root / f).resolve()) for f in ts.files}
+                self.unread.update({str(p): "outside every tsconfig" for p in js_files if str(p) not in checked})
+        if not files:
+            # Nothing was read: a count of 0 would not be true, and N/A with the reason is.
+            if self.unread:
+                path, reason = next(iter(self.unread.items()))
+                raise ToolFailed(f"could not check {Path(path).name}: {reason}")
             return [], []
-        found = registry.probe(root)
-        if not found.available:
-            raise ToolFailed(found.message or found.reason or "the data-flow engine is unavailable")
-        try:
-            raw = registry.run_once(root, "propertyTargets")
-        except EngineError as exc:
-            raise ToolFailed(f"data flow not analyzed: {exc.message}") from exc
-        result = PropertyTargetsResult.model_validate(raw)
+        if found.unannotated:
+            one = found.unannotated == 1
+            self.notes = {RULE: f"{found.unannotated} Python {'function has' if one else 'functions have'} a parameter or result with no annotation: no shape was looked for in {'it' if one else 'them'}."}
+        result = PropertyScan(files=files, targets=targets)
         saved.save(KIND, root, {"root": str(root), "code": cache.code_stamp(), "result": result.model_dump()})
         findings = [
             Finding(
@@ -259,22 +296,32 @@ class PropertyTargetTool(Tool):
             for a in assess(root, root, result, scan_tests(root), self.unused)
             if a.finding
         ]
-        checked = [str((root / f).resolve()) for f in result.files]
-        # Code no tsconfig names (a browser extension's JS) was not checked: say so, so the count is partial, not a clean number.
-        self.unread = {path: "outside every tsconfig" for path in _code_files(root) if path not in set(checked)}
-        return findings, checked
+        return findings, [str((root / f).resolve()) for f in result.files]
+
+    def _typescript(self, root: Path) -> PropertyTargetsResult:
+        from app.services.dataflow import engine as dataflow_engine
+        from app.services.dataflow.engine import EngineError
+
+        registry = self.registry or dataflow_engine.registry
+        found = registry.probe(root)
+        if not found.available:
+            raise ToolFailed(found.message or found.reason or "the data-flow engine is unavailable")
+        try:
+            return PropertyTargetsResult.model_validate(registry.run_once(root, "propertyTargets"))
+        except EngineError as exc:
+            raise ToolFailed(f"data flow not analyzed: {exc.message}") from exc
 
 
-def _code_files(root: Path) -> list[str]:
-    """The root's TypeScript and JavaScript code files (no declarations, tests or generated files), as absolute paths."""
+def _code_files(root: Path) -> list[Path]:
+    """Code files for the rule (excluding declarations, tests and generated files)."""
     from app.services.analysis import discover_files
 
     out = []
     for path in discover_files(root).files:
         if not path.endswith(SUFFIXES) or path.endswith((".d.ts", ".d.mts", ".d.cts")):
             continue
-        resolved = str(Path(path).resolve())
-        if classify(Path(resolved).relative_to(root).as_posix(), root)[0] == "code":
+        resolved = Path(path).resolve()
+        if resolved.is_relative_to(root) and classify(resolved.relative_to(root).as_posix(), root)[0] == "code":
             out.append(resolved)
     return out
 
@@ -296,20 +343,20 @@ def for_symbol(root: Path, file: str, name: str, tests: Iterable[str]) -> Option
     return assess(root, engine_root, one, tests)[0]
 
 
-def _newest_saved(path: Path) -> Optional[tuple[Path, str, PropertyTargetsResult]]:
+def _newest_saved(path: Path) -> Optional[tuple[Path, str, PropertyScan]]:
     """
     The newest saved run that checked ``path`` and is not older than it: (its root, the file relative to it, the result).
     Not the nearest: a later run from a parent root may have dropped the target (its sort call moved). A run that did
     not check the file, or was saved in an older shape or by other srcly code, does not count.
     """
-    best: Optional[tuple[float, Path, str, PropertyTargetsResult]] = None
+    best: Optional[tuple[float, Path, str, PropertyScan]] = None
     for folder in path.parents:
         hit = saved.load(KIND, folder, lambda d: d)
         if hit is None or hit.get("code") != cache.code_stamp():
             continue
         try:
             written = saved.cache_file(KIND, folder).stat().st_mtime
-            result = PropertyTargetsResult.model_validate(hit["result"])
+            result = PropertyScan.model_validate(hit["result"])
             engine_root = Path(hit["root"])
             rel = path.relative_to(engine_root).as_posix()
             if path.stat().st_mtime > written or rel not in result.files:

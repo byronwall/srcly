@@ -33,7 +33,15 @@ export const formatPrice = (cents: number) => `$${cents / 100}`;
 
 ### untested-property-target
 
-A pure function with a shape that a property test can check, with 3 or more decision points, and no test that names it. The shapes are a string parser, a pair such as encode and decode, a sort comparator, and a cleanup that gives the same answer twice. It reads JavaScript and TypeScript, and needs Node.js 18 or newer. With no such file to read, its count is `N/A` and the line names these languages; that does not mean there is nothing to test. When it reads only some files, the line counts the others by reason. Only `srcly findings` runs this rule, not the app or `report`.
+A pure function with a shape that a property test can check, with 3 or more decision points, and no test that names it. The shapes are a string parser, a pair such as encode and decode, a sort comparator, a Python sort key, and a cleanup that gives the same answer twice. Only `srcly findings` runs this rule, not the app or `report`.
+
+It reads JavaScript, TypeScript and Python:
+
+- JavaScript and TypeScript use inferred and declared types, and need Node.js 18 or newer.
+- Python needs no Node.js and never imports your code. It reads shapes from annotations, so it does not look for one in a function with no annotation on its result or first parameter, and says how many those are. It counts a function as pure only when it can follow every call in it; anything it cannot follow leaves the function out.
+- A Python function is named only by a Python test file.
+
+With no such file to read, the count is `N/A` and the line names these languages; that does not mean there is nothing to test. When it reads only some files, the line counts the others by reason.
 
 ```ts
 // src/duration.ts
@@ -48,6 +56,20 @@ export function parseDuration(text: string): number { // finding
 // src/main.ts
 import { parseDuration } from "./duration";
 console.log(parseDuration("5s"));
+```
+
+The same shape in Python:
+
+```python
+# shop/duration.py
+def parse_duration(text: str) -> int:
+    text = text.strip()
+    if text.endswith("ms"):
+        return int(text[:-2])
+    parts = text.split(":")
+    if len(parts) == 2 and parts[0] and parts[1]:
+        return int(parts[0]) * 60000 + int(parts[1]) * 1000
+    return 0
 ```
 
 ### settled-result-ignored

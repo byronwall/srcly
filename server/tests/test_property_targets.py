@@ -1,4 +1,4 @@
-"""``untested-property-target``: N/A without the engine, and the annotated fixture's findings through the real one."""
+"""``untested-property-target``: when it is N/A or partial, and the annotated fixture's findings through the real engine."""
 
 import re
 import shutil
@@ -29,33 +29,36 @@ def _count(tool: property_targets.PropertyTargetTool) -> dict:
 NO_NODE = Availability(False, "node-not-found", "Node.js was not found on PATH (set SRCLY_NODE to choose one).")
 
 
+NODE_MISSING = "Node.js was not found"
+UNCHECKED = "no srcly property targets checked a file (it reads JavaScript, TypeScript and Python)"
+
+
 @pytest.mark.parametrize(
-    "files, availability, reason, status, total",
+    "files, status, total, reason",
     [
-        ({"tsconfig.json": "{}", "view.ts": "export const x = 1;\n"}, NO_NODE, "Node.js was not found", "failed", None),
-        # The rule does not apply to a Python root, with or without Node: N/A for the rule, and the total keeps its number.
-        ({}, Availability(True, language="python"), "no srcly property targets checked a file", "not-applicable", 0),
-        ({}, NO_NODE, "no srcly property targets checked a file", "not-applicable", 0),
-        # #773: a Python backend with one stray JS file and no Node. The provider is chosen from the files, not from Node.
-        ({"build.js": "module.exports = {};\n"}, NO_NODE, "no srcly property targets checked a file", "not-applicable", 0),
+        ({"tsconfig.json": "{}", "view.ts": "export const x = 1;\n"}, "failed", None, NODE_MISSING),
+        # Python needs no Node.
+        ({"a.py": "x = 1\n"}, "ran", 0, ""),
+        ({"tsconfig.json": "{}", "view.ts": "export const x = 1;\n", "a.py": "x = 1\n"}, "partial", None, NODE_MISSING),
+        # A Python project's stray JavaScript is not analyzed, and the count says so.
+        ({"pyproject.toml": "[project]\n", "a.py": "x = 1\n", "build.js": "module.exports = {};\n"}, "partial", None, "JavaScript in a Python project"),
+        # Nothing the rule reads: N/A, and the total keeps its number.
+        ({"main.go": "package main\n"}, "not-applicable", 0, UNCHECKED),
     ],
 )
-def test_without_a_typescript_engine_the_count_is_na_with_the_reason(tmp_path, files, availability, reason, status, total):
-    registry = EngineRegistry(probe=lambda root: availability)
-    (tmp_path / "a.py").write_text("x = 1\n")
-    (tmp_path / "pyproject.toml").write_text("[project]\nname = 'x'\n")
+def test_the_count_is_na_or_partial_with_the_reason(tmp_path, files, status, total, reason):
+    registry = EngineRegistry(probe=lambda root: NO_NODE)
     for name, text in files.items():
         (tmp_path / name).write_text(text)
     tool = property_targets.PropertyTargetTool(tmp_path, registry=registry)
     payload = _count(tool)
-    assert payload["count"] is None and payload["rules"][0]["count"] is None
+    assert payload["rules"][0]["status"] == status, payload
+    assert payload["rules"][0]["count"] == (0 if status == "ran" else None)
     assert reason in payload["reason"]
-    if payload["rules"][0]["status"] == "not-applicable":
-        assert payload["reason"] == "no srcly property targets checked a file (it reads JavaScript and TypeScript)"
-    assert payload["rules"][0]["status"] == status
-    other = Tool(id="other", tool="other", label="other", source="test", root=tmp_path, extensions=(".py",), timeout=10)
+    (tmp_path / "other.txt").write_text("x\n")
+    other = Tool(id="other", tool="other", label="other", source="test", root=tmp_path, extensions=(".txt",), timeout=10)
     other.rules = ("other-rule",)
-    other.check = lambda: ([], [str(tmp_path / "a.py")])
+    other.check = lambda: ([], [str(tmp_path / "other.txt")])
     runs = [run(other)[0], run(tool)[0]]
     everything = listing.build(tmp_path, FindingsResult(root=str(tmp_path), status="ok", tools=runs, findings=[]), [other, tool])
     assert everything["count"] == total
@@ -64,7 +67,7 @@ def test_without_a_typescript_engine_the_count_is_na_with_the_reason(tmp_path, f
 
 def test_srcly_rules_names_the_languages_the_rule_reads(tmp_path):
     listed = rules.run(tmp_path, names=["untested-property-target"])
-    assert "JavaScript or TypeScript" in listed
+    assert "JavaScript, TypeScript or Python" in listed
 
 
 class _Engine:

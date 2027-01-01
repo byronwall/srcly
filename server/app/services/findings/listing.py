@@ -353,7 +353,7 @@ REPORT_TOP = 20
 """Rule findings ``report.md`` and ``findings.top.json`` list, as ``srcly findings`` lists them."""
 
 
-NOT_IN_REPORT = f"{property_targets.RULE}: not run by `srcly report` (it needs the data-flow engine); `srcly findings` runs it"
+NOT_IN_REPORT = f"{property_targets.RULE}: not run by `srcly report`; `srcly findings` runs it"
 
 
 def _unchecked(rule: str, why: str) -> str:
@@ -436,7 +436,7 @@ def run(
     stop = find_repo_root(root if root.is_dir() else root.parent)
     tools = plan_tools(root, stop=stop)
     result = collect(root, fingerprint=cache.fingerprint(root), tools=tools, use_cache=not refresh)
-    # Only `srcly findings` starts the data-flow engine for this rule, and only when asked for it or for every rule.
+    # Only `srcly findings` checks property targets, when asked for this rule or for every rule.
     if (not rules or property_targets.RULE in rules) and property_targets.RULE not in srcly_config.load(root).off:
         # The scan's own dead-code findings: a target only unused code calls is no finding.
         unused = {
