@@ -76,6 +76,14 @@ def parse_duration(text: str) -> int:
 
 To start on a finding, give its place to `--starter`. srcly prints a property test, Hypothesis for Python or fast-check for TypeScript and JavaScript, with the inputs drawn from the annotations. It writes nothing. The property comes from the function's shape, so read the checks at the top of the test before you keep it.
 
+A test that calls your function with made-up inputs can do harm if the function does more than it seems to, so srcly prints one that runs only when it can account for everything:
+
+- Every call in the function, and in the functions it calls, is on a short list: harmless builtins, methods of text, numbers, lists, dicts and sets, and listed parts of `re`, `math`, `itertools`, `collections`, `json` and a few more.
+- The drawn inputs are plain data, and no object of your project has to be built.
+- Importing the module, and the project modules it imports, runs nothing outside that list and the usual module set-up. Installed packages are imported as they are.
+
+Otherwise, and for TypeScript and JavaScript, every line is printed as a comment with the reason at the top, and the calls are left for you to write. Expect this often: a module that imports something srcly cannot account for gets no runnable test. This is a reading of the code and not a sandbox, so read the function before you run the test. It can still hang or use much memory on a large input.
+
 ```bash
 uvx srcly findings . --starter shop/duration.py:1
 ```

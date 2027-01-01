@@ -581,7 +581,8 @@ def _headless_parser() -> argparse.ArgumentParser:
     findings_parser.add_argument(
         "--starter", metavar="FILE:LINE", default=None,
         help="Print a property test to start from for one untested-property-target finding (file:line or file::name): "
-        "Hypothesis for Python, fast-check for TypeScript and JavaScript. Nothing is written.",
+        "Hypothesis for Python, fast-check for TypeScript and JavaScript. It runs the function only when srcly can account for "
+        "every call; otherwise it is commented out, with the reason. Nothing is written.",
     )
 
     rules_parser = subparsers.add_parser(

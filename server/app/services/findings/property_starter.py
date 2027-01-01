@@ -2,6 +2,10 @@
 ``srcly findings --starter <file:line | file::name>``: a property test to start from for one property target.
 Hypothesis for Python, fast-check for TypeScript and JavaScript, with the inputs drawn from the annotations.
 It is printed, never written into the project, and says what the person still has to check.
+
+A test that runs the function is printed only when ``services/python/harmless.py`` can account for everything the call
+does. Otherwise, and for TypeScript and JavaScript, which nothing checks that strictly yet, every line is a comment
+and the calls are left out.
 """
 
 from __future__ import annotations
@@ -13,6 +17,7 @@ from pathlib import Path, PurePosixPath
 from app.services.deps.python_deps import module_name
 from app.services.findings import property_targets
 from app.services.findings.tools import run as run_tool
+from app.services.python.harmless import why_not_runnable
 from app.services.python.property_targets import Target
 
 _PY_SCALARS = {
@@ -35,7 +40,36 @@ def run(root: Path, at: str) -> str:
     if not ran.ok:
         raise SystemExit(f"srcly findings --starter: {ran.reason}")
     target = _pick(root, tool.result.targets if tool.result else [], at)
-    return python_test(root, target) if target.file.endswith(".py") else typescript_test(target)
+    if not target.file.endswith(".py"):
+        return _outline("//", target, "srcly does not yet check TypeScript or JavaScript this strictly", typescript_test(target))
+    names = [target.name, *([target.partner.name] if target.partner else [])]
+    reason = why_not_runnable(root, _base(root, target.file), target.file, names)
+    text = python_test(root, target)
+    return _outline("#", target, reason, text) if reason else text
+
+
+def _outline(comment: str, target: Target, reason: str, test: str) -> str:
+    """``test`` with every line a comment, the project's import dropped and its functions not named as calls."""
+    names = {n.rpartition(".")[2] for n in (target.name, *([target.partner.name] if target.partner else []))}
+    body = test[test.index("\n\n") + 2:]  # past the header of the test that would run
+    lines = []
+    for line in body.splitlines():
+        # The project's import: ``from shop.codes import ...`` or ``... from "./title"``.
+        if line.startswith("from ") and not line.startswith("from hypothesis") or line.startswith("import ") and '".' in line:
+            continue
+        if line.strip().startswith("subject = "):
+            continue
+        if not line.startswith(("def test", "test(")):
+            for number, name in enumerate(sorted(names, key=len, reverse=True)):
+                line = re.sub(rf"(?:\bsubject\.|\b\w+\.)?(?<![\w]){re.escape(name)}\b", "FUNCTION" if number == 0 else "PARTNER", line)
+        lines.append(f"{comment} {line}".rstrip())
+    return "\n".join([
+        f"{comment} srcly prints no test that runs {target.name} ({target.file}:{target.line}): it cannot tell that running it is harmless.",
+        f"{comment} Reason: {reason}.",
+        f"{comment} Read the function and what it calls first. The outline below is commented out and leaves the calls to you.",
+        comment,
+        *lines,
+    ])
 
 
 def _pick(root: Path, targets: list[Target], at: str) -> Target:
@@ -117,11 +151,8 @@ def _result_check(returns: str) -> str:
     return f"assert {'result is None or ' if nullable else ''}isinstance(result, {kind})  # TODO: say what else is well-formed"
 
 
-def _module(root: Path, file: str) -> str:
-    """
-    The name a test imports ``file`` by: from the nearest folder with a project file (or its ``src/``), else the
-    scan root. A folder with no ``__init__.py`` on the way is a namespace package, part of the name.
-    """
+def _base(root: Path, file: str) -> Path:
+    """The folder a test imports ``file`` from: the nearest one with a project file (or its ``src/``), else the scan root."""
     path = root / file
     base = next(
         (d for d in path.parents if d.is_relative_to(root) and any((d / m).is_file() for m in ("pyproject.toml", "setup.py", "setup.cfg"))),
@@ -129,7 +160,12 @@ def _module(root: Path, file: str) -> str:
     )
     if path.is_relative_to(base / "src"):
         base = base / "src"
-    return module_name(path, base) or PurePosixPath(file).stem
+    return base
+
+
+def _module(root: Path, file: str) -> str:
+    """The name a test imports ``file`` by. A folder with no ``__init__.py`` on the way is a namespace package."""
+    return module_name(root / file, _base(root, file)) or PurePosixPath(file).stem
 
 
 def python_test(root: Path, target: Target) -> str:
@@ -336,6 +372,8 @@ def _header(comment: str, target: Target, checks: list[str]) -> list[str]:
     beside = f"save it beside {place}" if comment == "//" else f"save it with the project's tests; the function is at {place}"
     return [
         f"{comment} A property test to start from, printed by srcly. Nothing was written: {beside}.",
+        *([f"{comment} Every call in the function is on srcly's list of harmless ones, which is not proof: read it before you run this.",
+           f"{comment} Running this imports the module, and so runs its top-level code and that of the packages it imports."] if comment == "#" else []),
         f"{comment} The property comes from the function's shape, not from what it promises. Before you keep it, check:",
         *(f"{comment}  - {line}" for line in ["that this is the function's contract, and that the drawn inputs are ones it is meant to take.", *checks]),
         "",

@@ -71,7 +71,6 @@ def _print(capsys, root: Path, at: str) -> str:
     ("normalize_code", "@given(st.text())", "assert normalize_code(once) == once"),
     ("parse_price", "@given(st.text())", "assert result is None or isinstance(result, int)"),
     ("skip_dashes", "@given(st.text().filter(len), st.data())", "at = data.draw(st.integers(0, len(text) - 1))"),
-    ("Aisle.parse_aisle", "@given(st.text())", "result = subject.parse_aisle(value)"),
 ])
 def test_each_shape_prints_a_test_for_its_property(shop, capsys, name, inputs, body):
     before = sorted(p for p in shop.rglob("*"))
@@ -81,6 +80,12 @@ def test_each_shape_prints_a_test_for_its_property(shop, capsys, name, inputs, b
     assert "check:" in out and inputs in out and body in out
     assert "from shop.codes import " in out
     assert sorted(p for p in shop.rglob("*")) == before
+
+
+def test_a_method_that_needs_its_object_is_printed_as_comments(shop, capsys):
+    out = _print(capsys, shop, "shop/codes.py::Aisle.parse_aisle")
+    assert "needs a `Aisle`" in out and "# @given(st.text())" in out
+    assert all(line.startswith("#") for line in out.splitlines() if line.strip())
 
 
 def test_a_line_number_picks_the_function_around_it(shop, capsys):
