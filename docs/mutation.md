@@ -377,7 +377,7 @@ Two kinds of operator, each run one mutant at a time. Branch operators come from
 | swap-entry | two neighbors of a table in the function (Python) | exchanged: the values of two keys, or two items of a list that the function indexes |
 | swap-chars | two neighbors in a string that is indexed, `"kMG"[i]` (Python) | exchanged |
 | drop-clause | `a and b`, `a or b`, `0 <= x < 10` (Python) | `a`, `b`; `0 <= x`, `x < 10`: three at most for one chain |
-| drop-raise | `raise X` (Python) | `return`: the caller gets None in place of the error |
+| drop-raise | `raise X`, `raise` (Python) | `return`: the caller gets None in place of the error |
 | none-arg | the last argument a function of the project needs, and `str(x)` (Python) | `None` |
 
 swap-constant, string-literal and regex also change a module-level constant the function reads by name, such as `_BARE_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_$]*")` read by `_login_name`. A name counts when the function reads it free: not a parameter, not assigned in the function, not an attribute (`x.LIMIT`), and not only inside a log call or a raise. Its mutants run with that function's control and tests, and show the constant's line.
@@ -386,7 +386,7 @@ The three table operators are for data that looks tested because every mutant on
 
 drop-clause asks whether each clause of a condition matters by itself. It leaves a clause that only keeps the next one from failing, such as `x is not None` in `x is not None and x.price > 3` or `n != 0` before a division by `n`, and a fallback to an empty value, such as `or []`.
 
-drop-raise asks whether a test expects the error. It leaves `raise NotImplementedError` and a bare `raise`.
+drop-raise asks whether a test expects the error. It leaves `raise NotImplementedError`.
 
 none-arg asks whether a test looks at what a call was given. srcly reads the called function in the same file or in the file it is imported from, and leaves an argument that the function never reads.
 

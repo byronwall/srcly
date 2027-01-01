@@ -35,12 +35,12 @@ def test_a_raise_returns(tmp_path):
             try:
                 x.close()
             except OSError:
-                raise
+                raise  # passes the error on
 
             def inner():
                 raise KeyError(x)
             return inner
-        """) == ["return"]
+        """) == ["return", "return  # passes the error on"]
 
 
 def test_a_clause_that_goes_leaves_a_space_after_the_keyword(tmp_path):
