@@ -261,7 +261,7 @@ Without a warm session (`node --test`, `bun test`, `--cold`, a setup the warm se
 
 - Before the first ones, every copy runs the unmutated tests at the same time. When one fails, the tests collide (a fixed port, a file, a database), and the mutants run one at a time. They also do when the copies together are no faster, because the tests use many cores already.
 - Mutants beside others get a longer time limit: as many times longer as the unmutated tests took beside each other. So several mutants that hang wait together, once.
-- A mutant that crashed beside others runs again alone, and that answer counts.
+- A mutant that crashed beside others runs again alone, and that answer counts. So does one that a test caught beside others when no test then failed by itself.
 - After each part with a kill or a timeout, the unmutated tests run side by side once more. When they fail now, every mutant of the part that did not survive runs again alone, and the rest of the run goes one at a time.
 
 A note says when srcly went one at a time and why. `--jobs 1` always does. The `Runner` line and `cold_jobs` in the receipt say how many ran at once.

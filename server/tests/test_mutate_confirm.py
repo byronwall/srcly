@@ -396,6 +396,25 @@ def test_a_crash_beside_others_is_tried_again_alone(library, capsys, beside):
     assert not any("crash" in r for r in _rows(res).values())
 
 
+def test_a_kill_that_no_test_confirmed_beside_others_is_tried_again_alone(library, capsys, beside, monkeypatch):
+    want = _verdicts(_run(capsys, "library.py:fine", limit=FEW))
+    kills = list(want.values()).count("killed")
+    assert kills
+    run, singles = runners.Cold.run, []
+
+    def crashes_once(self, *a, **kw):
+        if isinstance(kw.get("only"), str) and (self.cwd / "library.py").read_text() != LIBRARY:
+            singles.append(kw["only"])
+            if len(singles) == 2:  # the first is the control's, the second the mutant's, beside others
+                self.ran, self.failed, self.crash = None, [], {"signal": "SIGSEGV", "exit": -11, "test": "", "output": []}
+                return "crashed", "died", 0
+        return run(self, *a, **kw)
+
+    monkeypatch.setattr(runners.Cold, "run", crashes_once)
+    res = _run(capsys, "library.py:fine", cold=True, jobs=3, limit=FEW)
+    assert res["cold_jobs"] == 3 and len(singles) == 1 + kills + 1 and _verdicts(res) == want
+
+
 def test_mutants_that_hang_wait_together_with_more_time(library, capsys, beside):
     def hangs(live, mutated):
         if live > 1 and not mutated:

@@ -2426,9 +2426,9 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
     def all_cold(part: list[tuple]) -> list[dict]:
         """
         Mutants with no warm runner. Several run at once, each in its own copy, when that pays. They then get more time,
-        as much as the unmutated tests are slower beside each other, so several that hang wait together, once. A crash
-        runs again alone, and when the unmutated tests no longer pass side by side after the part, so does everything
-        that did not survive.
+        as much as the unmutated tests are slower beside each other, so several that hang wait together, once. A crash,
+        or a kill that no test confirmed by itself, runs again alone. When the unmutated tests no longer pass side by
+        side after the part, so does everything that did not survive.
         """
         rows, todo = [], []
         for m, t in part:
@@ -2450,8 +2450,9 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
                 result["cold_jobs"] = wide[0]
                 del clean_crashes[crashed:]  # seen beside others
                 alone_clean.clear()
-                again = [x for x in todo if x[0]["outcome"] == "crashed"]
-                hit = [x for x in todo if x[0]["outcome"] in ("killed", "timeout", "not-a-kill")]
+                # So may be a kill whose test did not fail alone: another run beside that check can have changed its end.
+                again = [x for x in todo if x[0]["outcome"] == "crashed" or x[0]["outcome"] == "not-a-kill" and x[0].get("passed_over")]
+                hit = [x for x in todo if x[0]["outcome"] in ("killed", "timeout", "not-a-kill") and x not in again]
                 if hit and not life.progress.full and (clash := together(wide[0], run_tests)) and not runners.low_disk():
                     notes.append(f"the unmutated tests failed beside each other after the mutants ({clash}): {_n(len(hit), 'mutant')} ran again "
                                  "alone, and the rest one at a time")
