@@ -1692,6 +1692,10 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
         focus = c.focus
         for test in r["failed"][:ALONE]:
             if lost and not c.sound(cap):
+                if c.lost:
+                    r.update(outcome="not-run", why=c.lost, failed=[])
+                    r.pop("evidence", None)
+                    return
                 break  # what the lost run left behind could fail the next one
             c.focus = focus
             write(data)
@@ -1818,6 +1822,11 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
         if c.lost:
             life.progress.full = life.progress.full or c.lost
         return bool(life.progress.full)
+
+    def ended(r: dict, c: runners.Cold) -> None:
+        """A mutant that the disk ended ends the run, also when there is room again: later ones would hide that it has no verdict."""
+        if r["outcome"] == "not-run" and not c.closed:
+            life.progress.full = life.progress.full or r["why"]
 
     def disk_full(r: dict) -> bool:
         """Whether the disk is too full to run ``r``'s mutant: it is then not run, and no later mutant is either."""
@@ -1963,6 +1972,7 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
             if outcome == "crashed":
                 r["crash"] = cause_of(r, runner, limit, lambda d: clock.write(target, d), data, orig)
             stand_cold(r, runner, limit, lambda d: clock.write(target, d), data, orig)
+            ended(r, runner)
             runner.focus = None
         if warm_vt and isinstance(runner, runners.WarmVitest):
             r["runner"] = "warm"
@@ -2227,6 +2237,7 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
                         r["crash"] = cause_of(r, c, most, lambda d: s.clock.write(target, d), data, orig)
                     stand_cold(r, c, most, lambda d: s.clock.write(target, d), data, orig)
                     r["cold"]["outcome"] = r["outcome"]
+                    ended(r, c)
                 except BaseException as e:  # noqa: BLE001
                     return failed(e)
                 finally:

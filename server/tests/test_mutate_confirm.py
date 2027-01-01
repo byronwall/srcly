@@ -782,3 +782,75 @@ def test_two_confirmations_of_a_run_do_not_go_at_once(library, capsys, monkeypat
     _run(capsys, cmd=[], confirm_run=run_id)
     assert said[0].returncode != 0 and "still running" in said[0].stderr
 
+
+@pytest.mark.parametrize("filled", ["during", "after"])
+@pytest.mark.parametrize("nth", range(4, 12))
+def test_the_run_stops_with_its_results_whichever_cold_run_the_disk_fills_up_in(tmp_path, monkeypatch, capsys, nth, filled):
+    # Two tests see each other's leftovers, so the runs are: every test, a failing test alone, and the checks between them.
+    monkeypatch.setenv("SRCLY_CACHE_DIR", str(tmp_path / "cache"))
+    top = tmp_path / "shop"
+    top.mkdir()
+    monkeypatch.chdir(top)
+    (top / "shop.py").write_text("def price(n):\n    if n > 3:\n        return 7\n    return n\n")
+    (top / "test_shop.py").write_text("from shop import price\n\n\ndef test_few():\n    assert price(2) == 2\n\n\n"
+                                      "def test_many():\n    assert price(9) == 7\n")
+    subprocess.run(["git", "init", "-q"], check=True)
+    subprocess.run(["git", "add", "-A"], check=True)
+    real, calls = runners.Cold.run, []
+
+    def run(self, timeout, **kw):
+        calls.append(1)
+        if len(calls) == nth and filled == "during":
+            self.stopped = True
+            return "not-run", runners.disk_why(), 0  # as ``run`` says it; the disk has room again at once
+        got = real(self, timeout, **kw)
+        if len(calls) == nth:
+            monkeypatch.setattr(runners, "floor", 1 << 62)
+        return got
+
+    monkeypatch.setattr(runners.Cold, "run", run)
+    command.run("shop.py:price", PYTEST, tests=["test_shop.py"], cold=True, jobs=1, fmt="json")
+    res = json.loads(capsys.readouterr().out)
+    rows = [r["outcome"] for r in res["rows"]]
+    assert res["end"]["reason"] == res["unfinished"]["reason"] == "disk" and len(calls) <= nth + 1
+    assert rows[-1] == "not-run" and set(rows) <= {"killed", "survived", "not-run"}
+    assert rows[0] == ("not-run" if (nth, filled) == (4, "during") else "killed")  # the 4th checks the control's kill
+
+
+def test_a_mutant_whose_runs_alone_the_disk_ended_has_no_verdict(tmp_path, monkeypatch, capsys):
+    # Its first failing test hangs alone, and the check before the next one finds no room.
+    monkeypatch.setenv("SRCLY_CACHE_DIR", str(tmp_path / "cache"))
+    top = tmp_path / "shop"
+    top.mkdir()
+    monkeypatch.chdir(top)
+    (top / "shop.py").write_text("def price(n):\n    return n\n")
+    (top / "test_shop.py").write_text("from shop import price\n\n\ndef test_few():\n    assert price(2) == 2\n\n\n"
+                                      "def test_many():\n    assert price(9) == 9\n")
+    subprocess.run(["git", "init", "-q"], check=True)
+    subprocess.run(["git", "add", "-A"], check=True)
+    real, alone = runners.Cold.run, []
+
+    def run(self, timeout, only=None, **kw):
+        mutated = "return None" in (self.cwd / "shop.py").read_text()
+        if mutated and only:
+            alone.append(only)
+            self.stopped = True
+            return "timeout", "ran past 5 s", 0
+        if alone:
+            self.stopped = True
+            return "not-run", runners.disk_why(), 0
+        return real(self, timeout, only=only, **kw)
+
+    monkeypatch.setattr(runners.Cold, "run", run)
+    command.run(None, PYTEST, replaces=["shop.py:return n::return None"], tests=["test_shop.py"], cold=True, jobs=1, fmt="json")
+    res = json.loads(capsys.readouterr().out)
+    assert alone == ["test_shop.py::test_few"]
+    assert res["rows"][-1]["outcome"] == "not-run" and res["unfinished"]["reason"] == "disk"
+
+
+def test_a_full_disk_during_the_last_mutant_leaves_the_run_unfinished(library, capsys, monkeypatch):
+    wait = runners.Cold._wait
+    monkeypatch.setattr(runners.Cold, "_wait", lambda self, *a: runners.disk_why() if "days * 3" in (self.cwd / "library.py").read_text()
+                        else wait(self, *a))
+    res = _run(capsys, cold=True, replaces=["library.py:days * 2::days * 3"], jobs=1)
+    assert res["unfinished"]["reason"] == res["end"]["reason"] == "disk" and res["unfinished"]["mutants"] == 1
