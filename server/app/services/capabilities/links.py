@@ -19,10 +19,11 @@ COMMITS = 1000  # how far back co-change looks
 BULK = 40  # a commit that touches more files than this is a sweep (a rename, a format); skip it
 
 
-def imports(root: Path) -> Dict[str, Set[str]]:
+def imports(root: Path, language: str | None = None) -> Dict[str, Set[str]]:
     """Repo-relative file → the repo files it imports (externals and self-imports left out). Every
-    file the graph read is a key, so a missing key means its imports are unknown, not empty."""
-    return edges(root)[0]
+    file the graph read is a key, so a missing key means its imports are unknown, not empty. With
+    ``language`` (``py`` or ``ts``), only that one's files, which takes less time to build."""
+    return _links(root, language)[0]
 
 
 def through_barrels(root: Path) -> Dict[str, Set[str]]:
@@ -48,50 +49,55 @@ def edges(root: Path) -> Tuple[Dict[str, Set[str]], Dict[str, Set[str]]]:
     return _links(root)[:2]
 
 
-def _links(root: Path) -> Tuple[Dict[str, Set[str]], Dict[str, Set[str]], Dict[str, Set[str]]]:
+def _links(root: Path, language: str | None = None) -> Tuple[Dict[str, Set[str]], Dict[str, Set[str]], Dict[str, Set[str]]]:
     """The file links, from disk while nothing they were built from changed: the scan fingerprint
     (every listed file's stat, srcly's version) and every tsconfig the resolver read, ignored or
-    outside the root included. Building the import graph takes seconds on a big repo; the links are small."""
+    outside the root included. Building the import graph takes seconds on a big repo; the links are small.
+    With ``language``, that one's files only, from the whole repo's links when those still hold. Both are parts of one
+    file under one key, so an older part never outlives a build for another state of the repo."""
     from app.services import inputs
+    from app.services.deps.graph import LANGUAGES
 
     root = root.resolve()
     key = list(inputs.key(root))
     store = _store(root)
+    parts: dict = {}
     try:
         data = json.loads(store.read_text())
-        if data["key"] == key and inputs.unchanged(data["configs"]):
-            inputs.carry(data["configs"])
-            return tuple({f: set(ts) for f, ts in data[k].items()} for k in ("imports", "barrels", "named"))
+        if data["key"] == key:
+            parts = dict(data["parts"])
+        for name in dict.fromkeys(("all", language or "all")):
+            part = parts.get(name)
+            if part is not None and inputs.unchanged(part["configs"]):
+                inputs.carry(part["configs"])
+                return tuple({f: set(ts) for f, ts in part[k].items() if not language or Path(f).suffix in LANGUAGES[language]}
+                             for k in ("imports", "barrels", "named"))
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
-        pass
+        parts = {}
     with inputs.recording() as reads:  # stamped when read, so an edit during the build misses next time
-        out, barrels, named = _build(root)
+        out, barrels, named = _build(root, language)
+    parts[language or "all"] = {
+        "configs": {str(p): st for p, st in sorted(reads.items())},
+        "imports": {f: sorted(ts) for f, ts in out.items()},
+        "barrels": {f: sorted(ts) for f, ts in barrels.items()},
+        "named": {f: sorted(ts) for f, ts in named.items()},
+    }
     try:
         store.parent.mkdir(parents=True, exist_ok=True)
         tmp = store.with_name(f"{store.name}.{os.getpid()}.{threading.get_ident()}.tmp")
-        tmp.write_text(
-            json.dumps(
-                {
-                    "key": key,
-                    "configs": {str(p): st for p, st in sorted(reads.items())},
-                    "imports": {f: sorted(ts) for f, ts in out.items()},
-                    "barrels": {f: sorted(ts) for f, ts in barrels.items()},
-                    "named": {f: sorted(ts) for f, ts in named.items()},
-                }
-            )
-        )
+        tmp.write_text(json.dumps({"key": key, "parts": parts}))
         os.replace(tmp, store)
     except OSError:
         pass
     return out, barrels, named
 
 
-def _build(root: Path) -> Tuple[Dict[str, Set[str]], Dict[str, Set[str]], Dict[str, Set[str]]]:
+def _build(root: Path, language: str | None = None) -> Tuple[Dict[str, Set[str]], Dict[str, Set[str]], Dict[str, Set[str]]]:
     from app.services.deps.graph import build_dependency_graph
 
     # Never the in-memory graph: its key is the source files only, so a tsconfig edit would reuse an
     # old graph and save it under the new disk key.
-    graph = build_dependency_graph(root, use_cache=False)
+    graph = build_dependency_graph(root, use_cache=False, language=language)
     files: Dict[str, str] = {}
     for n in graph.nodes:
         if n.kind == "file" and n.abs_path:
