@@ -1889,6 +1889,32 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
                                   "with the mutant (skipped, say), and no other test failed")
         return outcome, why
 
+    loading: set[tuple] = set()  # (target, function) that also runs while a module loads, before any test
+    loading_note = threading.Lock()
+
+    def reach(r: dict, t: _Target, c, got: tuple, cap: float, write, data: bytes, orig: bytes) -> tuple[tuple, bytes]:
+        """
+        A control's run, ``got``. When its throw kept every test from running, because a module calls the function as it
+        loads, the control runs again and throws only while a test runs. That still proves that a test reaches the
+        function, and a function that only runs at import survives it. The run that counts, and the file it ran on.
+        """
+        if r["kind"] != "control" or got[0] != "not-a-kill" or c.kind != "pytest" or c.ran:
+            return got, data
+        data = gen.control_in_tests(data)
+        write(data)
+        try:
+            got = c.run(cap)
+        finally:
+            write(orig)
+        with loading_note:
+            say = lambda: (f"{_n(len(loading), 'function')} also {'runs' if len(loading) == 1 else 'run'} while a module loads, before any "  # noqa: E731
+                           f"test: the control{'' if len(loading) == 1 else 's'} threw only while a test ran")
+            if (old := say()) in notes:
+                notes.remove(old)
+            loading.add((id(t), r.get("function")))
+            notes.append(say())
+        return got, data
+
     clean_crashes: list[bool] = []  # the tests also crashed with nothing changed: later crashes need no check
 
     def cause_of(r: dict, c, cap: float, write, data: bytes, orig: bytes) -> dict:
@@ -2005,6 +2031,8 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
                 outcome, why, _, secs = timed(limit)
         finally:
             clock.write(target, orig)
+        if isinstance(runner, runners.Cold):
+            (outcome, why, _), data = reach(r, t, runner, (outcome, why, 0), limit, lambda d: clock.write(target, d), data, orig)
         failed = list(getattr(runner, "failed", []) or []) if outcome == "killed" else []
         if isinstance(runner, runners.Cold):
             outcome, why = answered(runner, outcome, why)
@@ -2283,9 +2311,10 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
                     tt = time.perf_counter()
                     cap = most * again_by if "first_try" in r else most
                     try:
-                        outcome, why, _ = c.run(cap)
+                        got = c.run(cap)
                     finally:
                         s.clock.write(target, orig)
+                    (outcome, why, _), data = reach(r, t, c, got, cap, lambda d: s.clock.write(target, d), data, orig)
                     secs = time.perf_counter() - tt
                     outcome, why = answered(c, outcome, why)
                     r["cold"] = {"outcome": outcome, "why": why, "secs": round(secs, 3)} | ({"cut": c.cut} if c.cut else {})
