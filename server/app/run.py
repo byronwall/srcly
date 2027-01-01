@@ -644,6 +644,10 @@ def _headless_parser() -> argparse.ArgumentParser:
     mutate_parser.add_argument("--base", metavar="REF", help="The change's base (a branch or commit; srcly diffs from its merge base): srcly's own mutants run only on statements the change touches (--whole-function runs them all), and a kill by a test the change touched is claimed. With --changed, the diff whose functions run (to HEAD and the working tree); default: this branch against its base.")
     mutate_parser.add_argument("--cold", action="store_true", help="Run the command once per mutant; no warm Vitest or pytest worker.")
     mutate_parser.add_argument("--no-confirm", action="store_true", help="Leave out the cold runs, which give the verdict on each mutant that no test killed in memory: much faster when the tests are slow or the mutants many. Those mutants are listed as unconfirmed, or as in need of a cold run, and never as survived.")
+    mutate_parser.add_argument("--confirm", nargs="?", const="last", metavar="RUN", help="Give the mutants that a run with --no-confirm left without a verdict their cold runs, by its ID (without one: this checkout's newest such run), with its command and tests. All of them, unless --top, --id or --needs-cold chooses. The verdicts go into that run's record.")
+    mutate_parser.add_argument("--top", type=_positive_int, metavar="N", help="With --confirm: only the first N unconfirmed mutants, in the report's order (with --needs-cold: of those).")
+    mutate_parser.add_argument("--id", dest="ids", action="append", metavar="ID", help="With --confirm: only this mutant. Repeat it for more.")
+    mutate_parser.add_argument("--needs-cold", action="store_true", help="With --confirm: only the mutants that nothing in memory judged (refused, timed out, crashed).")
     mutate_parser.add_argument("--jobs", type=_positive_int, help="Mutants run at once by the warm pytest session, and cold runs at once (each in its own copy). Default: half the cores, at most 8.")
     mutate_parser.add_argument("--timeout", type=float, help="Seconds per mutant. Default: max(5, 10 x the unmutated run).")
     mutate_parser.add_argument("--limit", type=_positive_int, help="Run the control and the first N mutants only.")
@@ -937,7 +941,7 @@ def _dispatch(args) -> None:
             replay=args.replay, receipt=args.receipt, jobs=args.jobs, changed=args.changed, base=args.base,
             max_functions=args.max_functions, undo=args.undo, budget=args.budget, whole_function=args.whole_function,
             carry_on=args.resume, within=args.within, hold_out=args.hold_out, held_out=args.held_out,
-            no_confirm=args.no_confirm,
+            no_confirm=args.no_confirm, confirm_run=args.confirm, top=args.top, ids=args.ids, needs_cold=args.needs_cold,
         ))
     if args.command == "refs":
         from app.services.symbols import refs

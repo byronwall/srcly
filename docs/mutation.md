@@ -298,7 +298,20 @@ The report lists them in sections of their own and never calls them survivors. T
 
 With a runner that has no warm session (`node --test`, `bun test`), or when the session does not start, every mutant needs a cold run, so `--no-confirm` gives you only the controls. It does not go with `--cold`, `--undo` or `--replay`.
 
-`--resume` on such a run gives those mutants their cold runs (`resumed.unconfirmed` counts them), unless you give it `--no-confirm` too.
+### Confirm them later (`--confirm`)
+
+```bash
+srcly mutate --confirm --top 20               # this checkout's newest run with --no-confirm
+srcly mutate --confirm r20270101-101502-3f2a  # every mutant of that run without a verdict
+srcly mutate --confirm --id m9eb0de0011       # one of them; repeat --id for more
+srcly mutate --confirm --needs-cold           # only those that nothing in memory judged
+```
+
+`--confirm` gives the chosen mutants their cold runs, with that run's command and tests: one baseline, one control for each function with a chosen mutant, then the cold runs, up to `--jobs` at once. It starts no warm session. `--top` takes the first unconfirmed ones in the report's order, leads first. The report holds the chosen mutants only, and says how many of that run still have no verdict.
+
+The verdicts go into that run's record, so a mutant is confirmed once, and `--confirm` for one that has its verdict says what it was. `srcly mutate --resume <run> --no-confirm` prints the whole list with the new verdicts in it. They are for the code and the tests as they are now: when something changed since the run, the report names it, each of these rows in the record has it in `since`, and a mutant that is no longer in the code is counted as gone. With `--budget`, the mutants it did not get to stay without a verdict. In the receipt, `confirmed` has the `run`, how many were `chosen` and `settled`, those `gone`, what `changed`, and what is `left`.
+
+`--resume` on such a run without `--no-confirm` gives all of those mutants their cold runs (`resumed.unconfirmed` counts them), unless you give it `--no-confirm` too.
 
 ## A run that ends early
 

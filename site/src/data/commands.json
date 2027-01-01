@@ -1069,6 +1069,34 @@
     "takes_value": false
    },
    {
+    "name": "--confirm",
+    "help": "Give the mutants that a run with --no-confirm left without a verdict their cold runs, by its ID (without one: this checkout's newest such run), with its command and tests. All of them, unless --top, --id or --needs-cold chooses. The verdicts go into that run's record.",
+    "positional": false,
+    "required": false,
+    "takes_value": true
+   },
+   {
+    "name": "--top",
+    "help": "With --confirm: only the first N unconfirmed mutants, in the report's order (with --needs-cold: of those).",
+    "positional": false,
+    "required": false,
+    "takes_value": true
+   },
+   {
+    "name": "--id",
+    "help": "With --confirm: only this mutant. Repeat it for more.",
+    "positional": false,
+    "required": false,
+    "takes_value": true
+   },
+   {
+    "name": "--needs-cold",
+    "help": "With --confirm: only the mutants that nothing in memory judged (refused, timed out, crashed).",
+    "positional": false,
+    "required": false,
+    "takes_value": false
+   },
+   {
     "name": "--jobs",
     "help": "Mutants run at once by the warm pytest session, and cold runs at once (each in its own copy). Default: half the cores, at most 8.",
     "positional": false,

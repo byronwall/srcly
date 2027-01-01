@@ -495,7 +495,8 @@ def run(at: str | list[str] | None, cmd: list[str], *, tests: list[str] | None =
         receipt: str | None = None, jobs: int | None = None, changed: bool = False, base: str | None = None,
         max_functions: int | None = None, undo: str | bool | None = None, budget: float | None = None,
         whole_function: bool = False, carry_on: str | None = None, within: list[str] | None = None,
-        hold_out: float | None = None, held_out: str | None = None, no_confirm: bool = False) -> int:
+        hold_out: float | None = None, held_out: str | None = None, no_confirm: bool = False,
+        confirm_run: str | None = None, top: int | None = None, ids: list[str] | None = None, needs_cold: bool = False) -> int:
     """
     One run: ``--at``'s own mutants, the caller-written ``--patch`` and ``--replace`` mutants, or both, on one file;
     or ``--replay`` one recorded mutant; or one session for several functions: every function a diff changed
@@ -505,7 +506,8 @@ def run(at: str | list[str] | None, cmd: list[str], *, tests: list[str] | None =
     puts the edits of a change back instead (``undo.py``): True for the uncommitted change or ``base``'s, else a commit.
     ``carry_on`` is a recorded run to go on with (``--resume``): what to mutate, the command and the tests are its own.
     ``hold_out`` sets a percent of the mutants aside, and ``held_out`` runs the ones a recorded run set aside (``holdout.py``).
-    ``no_confirm`` leaves the cold runs of the mutants out (``confirm.py``).
+    ``no_confirm`` leaves the cold runs of the mutants out, and ``confirm_run`` gives a recorded run's its
+    cold runs: all of them, the first ``top``, those in ``ids`` or only the ``needs_cold`` ones (``confirm.py``).
     """
     here = Path.cwd().resolve()
     asked = {"at": at, "cmd": cmd, "tests": tests, "cold": cold, "timeout": timeout, "limit": limit, "patches": patches,
@@ -522,6 +524,20 @@ def run(at: str | list[str] | None, cmd: list[str], *, tests: list[str] | None =
     try:
         with lifecycle.Lifecycle(result, receipt) as life:
             old = None
+            chosen = None
+            if (top or ids or needs_cold) and not confirm_run:
+                raise SystemExit("srcly mutate: --top, --id and --needs-cold choose the mutants of --confirm")
+            if confirm_run:
+                if list_only or replay or undo or carry_on or held_out or no_confirm or any(v for k, v in asked.items() if k != "timeout"):
+                    raise SystemExit("srcly mutate: --confirm runs a recorded run's mutants as it was asked; give only --top, --id, "
+                                     "--needs-cold, --budget, --jobs, --timeout, --format or --receipt with it")
+                if ids and (top or needs_cold):
+                    raise SystemExit("srcly mutate: --id names the mutants; give no --top or --needs-cold with it")
+                old = resume.load(confirm_run, here, no_verdict=True)
+                chosen = confirm.Chosen(old, top, ids, needs_cold)
+                asked = {**asked, **old.asked["asked"], **({"timeout": timeout} if timeout is not None else {})}
+                here = Path(old.asked["cwd"])
+                os.chdir(here)
             if carry_on or held_out:
                 may = ("timeout", "tests") if held_out else ("timeout",)
                 if list_only or replay or undo or (carry_on and held_out) or any(v for k, v in asked.items() if k not in may):
@@ -540,15 +556,16 @@ def run(at: str | list[str] | None, cmd: list[str], *, tests: list[str] | None =
             if no_confirm and (undo or replay or asked["cold"]):
                 raise SystemExit("srcly mutate: --no-confirm leaves out the cold runs after a run in memory; give no --cold, --undo or "
                                  "--replay with it")
-            hold = holdout.Holdout(asked["hold_out"], asked["held"])
+            hold = chosen or holdout.Holdout(asked["hold_out"], asked["held"])
             if hold.percent is not None and (undo or replay):
                 raise SystemExit("srcly mutate: --hold-out sets srcly's own mutants aside; give no --undo or --replay with it")
             wrote = [*(old.asked.get("receipts", []) if old else []), *([receipt] if receipt else [])]
-            done = life.progress = progress.Progress(None if replay else {"cwd": str(here), "asked": asked, "receipts": wrote},
+            done = life.progress = progress.Progress(None if replay else {"cwd": str(here), "asked": asked, "receipts": wrote}
+                                                     | ({"order": old.asked.get("order")} if chosen else {}),
                                                      None if undo else budget, life.started, old, hold, no_confirm)
             try:
                 code = _start(life, result, here, fmt=fmt, list_only=list_only, replay=replay, jobs=jobs, undo=undo,
-                              budget=budget, **{k: v for k, v in asked.items() if k not in ("hold_out", "held")})
+                              budget=budget, **{k: v for k, v in asked.items() if k not in ("hold_out", "held")} | ({"cold": True} if chosen else {}))
             finally:
                 done.end(result)
                 confirm.end(result)
@@ -970,6 +987,8 @@ def _run(result: dict, at, cmd, tests, cold, timeout, limit, fmt, list_only, pat
         own, aside = life.progress.hold.split(own, sid)
         if aside:
             result["aside"] = aside
+    if isinstance(life.progress.hold, confirm.Chosen):
+        cms, _ = life.progress.hold.split(cms, lambda m: m.id)
     ms = own + cms
     groups = {sid(m): fn_name for m in own}
     controls: dict[str, gen.Mutant | None] = {}
@@ -1767,6 +1786,7 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
         r.pop("passed_over", None)
         return True
 
+    side_by_side = isinstance(life.progress.hold, confirm.Chosen)  # --confirm: cold runs are all it has to do
     clean_crashes: list[bool] = []  # the tests also crashed with nothing changed: later crashes need no check
 
     def cause_of(r: dict, c, cap: float, write, data: bytes, orig: bytes) -> dict:
@@ -2368,10 +2388,29 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
         got = first(BASELINE_LIMIT, stall)
         return *got, runner.took if runner.left_out else time.perf_counter() - t
 
+    def all_cold(part: list[tuple]) -> list[dict]:
+        """Mutants that go straight to a cold run, several at once."""
+        rows, todo = [], []
+        for m, t in part:
+            r = t.row(m)
+            data = m.apply(t.plan.src)
+            if broken := gen.still_parses(t.path, t.plan.src, data):
+                r.update(outcome="not-a-kill", why=broken, failed=[])
+            else:
+                todo.append((r, data, t))
+            rows.append(r)
+        cold_limit[0] = limit
+        tt = time.perf_counter()
+        cold_runs(todo, run_tests)
+        result["confirm_s"] = round(result.get("confirm_s", 0.0) + time.perf_counter() - tt, 2)
+        return rows
+
     def some(part: list[tuple]) -> list[dict]:
         """A part of the mutants, each (mutant, target), to their final rows."""
         if isinstance(runner, runners.WarmSession):
             return batch([(m, None) for m, _ in part], limit, run_tests)
+        if side_by_side and part[0][0].kind != "control":
+            return all_cold(part)
         got = [mutant(m, limit, run_tests) for m, _ in part]
         flush(limit, run_tests)
         return got
@@ -2489,7 +2528,7 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
     result["tried"] = tried
     life.progress.ready([os.path.relpath(cwd / x, top) for x in result["tests"]], env, kind, result.get("left_out", []))
     if many:
-        return _run_many_in_session(targets, result, fmt, jobs, isinstance(runner, runners.Cold), some, judge, life.progress)
+        return _run_many_in_session(targets, result, fmt, jobs, isinstance(runner, runners.Cold) and not side_by_side, some, judge, life.progress)
     t = targets[0]
     ms, row, controls = t.ms, t.row, t.controls
     result["control"] = control
@@ -2518,7 +2557,7 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
     for r in rows:
         life.progress.keep(t, r)
     todo = [m for m in rest if row(m)["function"] not in dead]
-    done = iter(life.progress.run([(m, t) for m in todo], some, jobs, isinstance(runner, runners.Cold)))
+    done = iter(life.progress.run([(m, t) for m in todo], some, jobs, isinstance(runner, runners.Cold) and not side_by_side))
     for m in rest:
         r = row(m)
         if r["function"] in dead:
