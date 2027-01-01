@@ -813,7 +813,8 @@ def test_the_run_stops_with_its_results_whichever_cold_run_the_disk_fills_up_in(
     command.run("shop.py:price", PYTEST, tests=["test_shop.py"], cold=True, jobs=1, fmt="json")
     res = json.loads(capsys.readouterr().out)
     rows = [r["outcome"] for r in res["rows"]]
-    assert res["end"]["reason"] == res["unfinished"]["reason"] == "disk" and len(calls) <= nth + 1
+    # A run that ends at once never looks at the disk, so the mutant may still get its two checks; no later one starts.
+    assert res["end"]["reason"] == res["unfinished"]["reason"] == "disk" and len(calls) <= nth + 2
     assert rows[-1] == "not-run" and set(rows) <= {"killed", "survived", "not-run"}
     assert rows[0] == ("not-run" if (nth, filled) == (4, "during") else "killed")  # the 4th checks the control's kill
 
