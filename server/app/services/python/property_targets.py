@@ -99,7 +99,10 @@ _READ_METHODS = frozenset(
 )
 # Writes to the receiver: allowed on a value the function made.
 _MUTATORS = frozenset("add append appendleft clear discard extend extendleft insert pop popitem popleft remove reverse rotate setdefault sort subtract update".split())
-_ARGUMENT_MUTATORS = frozenset("bisect.insort bisect.insort_left bisect.insort_right heapq.heapify heapq.heappop heapq.heappush heapq.heappushpop heapq.heapreplace".split())
+_ARGUMENT_MUTATORS = frozenset(
+    "bisect.insort bisect.insort_left bisect.insort_right heapq.heapify heapq.heappop heapq.heappush heapq.heappushpop heapq.heapreplace "
+    "operator.delitem operator.iadd operator.iand operator.iconcat operator.imul operator.ior operator.isub operator.ixor operator.setitem".split()
+)
 _PURE_DECORATORS = frozenset({"classmethod", "functools.cache", "functools.lru_cache", "staticmethod"})
 _IMMUTABLE_TYPES = frozenset("bool bytes float frozenset int str tuple".split())
 _PLAIN_TYPES = _IMMUTABLE_TYPES | frozenset(
@@ -609,6 +612,16 @@ class _Project:
                 node = node.value
             return constructing and isinstance(node, ast.Name) and node.id == "self" or fn.own(node)
 
+        def held(node: ast.AST, seen: frozenset[str] = frozenset()) -> bool:
+            """Whether the module or an import holds the value, also under another name given here."""
+            while isinstance(node, (ast.Attribute, ast.Subscript)):
+                node = node.value
+            if not isinstance(node, ast.Name) or node.id in seen:
+                return False
+            if node.id in local:
+                return any(isinstance(v, (ast.Name, ast.Attribute, ast.Subscript)) and held(v, seen | {node.id}) for v in local[node.id])
+            return node.id not in module.functions and node.id not in module.classes and not hasattr(builtins, node.id)
+
         def follow(hit: tuple[str, _Module, str]) -> None:
             kind, owner, name = hit
             if kind == "function":
@@ -632,6 +645,9 @@ class _Project:
                     return True
                 if name in fn.imports:
                     return imported(fn.imports[name], call)
+                # ``next`` moves its iterator on: the next caller of a module's iterator gets another value.
+                if name == "next" and call.args and held(call.args[0]):
+                    return False
                 return name in _BUILTINS
             if not isinstance(func, ast.Attribute):
                 return False
