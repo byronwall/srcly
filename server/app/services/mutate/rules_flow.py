@@ -26,9 +26,11 @@ def clauses(nodes, add: Add) -> None:
     in the middle. Not a clause that only keeps a later one from failing: ``x`` in ``x is not None and x.y``. And
     ``0 <= x < 10`` → ``0 <= x`` and ``x < 10``."""
     for n in nodes:
-        if n.type == "comparison_operator" and len(n.named_children) == 3:
-            low, x, high = n.named_children
-            add("drop-clause", low.start_byte, x.start_byte, "", line(n))
+        sides = [c for c in n.named_children if c.type != "comment"]
+        if n.type == "comparison_operator" and len(sides) == 3 and len(n.named_children) == 3:
+            low, x, high = sides
+            if not (text(low) == "0" and x.type == "call" and text(x.child_by_field_name("function")) in ("len", "ord", "abs")):
+                add("drop-clause", low.start_byte, x.start_byte, "", line(n))
             add("drop-clause", x.end_byte, high.end_byte, "", line(n))
         if n.type != "boolean_operator" or _operator(n.parent) == _operator(n):
             continue
@@ -50,8 +52,13 @@ def _parts(n) -> list:
 
 
 def _guards(clause, later: list) -> bool:
-    """Whether a later clause uses what this one tests: ``x``, ``not x``, ``x is None``, ``isinstance(x, str)``."""
+    """Whether a later clause uses what this one tests: ``x``, ``not x``, ``x is None``, ``isinstance(x, str)``, and
+    ``x != 0`` before a division by ``x``."""
     x = clause
+    if x.type == "comparison_operator" and len(x.named_children) == 2 and text(x.named_children[1]) == "0":
+        by = text(x.named_children[0])
+        return any(k.type == "binary_operator" and text(k.child_by_field_name("operator")) in ("/", "//", "%")
+                   and text(k.child_by_field_name("right")) == by for part in later for k in _walk(part))
     if x.type == "not_operator":
         x = x.named_children[0]
     if x.type == "comparison_operator" and len(x.named_children) == 2 and x.named_children[1].type == "none":
@@ -68,9 +75,18 @@ def _clauses_of(fn):
             yield n
 
 
+def _in_group(n) -> bool:
+    """In an ``except*`` handler, which may not return."""
+    while n is not None and n.type != "function_definition":
+        if n.type == "except_group_clause" or (n.type == "except_clause" and any(c.type in ("*", "except*") for c in n.children)):
+            return True
+        n = n.parent
+    return False
+
+
 def raises(fn, add: Add) -> None:
     """``raise X`` → ``return``: the caller gets None in place of an error. Not a bare ``raise``: a test that gets that far
     expects the error, and the handler's other mutants show when none does."""
     for n in _clauses_of(fn):
-        if n.type == "raise_statement" and n.named_children and "NotImplementedError" not in text(n):
+        if n.type == "raise_statement" and n.named_children and "NotImplementedError" not in text(n) and not _in_group(n):
             _replace(add, "drop-raise", n, "return")

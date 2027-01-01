@@ -76,8 +76,11 @@ def add_rules(fn, root, path: Path, add: Add) -> None:
 
     def add(kind: str, start: int, end: int, new: str, row: int) -> None:
         """``if(a) and b`` without its first clause is ``if b``, not ``ifb``."""
-        before, after = src[start - 1 : start].decode(errors="replace"), new[:1] or src[end : end + 1].decode(errors="replace")
-        plain(kind, start, end, f" {new}" if _joins(before, after) else new, row)
+        before, after = (src[i : i + 1].decode(errors="replace") for i in (start - 1, end))
+        if before == "{" and new[:1] == "{":  # in an f-string, `{{` is a brace
+            return
+        left = " " if _joins(before, new[:1] or after) else ""
+        plain(kind, start, end, left + new + (" " if new and after not in ("'", '"') and _joins(new[-1], after) else ""), row)
 
     nodes = list(own(fn))
     types = _types(root, path)

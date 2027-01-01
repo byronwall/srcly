@@ -384,7 +384,7 @@ swap-constant, string-literal and regex also change a module-level constant the 
 
 The three table operators are for data that looks tested because every mutant on its line is caught: blanking a whole table breaks the first test that reads it, and one wrong entry breaks only the test for that entry. A table is a dict, list, tuple or set with three entries or more, in the function or in a module-level constant it reads by name. It gets three mutants at most, always at the same places: two entries exchanged at its end, two in its middle, and, for a module-level table, one value changed near its start. Where the order means nothing (a set, a list that the function only loops over or tests with `in`) nothing is exchanged. A mutant of a module-level table runs cold, as every change to module-level code does.
 
-drop-clause asks whether each clause of a condition matters by itself. It leaves a clause that only keeps the next one from failing, such as `x is not None` in `x is not None and x.price > 3`, and a fallback to an empty value, such as `or []`.
+drop-clause asks whether each clause of a condition matters by itself. It leaves a clause that only keeps the next one from failing, such as `x is not None` in `x is not None and x.price > 3` or `n != 0` before a division by `n`, and a fallback to an empty value, such as `or []`.
 
 none-truthy asks whether a test passes a 0 or an empty value. srcly leaves it out where it can tell that the value is never 0 or empty: a regex match, a class of the project without `__len__` or `__bool__`, a value the function uses as an object.
 

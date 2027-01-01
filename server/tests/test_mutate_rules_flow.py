@@ -56,3 +56,23 @@ def test_a_clause_that_falls_back_to_an_empty_value_stays(tmp_path):
         def f(shop):
             return shop.items or []
         """) == ["return []"]
+
+
+def test_a_clause_that_cannot_fail_stays(tmp_path):
+    assert made(tmp_path, "drop-clause", """
+        def f(x, rows):
+            if 0 <= len(rows) < 9:
+                return x != 0 and 1 / x
+            return (x <  # the cap
+                    5)
+        """) == ["if 0 <= len(rows):", "return x != 0"]
+
+
+def test_a_raise_in_an_exception_group_stays(tmp_path):
+    assert made(tmp_path, "drop-raise", """
+        def f(g):
+            try:
+                g()
+            except* ValueError as e:
+                raise KeyError(3)
+        """) == []
