@@ -1034,6 +1034,13 @@
     "takes_value": true
    },
    {
+    "name": "--against",
+    "help": "Before and after: run the mutants of an earlier run again, by the ID its report ends with (without one: this checkout's newest run), with the tests as they are now, and count the newly caught, the ones that still survive, the ones no longer caught and the ones that cannot be compared. The earlier record stays as it is. Name new test files with --tests when that run named its own.",
+    "positional": false,
+    "required": false,
+    "takes_value": true
+   },
+   {
     "name": "--receipt",
     "help": "Also write the JSON receipt (every field --format json prints) to FILE.",
     "positional": false,

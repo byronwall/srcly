@@ -37,7 +37,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Iterator
 
-from app.services.mutate import caller, callers, confirm, copies, holdout, judgments, lifecycle, probe, progress, reaper, resume
+from app.services.mutate import against, caller, callers, confirm, copies, holdout, judgments, lifecycle, probe, progress, reaper, resume
 from app.services.mutate import mutants as gen
 from app.services.mutate import runners
 from app.services.mutate import whole as whole_files
@@ -499,7 +499,7 @@ def run(at: str | list[str] | None, cmd: list[str], *, tests: list[str] | None =
         whole_function: bool = False, carry_on: str | None = None, within: list[str] | None = None,
         hold_out: float | None = None, held_out: str | None = None, no_confirm: bool = False,
         confirm_run: str | None = None, top: int | None = None, ids: list[str] | None = None, needs_cold: bool = False,
-        probing: probe.Probe | None = None) -> int:
+        probing: probe.Probe | None = None, compare: str | None = None) -> int:
     """
     One run: ``--at``'s own mutants, the caller-written ``--patch`` and ``--replace`` mutants, or both, on one file;
     or ``--replay`` one recorded mutant; or one session for several functions: every function a diff changed
@@ -511,12 +511,13 @@ def run(at: str | list[str] | None, cmd: list[str], *, tests: list[str] | None =
     ``hold_out`` sets a percent of the mutants aside, and ``held_out`` runs the ones a recorded run set aside (``holdout.py``).
     ``no_confirm`` leaves the cold runs of the mutants out, and ``confirm_run`` gives a recorded run's its
     cold runs: all of them, the first ``top``, those in ``ids`` or only the ``needs_cold`` ones (``confirm.py``).
-    ``probing`` runs a command of the caller's on each survivor (``probe.py``).
+    ``probing`` runs a command of the caller's on each survivor (``probe.py``). ``compare`` is a recorded run whose
+    mutants run again in a run of their own, to say what the tests catch now (``against.py``).
     """
     here = Path.cwd().resolve()
     asked = {"at": at, "cmd": cmd, "tests": tests, "cold": cold, "timeout": timeout, "limit": limit, "patches": patches,
              "replaces": replaces, "changed": changed, "base": base, "max_functions": max_functions, "whole": whole_function,
-             "within": within, "hold_out": hold_out, "held": None}
+             "within": within, "hold_out": hold_out, "held": None, "against": None}
     # Paths the caller gave are the caller's, also when --replay runs from the recorded folder.
     if receipt:
         receipt = str(here / receipt)
@@ -535,9 +536,9 @@ def run(at: str | list[str] | None, cmd: list[str], *, tests: list[str] | None =
             if (top or ids or needs_cold) and not confirm_run:
                 raise SystemExit("srcly mutate: --top, --id and --needs-cold choose the mutants of --confirm")
             if confirm_run:
-                if list_only or replay or undo or carry_on or held_out or no_confirm or any(v for k, v in asked.items() if k != "timeout"):
+                if list_only or replay or undo or carry_on or held_out or compare or no_confirm or any(v for k, v in asked.items() if k != "timeout"):
                     raise SystemExit("srcly mutate: --confirm runs a recorded run's mutants as it was asked; give only --top, --id, "
-                                     "--needs-cold, --budget, --jobs, --timeout, --format or --receipt with it")
+                                     "--needs-cold, --budget, --jobs, --timeout, --probe, --format or --receipt with it")
                 if ids and (top or needs_cold):
                     raise SystemExit("srcly mutate: --id names the mutants; give no --top or --needs-cold with it")
                 old = resume.load(confirm_run, here, no_verdict=True)
@@ -545,6 +546,20 @@ def run(at: str | list[str] | None, cmd: list[str], *, tests: list[str] | None =
                 chosen = confirm.Chosen(old, top, ids, needs_cold)
                 asked = {**asked, **old.asked["asked"], **({"timeout": timeout} if timeout is not None else {})}
                 here = Path(old.asked["cwd"])
+                os.chdir(here)
+            was = None
+            if compare:
+                may = ("timeout", "tests")
+                if list_only or replay or undo or carry_on or held_out or any(v for k, v in asked.items() if k not in may):
+                    raise SystemExit("srcly mutate: --against runs a recorded run's mutants as it was asked; give only --tests, --budget, "
+                                     "--jobs, --timeout, --no-confirm, --probe, --format or --receipt with it")
+                was = against.Against(compare, here)
+                again, folder = was.asked(here)
+                given = {"timeout": timeout} if timeout is not None else {}
+                if tests:
+                    given["tests"] = [str(here / t) for t in tests]
+                asked = {**asked, **again, **given, "against": was.id}
+                here = folder
                 os.chdir(here)
             if carry_on or held_out:
                 may = ("timeout", "tests") if held_out else ("timeout",)
@@ -561,11 +576,13 @@ def run(at: str | list[str] | None, cmd: list[str], *, tests: list[str] | None =
                 here = Path(old.asked["cwd"])
                 os.chdir(here)
                 if held_out:
-                    asked, old = {**asked, "hold_out": None, "held": old.asked["held"]}, None  # a run of its own
+                    asked, old = {**asked, "hold_out": None, "held": old.asked["held"], "against": None}, None  # a run of its own
+                elif asked["against"]:
+                    was = against.Against(asked["against"], here)
             if no_confirm and (undo or replay or asked["cold"]):
                 raise SystemExit("srcly mutate: --no-confirm leaves out the cold runs after a run in memory; give no --cold, --undo or "
                                  "--replay with it")
-            hold = chosen or holdout.Holdout(asked["hold_out"], asked["held"])
+            hold = chosen or holdout.Holdout(None if was else asked["hold_out"], asked["held"])
             if hold.percent is not None and (undo or replay):
                 raise SystemExit("srcly mutate: --hold-out sets srcly's own mutants aside; give no --undo or --replay with it")
             wrote = [*(old.asked.get("receipts", []) if old else []), *([receipt] if receipt else [])]
@@ -573,10 +590,10 @@ def run(at: str | list[str] | None, cmd: list[str], *, tests: list[str] | None =
                 wrote += probing.new_since(old)
             done = life.progress = progress.Progress(None if replay else {"cwd": str(here), "asked": asked, "receipts": wrote}
                                                      | ({k: old.asked.get(k) for k in ("order", "finished")} if chosen else {}),
-                                                     None if undo else budget, life.started, old, hold, no_confirm)
+                                                     None if undo else budget, life.started, old, hold, no_confirm, was)
             try:
                 code = _start(life, result, here, fmt=fmt, list_only=list_only, replay=replay, jobs=jobs, undo=undo,
-                              budget=budget, **{k: v for k, v in asked.items() if k not in ("hold_out", "held")} | ({"cold": True} if chosen else {}))
+                              budget=budget, **{k: v for k, v in asked.items() if k not in ("hold_out", "held", "against")} | ({"cold": True} if chosen else {}))
             finally:
                 done.end(result)
                 confirm.end(result)
@@ -1006,11 +1023,11 @@ def _run(result: dict, at, cmd, tests, cold, timeout, limit, fmt, list_only, pat
             result["replayed_as"] = sid(hit[0])
         own = [m for m in own if m.kind == "control"] + hit
     if record is None and not (specs and not at):
-        own, aside = life.progress.hold.split(own, sid, plan.symbol)
+        own, aside = life.progress.hold.split(own, sid, plan.symbol, lambda m: against.digest(rel_top, plan.symbol, m, judgments.place(plan, m)))
         if aside:
             result["aside"] = aside
     if isinstance(life.progress.hold, confirm.Chosen):
-        cms, _ = life.progress.hold.split(cms, lambda m: m.id, plan.symbol)
+        cms, _ = life.progress.hold.split(cms, lambda m: m.id, plan.symbol, lambda m: "")  # --confirm sets none aside
     ms = own + cms
     groups = {sid(m): fn_name for m in own}
     controls: dict[str, gen.Mutant | None] = {}
@@ -1247,7 +1264,8 @@ def _own_target(path: Path, top: Path, cwd: Path, plan, limit: int | None, sessi
     if limit is not None:
         own = [m for m in own if m.kind == "control"] + [m for m in own if m.kind != "control"][:limit]
     if hold is not None:
-        own, aside = hold.split(own, lambda m: _sid(rel_top, src, m), plan.symbol)
+        own, aside = hold.split(own, lambda m: _sid(rel_top, src, m), plan.symbol,
+                                lambda m: against.digest(rel_top, plan.symbol, m, judgments.place(plan, m)))
         if aside:
             res["aside"] = aside
     fn_name = plan.symbol if plan.start >= 0 else None
@@ -1484,12 +1502,17 @@ def _finish_many(result: dict, targets: list[_Target], na: str | None = None) ->
     if na:
         parts = [text.format(n=_n(reasons[key], "function")) for key, text in NA_TEXT.items() if reasons[key]]
         result["na"] = f"{na} ({'; '.join(parts)})" if parts else na
+    _add_up(result, targets)
+    ran = [t for t in targets if "na" not in t.result]
+    return 0 if ran else NA_EXIT
+
+
+def _add_up(result: dict, targets: list[_Target]) -> None:
     result["counts"] = {o: sum(t.result["counts"][o] for t in targets) for o in OUTCOMES}
     for k in ("leads", "weak_kills"):
         if any(k in t.result for t in targets):
             result[k] = sum(t.result.get(k, 0) for t in targets)
-    ran = [t for t in targets if "na" not in t.result]
-    return 0 if ran else NA_EXIT
+
 
 def _from_refs(top: Path, run_dir: Path, path: Path, rel_top: str, plan, notes: list[str], cwd: Path,
                hops: bool = True) -> Iterator[Candidate]:
@@ -1910,8 +1933,14 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
         outcome, why, passed = runner.run(limit, file) if isinstance(runner, runners.WarmVitest) else runner.run(limit)
         return outcome, why, passed, time.perf_counter() - t
 
+    def hidden(t: _Target, r: dict) -> bool:
+        """A mutant that --against must not name."""
+        return life.progress.against is not None and life.progress.against.hides(t, r)
+
     def where(t: _Target, r: dict) -> str:
         """A row's place in a note: its line, and its file in a run of several functions."""
+        if hidden(t, r):
+            return "a held-out mutant"
         return f"{t.shown}:{r['line']}" if many else f"line {r['line']}"
 
     # --- the warm Vitest worker: each verdict but a kill is confirmed cold; an unmutated run backs the kills ------
@@ -2029,7 +2058,7 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
         cold_runs(later, run_tests)
         result["confirm_s"] = round(result.get("confirm_s", 0.0) + time.perf_counter() - tt, 2)
         for r, _, t in later:
-            if r.get("warm") in ("survived", "crashed") and r["outcome"] != r["warm"]:
+            if r.get("warm") in ("survived", "crashed") and r["outcome"] != r["warm"] and not hidden(t, r):
                 notes.append(f"{where(t, r)} {r['kind']}: warm {r['warm']}, cold {r['outcome']} "
                              f"({_one_line(r['why'], 80)}); the cold verdict stands")
         refused = collections.Counter(r["went_cold"] for r, _, _ in later if r.get("went_cold"))
@@ -2743,6 +2772,10 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
     life.progress.ready([os.path.relpath(cwd / x, top) for x in result["tests"]], env, kind, result.get("left_out", []))
 
     def probed(code: int) -> int:
+        if life.progress.against:
+            life.progress.against.part(targets, result, life.progress.state, lambda res: _finish(res, "json", na=res.get("na")))
+            if many:
+                _add_up(result, targets)
         judgments.apply(targets, top, result)
         if life.probe:
             life.probe.run(targets, slot, slots, jobs, life.progress, result)
@@ -3172,7 +3205,7 @@ def _outcomes(fns: list[dict], res: dict) -> list[str]:
            f"{_n(sum(c.values()), 'mutant')}: {c['killed']} killed, {c['survived']} survived{marked}, {c['timeout']} timed out, "
            + (f"{c['crashed']} crashed, " if c.get("crashed") else "") + f"{c['not-a-kill']} not a kill"
            + (f", {c['not-run']} not run" if c.get("not-run") else "") + confirm.count(c) + ".",
-           *confirm.lines(res), *progress.lines(res, fns)]
+           *confirm.lines(res), *progress.lines(res, fns), *against.lines(res, _edit)]
     asked = [(f, r) for f, r in rows if r["outcome"] == "killed" and (r["source"] != "srcly" or res.get("replay"))]
     if asked:
         out += ["", "Killed (the tests that failed):"]
@@ -3232,6 +3265,9 @@ def _outcomes(fns: list[dict], res: dict) -> list[str]:
                                         "at every test that runs the line (evidence_left in the receipt)",
                     "timed out": "detected, listed apart"}.get(title, reason)
             out += ["", f"{len(at)} {title.replace('kill', 'kills') if title.startswith('weak') and len(at) != 1 else title}, {said}: {_some(at, FULL)}"]
+    if "run" in res and not res.get("unfinished"):
+        out += ["", f"This run is {res['run']['id']}. After new tests, srcly mutate --against {res['run']['id']} says what they catch."
+                    + (" Confirm first: a mutant without a verdict is not compared." if "confirmation" in res else "")]
     return out
 
 

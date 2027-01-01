@@ -45,15 +45,15 @@ def is_ours(rel: str) -> bool:
     return rel in (SHARED, SHARED.split("/")[0] + "/")
 
 
-def _name(symbol: str) -> str:
+def plain(symbol: str) -> str:
     return re.sub(r"@\d+$", "", symbol or "")
 
 
 def _what(j: dict) -> tuple:
-    return j["file"], _name(j["symbol"]), j["kind"], j["old"], j["new"]
+    return j["file"], plain(j["symbol"]), j["kind"], j["old"], j["new"]
 
 
-def _key(j: dict) -> tuple:
+def key(j: dict) -> tuple:
     return *_what(j), j["code"]["text"], j["code"]["at"]
 
 
@@ -72,7 +72,7 @@ def _read(file: Path) -> list[dict]:
     for line in lines_:
         try:
             j = json.loads(line)
-            _key(j), j["verdict"], j["why"], j["when"]  # a whole judgment has them all
+            key(j), j["verdict"], j["why"], j["when"]  # a whole judgment has them all
             found.append(j)
         except (ValueError, KeyError, TypeError):
             continue  # a merge conflict's marker, or a line somebody edited
@@ -82,7 +82,7 @@ def _read(file: Path) -> list[dict]:
 def load(top: Path) -> dict[tuple, dict]:
     """The newest judgment of each mutant, by what it changes and the code it was made on; none that was taken back."""
     every = sorted([*_read(_cached(top)), *_read(top / SHARED)], key=lambda j: j["when"])
-    now = {_key(j): j for j in every}
+    now = {key(j): j for j in every}
     return {k: j for k, j in now.items() if j["verdict"] in VERDICTS}
 
 
@@ -144,7 +144,7 @@ def apply(targets, top: Path, result: dict) -> None:
         return
     shown = 0
     for t in targets:
-        name = _name(t.plan.symbol)
+        name = plain(t.plan.symbol)
         for r in t.result.get("rows", []):
             if r["kind"] == "control" or "code" not in r:
                 continue
@@ -157,7 +157,7 @@ def apply(targets, top: Path, result: dict) -> None:
     for t in targets:
         for m in t.ms:
             if m.kind != "control":
-                texts[t.rel_top, _name(t.plan.symbol)].add(place(t.plan, m)["text"])
+                texts[t.rel_top, plain(t.plan.symbol)].add(place(t.plan, m)["text"])
     renewed = {k[:5] for k in known if k[5] in texts.get(k[:2], ())}  # judged again since the change
     dropped = collections.Counter(f"{k[0]}:{k[1]}" for k in known if k[:2] in texts and k[5] not in texts[k[:2]] and k[:5] not in renewed)
     result["judgments"] = {"shown": shown, "dropped": dict(dropped)}

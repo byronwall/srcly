@@ -33,14 +33,17 @@ class Old:
         self._lock = None
         self.put_off = False  # this run leaves its cold runs out too, so a row without one is as good as it gets
 
-    def lock(self) -> None:
-        """One session at a time goes on with a run: two would take the same session number and mix their rows."""
+    def lock(self, how: int = fcntl.LOCK_EX) -> None:
+        """
+        One session at a time goes on with a run: two would take the same session number and mix their rows. Any number
+        may read its record at once (``LOCK_SH``), while none goes on with it.
+        """
         try:
-            self._lock = open(self.folder / "lock", "w")
+            self._lock = open(self.folder / "lock", "r" if how == fcntl.LOCK_SH else "w")  # a reader makes none
         except OSError:
-            return  # nor can this session write its rows there
+            return  # nor can this session write its rows there, and without a lock nobody went on with that run
         try:
-            fcntl.flock(self._lock, fcntl.LOCK_EX | fcntl.LOCK_NB)  # the system lets go of it when srcly dies
+            fcntl.flock(self._lock, how | fcntl.LOCK_NB)  # the system lets go of it when srcly dies
         except BlockingIOError:
             self.close()
             raise SystemExit(f"srcly mutate: {self.folder.name}: another srcly mutate that goes on with that run is still running")
@@ -91,14 +94,18 @@ class Old:
         return {**{k: v for k, v in row.items() if k not in EXTRA}, **plan, "reused": True}
 
 
-def load(name: str, here: Path, held: bool = False, no_verdict: bool = False) -> Old:
-    """The record of run ``name`` (``last``: the newest one of this checkout; with ``held``, that set mutants aside; with
-    ``no_verdict``, for ``--confirm``, that has mutants without one)."""
+def load(name: str, here: Path, held: bool = False, no_verdict: bool = False, flag: str | None = None) -> Old:
+    """
+    The record of run ``name`` (``last``: the newest one of this checkout; with ``held``, that set mutants aside; with
+    ``no_verdict``, for ``--confirm``, that has mutants without one). ``flag`` is the one that only reads the record
+    (``--against``), so the folder the run was made in may be gone.
+    """
     from app.services.mutate import progress
     from app.services.mutate.command import git_top
     from app.services.mutate.lifecycle import _alive
 
-    flag = "--held-out" if held else "--confirm" if no_verdict else "--resume"
+    only_read = flag is not None
+    flag = flag or ("--held-out" if held else "--confirm" if no_verdict else "--resume")
     runs = progress.runs_dir()
     if name == "last":
         top = str(git_top(here))
@@ -110,19 +117,30 @@ def load(name: str, here: Path, held: bool = False, no_verdict: bool = False) ->
     else:
         folder = runs / name
         if not re.fullmatch(r"r\d{8}-\d{6}-[0-9a-f]{4}", name) or not (folder / "run.json").is_file():
-            raise SystemExit(f"srcly mutate: {flag} {name}: no record of that run in {runs} (a run prints its ID when it does "
-                             f"not finish; the newest {progress.KEEP} are kept)")
+            raise SystemExit(f"srcly mutate: {flag} {name}: no record of that run in {runs} (a report ends with its run's ID; "
+                             f"the newest {progress.KEEP} are kept)")
     asked = _json(folder / "run.json")
     if held and not asked.get("held"):
         raise SystemExit(f"srcly mutate: --held-out {folder.name}: that run set no mutant aside (--hold-out)")
     if (pid := asked.get("pid")) and pid != os.getpid() and _alive(pid):
         raise SystemExit(f"srcly mutate: {flag} {folder.name}: that run is still running (process {pid})")
-    if not Path(asked["cwd"]).is_dir():
+    if not only_read and not Path(asked["cwd"]).is_dir():
         raise SystemExit(f"srcly mutate: {flag} {folder.name}: the folder it ran from is gone: {asked['cwd']}")
     old = Old(folder, asked, {}, {})
     if not held:
-        old.lock()  # before its rows are read
-    rows, last = old.rows, None
+        old.lock(fcntl.LOCK_SH if only_read else fcntl.LOCK_EX)  # before its rows are read
+    old.rows = read_rows(folder, late=not only_read)
+    old.states = {int(f.stem.split("-")[1]): s for f in folder.glob("state-*.json") if (s := _json(f))}
+    if only_read:
+        old.close()  # the record is in memory now
+    return old
+
+
+def read_rows(folder: Path, late: bool = True) -> dict[tuple[str, str], dict]:
+    """The newest row of each mutant; without ``late``, of those that no cold run wrote after the tests or the code changed."""
+    from app.services.mutate import progress
+
+    rows, last = {}, None
     for line in (folder / progress.ROWS).read_bytes().splitlines() if (folder / progress.ROWS).exists() else []:
         try:
             row = json.loads(line)
@@ -131,10 +149,9 @@ def load(name: str, here: Path, held: bool = False, no_verdict: bool = False) ->
                 del rows[k]
             continue
         last = row["session"]
-        if row["kind"] != "control":
+        if row["kind"] != "control" and (late or not row.get("since")):
             rows[row["id"], row["symbol"]] = row  # the newest wins; two functions may read one constant, and share its mutants
-    old.states = {int(f.stem.split("-")[1]): s for f in folder.glob("state-*.json") if (s := _json(f))}
-    return old
+    return rows
 
 
 def _json(file: Path) -> dict:

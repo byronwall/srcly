@@ -639,6 +639,7 @@ def _headless_parser() -> argparse.ArgumentParser:
     mutate_parser.add_argument("--resume", nargs="?", const="last", metavar="RUN", help="Go on with a run that stopped, by the ID it printed (without one: this checkout's newest run), with its functions, command and tests. Its results are kept only when everything the tests can read is the same (files, packages, environment); else all of it runs again and the report names the change.")
     mutate_parser.add_argument("--hold-out", type=float, metavar="PERCENT", help="Set this percent of the mutants aside: they do not run, and the report gives only their number. The sample follows from the mutants' IDs, so it stays the same. Write tests from the report, then see with --held-out whether they catch what they were not written for.")
     mutate_parser.add_argument("--held-out", nargs="?", const="last", metavar="RUN", help="Run only the mutants that a run with --hold-out set aside, by its ID (without one: this checkout's newest such run), with its functions and command. Name new test files with --tests when that run did.")
+    mutate_parser.add_argument("--against", nargs="?", const="last", metavar="RUN", help="Before and after: run the mutants of an earlier run again, by the ID its report ends with (without one: this checkout's newest run), with the tests as they are now, and count the newly caught, the ones that still survive, the ones no longer caught and the ones that cannot be compared. The earlier record stays as it is. Name new test files with --tests when that run named its own.")
     mutate_parser.add_argument("--receipt", metavar="FILE", help="Also write the JSON receipt (every field --format json prints) to FILE.")
     mutate_parser.add_argument("--tests", nargs="+", help="Test files to run. Default: the test files that import the file (srcly refs), else those of its callers one and then two hops up, until the control mutant dies. srcly picks the tests: the command must not.")
     mutate_parser.add_argument("--base", metavar="REF", help="The change's base (a branch or commit; srcly diffs from its merge base): srcly's own mutants run only on statements the change touches (--whole-function runs them all), and a kill by a test the change touched is claimed. With --changed, the diff whose functions run (to HEAD and the working tree); default: this branch against its base.")
@@ -953,7 +954,7 @@ def _dispatch(args) -> None:
             max_functions=args.max_functions, undo=args.undo, budget=args.budget, whole_function=args.whole_function,
             carry_on=args.resume, within=args.within, hold_out=args.hold_out, held_out=args.held_out,
             no_confirm=args.no_confirm, confirm_run=args.confirm, top=args.top, ids=args.ids, needs_cold=args.needs_cold,
-            probing=probe.asked(args.probe, args.probe_limit, args.probe_only),
+            probing=probe.asked(args.probe, args.probe_limit, args.probe_only), compare=args.against,
         ))
     if args.command == "refs":
         from app.services.symbols import refs

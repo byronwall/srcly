@@ -23,9 +23,10 @@ class Holdout:
             raise SystemExit("srcly mutate: --hold-out takes a percent above 0 and below 100")
         self.percent, self.only = percent, None if only is None else set(only)
         self.ids: set[str] = set()  # set aside by this run
+        self.digests: set[str] = set()  # the same ones, by a name that a moved line does not change (against.digest)
         self.found: set[str] = set()  # of ``only``, the ones the code still has
 
-    def split(self, mutants: list, id_of: Callable, symbol: str) -> tuple[list, int]:
+    def split(self, mutants: list, id_of: Callable, symbol: str, digest_of: Callable) -> tuple[list, int]:
         """Of the mutants of function ``symbol``, the ones that run, the control always, and how many were set aside."""
         kept = []
         aside = 0
@@ -39,6 +40,7 @@ class Holdout:
                     kept.append(m)
             elif self.percent is not None and held(mid, self.percent):
                 self.ids.add(mid)
+                self.digests.add(digest_of(m))
                 aside += 1
             else:
                 kept.append(m)

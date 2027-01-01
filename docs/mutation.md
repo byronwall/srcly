@@ -122,6 +122,39 @@ Somebody reads a survivor and decides. `--judge` keeps the decision, so the next
 - **The newest one counts.** Each judgment is one line, added at the end. A merge that keeps both sides is right, and a line that isn't a judgment (a conflict marker) is skipped.
 - **In the receipt**, a survivor's row has `judgment` (`verdict`, `why`, `when`), the run has `judgments` (`shown`, and `dropped` by function), and each row has `code` (`text`, the hash, and `at`, the byte offset in that text).
 
+## Did the new tests help? (`--against`)
+
+```bash
+srcly mutate --in src/cart.py -- uv run pytest -q      # the report ends with this run's ID, such as r20270101-101500-3f2a
+# write tests
+srcly mutate --against r20270101-101500-3f2a
+```
+
+`--against <run>` runs the mutants of an earlier run again, with the tests as they are now, and puts the two side by side:
+
+```text
+Against r20270101-101500-3f2a (2027-01-01 10:15):
+  Since then: test_cart.py changed.
+  9 newly caught (4 had been proven by a probe; 1 weakly: no test checked the result)
+  5 still survive (1 had been proven by a probe)
+  1 no longer caught:
+    cart.py:41 swap-eq "==" → "!=" [m3f2a9c01b7d]
+  62 caught both times
+  8 not comparable: 8, the code changed since (cart.py:shipping)
+  Held out then, and not listed here either: 20 ran, 14 caught, 6 survived. When the listed ones are caught now and these are not, the new tests fit the list.
+```
+
+These are counts, with no score. The rest of the report is this run's own, so the survivors that are left are listed as always.
+
+- **It is a run of its own**, with the earlier one's functions, command and options, so that record stays as it was and the next round can compare with either. Without an ID it takes this checkout's newest run. Give only `--tests`, `--budget`, `--jobs`, `--timeout`, `--no-confirm`, `--probe`, `--format` or `--receipt` with it. An ID from another worktree of the repository works: the mutants then run in the worktree you are in.
+- **New test files.** srcly finds them as in any run. When the earlier run named its tests with `--tests`, name the new file too.
+- **"Since then"** names every file, package or setting that the tests can read and that differs, as [`--resume`](#carry-on-with---resume) does. When something besides a test is in that line, the tests may not be the reason for a difference. When the tests read something that srcly has no hash of (a program they start, a connection, a file somewhere else), a second line says so.
+- **Pairs.** A mutant is paired by the change it makes and the text of its function, so a function that moved in its file still compares. "Not comparable" has the reason: the function's code changed, it is gone, renamed or N/A now, or one of the two runs had no clear result (it did not run, gave no result because tests skipped, say, or crashed for a reason srcly could not pin on the change). None of these counts as better or worse. A mutant that the earlier run did not get to has a line of its own.
+- **No verdict.** With [`--no-confirm`](#leave-the-cold-runs-out---no-confirm), a mutant that only passed in memory is not one that the tests missed, so it is never newly caught, still surviving or no longer caught. Those of this run have a line with the command that finishes them and compares again (`--resume`). Those of the earlier run have a line that says how many are caught now. So confirm a run before you write tests: a cold run that `--confirm` made after any change that the tests could read speaks for the new tests, and `--against` does not take it as a "before".
+- **Caught** is killed, timed out, or crashed because of the change. The line says how many of the newly caught had no failing test, and how many are [weak kills](#kill-strength-low-signal-survivors-and-ranking).
+- **Held-out mutants** run too. They have no "before" and stay unnamed, in the report, the receipt and the record, so the next round can use them again.
+- **In the receipt**, `against` has these counts, `lost` (the mutants no longer caught), `inputs`, `inputs_unknown` and `held_out`; each paired row has `before`, its earlier outcome.
+
 ## Which of my edits does no test notice? (`--undo`)
 
 ```bash
@@ -445,15 +478,15 @@ It cannot see the clock, a flaky test, something that a test reads only with a m
 
 ```bash
 srcly mutate --in src/cart.py --hold-out 20 -- uv run pytest -q   # write tests from this report
-srcly mutate --resume                                             # the listed mutants, with the new tests
-srcly mutate --held-out                                           # the ones that were set aside
+srcly mutate --against                                            # the listed ones before and after, and counts for the held-out ones
+srcly mutate --held-out                                           # the held-out ones, by name
 ```
 
 Tests written from a list of survivors can match that list and nothing else. `--hold-out <percent>` sets a sample of srcly's own mutants aside. They do not run, and the report, `--list` and the receipt give only how many they are (`held_out`; per function, `aside`). `--held-out <run>` runs only those, with that run's functions and command, as a run of its own. Without an ID it takes this checkout's newest run that held some out. When the first run named its tests with `--tests`, name the new test files too.
 
-Then compare the two reports. When the listed survivors are killed now and the held-out ones still survive, the new tests fit the list. srcly prints the counts of each run and no rate.
+When the listed survivors are killed now and the held-out ones still survive, the new tests fit the list. [`--against`](#did-the-new-tests-help---against) shows both in one report and keeps the held-out ones unnamed; `--held-out` lists them. srcly prints counts and no rate.
 
-The sample follows from each mutant's ID, so the same code gives the same sample on any machine, and 20 percent holds all that 10 percent does. A mutant that moves to another line has a new ID: after an edit to the mutated file, the held-out run says how many are no longer in the code. The run's record keeps the IDs of the held-out mutants only, but the operators are public and the code is there: this keeps a person or an agent from writing tests to the list by accident, not from looking on purpose.
+The sample follows from each mutant's ID, so the same code gives the same sample on any machine, and 20 percent holds all that 10 percent does. A mutant that moves to another line has a new ID: after an edit to the mutated file, the held-out run says how many are no longer in the code. The run's record keeps the IDs of the held-out mutants only, and a hash of each that a moved line does not change (`--against` finds them by it), but the operators are public and the code is there: this keeps a person or an agent from writing tests to the list by accident, not from looking on purpose.
 
 ## Kill strength, low-signal survivors and ranking
 
