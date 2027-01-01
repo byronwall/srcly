@@ -100,7 +100,7 @@ _READ_METHODS = frozenset(
 # Writes to the receiver: allowed on a value the function made.
 _MUTATORS = frozenset("add append appendleft clear discard extend extendleft insert pop popitem popleft remove reverse rotate setdefault sort subtract update".split())
 _ARGUMENT_MUTATORS = frozenset("bisect.insort bisect.insort_left bisect.insort_right heapq.heapify heapq.heappop heapq.heappush heapq.heappushpop heapq.heapreplace".split())
-_PURE_DECORATORS = frozenset({"functools.cache", "functools.lru_cache", "staticmethod"})
+_PURE_DECORATORS = frozenset({"classmethod", "functools.cache", "functools.lru_cache", "staticmethod"})
 _IMMUTABLE_TYPES = frozenset("bool bytes float frozenset int str tuple".split())
 _PLAIN_TYPES = _IMMUTABLE_TYPES | frozenset(
     "None Any* Counter DefaultDict Deque Dict FrozenSet Iterable Iterator List Mapping Match MutableMapping MutableSequence "
@@ -118,6 +118,7 @@ _DECODERS = frozenset(
 )
 
 
+_CONSTRUCTORS = frozenset({"__init__", "__new__", "__post_init__"})
 _DEPTH = 8
 """How many names deep a value is followed back before it counts as unknown."""
 
@@ -269,6 +270,27 @@ class _Module:
         head, dot, tail = _name(node).partition(".")
         return self.imports.get(head, head) + dot + tail
 
+    def field_is_data(self, owner: str, attr: str) -> bool:
+        """Whether the class declares ``self.attr`` as plain data: by its annotation, or by what ``__init__`` puts there."""
+        cls = self.classes[owner]
+        declared = [s.annotation for s in cls.body if isinstance(s, ast.AnnAssign) and _name(s.target) == attr]
+        values: list[ast.expr] = [s.value for s in cls.body if isinstance(s, ast.Assign) and any(_name(t) == attr for t in s.targets)]
+        init = self.methods[owner].get("__init__") or self.methods[owner].get("__post_init__")
+        for node in init.nodes if init else ():
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target] if isinstance(node, ast.AnnAssign) else []
+            if not any(_name(t) == f"{init.receiver}.{attr}" for t in targets):
+                continue
+            if isinstance(node, ast.AnnAssign):
+                declared.append(node.annotation)
+            elif isinstance(node.value, ast.Name) and (param := init.param(node.value.id)) is not None:
+                declared.append(param.annotation or ast.Constant(""))
+            else:
+                values.append(node.value)
+        if declared:
+            return all(all(_base(part) in _PLAIN_TYPES for part in _options(_type(a))) for a in declared)
+        data = (ast.Constant, ast.JoinedStr, ast.List, ast.Tuple, ast.Dict, ast.Set, ast.ListComp, ast.DictComp, ast.SetComp)
+        return bool(values) and all(isinstance(v, data) for v in values)
+
     def data(self, name: str) -> bool:
         """
         Whether a module constant holds plain data. A call is data only when it is a builtin container or a pure
@@ -288,6 +310,10 @@ class _Module:
         self.imports = _imports(top, self.package)
         self.classes = {s.name: s for s in top if isinstance(s, ast.ClassDef)}
         self.functions = {s.name: _Function(self, s) for s in top if isinstance(s, ast.FunctionDef)}
+        self.methods = {
+            name: {m.name: _Function(self, m, owner=name) for m in cls.body if isinstance(m, ast.FunctionDef) and not m.name.startswith("__") or isinstance(m, ast.FunctionDef) and m.name in _CONSTRUCTORS}
+            for name, cls in self.classes.items()
+        }
         values = _bindings([s for s in self.tree.body if isinstance(s, (ast.Assign, ast.AnnAssign))])
         self.constants = dict(values)
         for node in ast.walk(self.tree):
@@ -313,6 +339,10 @@ class _Module:
 class _Function:
     module: _Module
     node: ast.FunctionDef
+    owner: str = ""
+    """The class of a method."""
+    receiver: str = field(init=False)
+    """``self`` or ``cls``: the first parameter of a method that is not static."""
     params: list[ast.arg] = field(init=False)
     required: int = field(init=False)
     returns: str = field(init=False)
@@ -321,8 +351,13 @@ class _Function:
     def __post_init__(self) -> None:
         args = self.node.args
         positional = [*args.posonlyargs, *args.args]
+        required = len(positional) - len(args.defaults)
+        static = any(_name(d) == "staticmethod" for d in self.node.decorator_list)
+        self.receiver = positional[0].arg if self.owner and positional and not static else ""
+        if self.receiver:
+            positional, required = positional[1:], required - 1
         self.params = [*positional, *args.kwonlyargs]
-        self.required = len(positional) - len(args.defaults) + args.kw_defaults.count(None)
+        self.required = required + args.kw_defaults.count(None)
         self.returns = _type(self.node.returns)
         self.nodes = [node for stmt in self.node.body for node in ast.walk(stmt)]
 
@@ -359,10 +394,14 @@ class _Function:
 
     def accepts_one(self) -> bool:
         args = self.node.args
-        return bool(args.args or args.posonlyargs) and self.required <= 1 and None not in args.kw_defaults
+        return len(args.posonlyargs) + len(args.args) > bool(self.receiver) and self.required <= 1 and None not in args.kw_defaults
+
+    @property
+    def label(self) -> str:
+        return f"{self.owner}.{self.name}" if self.owner else self.name
 
     def place(self) -> PropertyPlace:
-        return PropertyPlace(name=self.name, file=self.module.rel, line=self.node.lineno, endLine=self.node.end_lineno or self.node.lineno)
+        return PropertyPlace(name=self.label, file=self.module.rel, line=self.node.lineno, endLine=self.node.end_lineno or self.node.lineno)
 
     def body_after_docstring(self) -> list[ast.stmt]:
         return self.node.body[1:] if ast.get_docstring(self.node) is not None else self.node.body
@@ -417,9 +456,11 @@ class _Function:
         if isinstance(node, ast.Call):
             return True
         if isinstance(node, (ast.Subscript, ast.Attribute, ast.Starred)):
-            value = node.value
+            value, first = node.value, node
             while isinstance(value, (ast.Subscript, ast.Attribute)):
-                value = value.value
+                value, first = value.value, value
+            if isinstance(value, ast.Name) and value.id == self.receiver:
+                return isinstance(first, ast.Attribute) and self.module.field_is_data(self.owner, first.attr)
             return isinstance(value, ast.Name) and self.param(value.id) is not None or self.plain(node.value, seen)
         if isinstance(node, ast.Name):
             if node.id in seen or node.id in self.callback_params:
@@ -428,6 +469,8 @@ class _Function:
                 return False
             if node.id not in self.bindings:
                 return self.module.data(node.id)
+            if node.id == self.receiver:
+                return False
             param = self.param(node.id)
             if param is not None and not all(_base(part) in _PLAIN_TYPES for part in _options(_type(param.annotation))):
                 return False
@@ -444,15 +487,9 @@ class _Project:
             package = name if path.name == "__init__.py" else name.rpartition(".")[0]
             self.modules[path] = _Module(path, path.relative_to(root).as_posix(), tree, package)
         self._effects: dict[_Function, tuple[str, list[_Function]]] = {}
-        self._methods: dict[ast.FunctionDef, _Function] = {}
         self.callers: dict[_Function, list[PropertyCaller]] = {}
         self.orders: dict[_Function, tuple[str, PropertyCaller]] = {}
         """The functions a sort orders by: ``comparator`` or ``sort-key``, and where."""
-
-    def method(self, module: _Module, node: ast.FunctionDef) -> _Function:
-        if node not in self._methods:
-            self._methods[node] = _Function(module, node)
-        return self._methods[node]
 
     def lookup(self, dotted: str, depth: int = 0) -> tuple[str, _Module, str] | None:
         """``("function" | "class" | "constant" | "module", module, name)`` for a project's dotted name."""
@@ -484,16 +521,40 @@ class _Project:
             module, name = hit[1], hit[2]
         return any(isinstance(v, ast.Call) and module.qualified(v.func) == "re.compile" for v in module.constants.get(name, []))
 
-    def constructors(self, module: _Module, name: str, seen: frozenset[str] = frozenset()) -> list[_Function]:
-        """The code that making an instance runs, in the class and its project bases."""
-        node = module.classes[name]
-        found = [self.method(module, m) for m in node.body if isinstance(m, ast.FunctionDef) and m.name in {"__init__", "__new__", "__post_init__"}]
-        for base in node.bases:
+    def lineage(self, module: _Module, name: str, seen: frozenset[str] = frozenset()) -> Iterator[tuple[_Module, str]]:
+        """A project class and its project bases."""
+        yield module, name
+        for base in module.classes[name].bases:
             dotted = module.imports.get(_name(base), _name(base))
             hit = ("class", module, dotted) if dotted in module.classes else self.lookup(dotted)
             if hit and hit[0] == "class" and f"{hit[1].rel}:{hit[2]}" not in seen:
-                found += self.constructors(hit[1], hit[2], seen | {f"{module.rel}:{name}"})
-        return found
+                yield from self.lineage(hit[1], hit[2], seen | {f"{module.rel}:{name}"})
+
+    def constructors(self, module: _Module, name: str) -> list[_Function]:
+        """The code that making an instance runs."""
+        return [fn for owner, cls in self.lineage(module, name) for attr, fn in owner.methods[cls].items() if attr in _CONSTRUCTORS]
+
+    def find_method(self, module: _Module, name: str, attr: str) -> _Function | None:
+        return next((owner.methods[cls][attr] for owner, cls in self.lineage(module, name) if attr in owner.methods[cls]), None)
+
+    def class_of(self, fn: _Function, node: ast.AST) -> tuple[_Module, str] | None:
+        """The project class that ``node`` is an instance of, or is: ``self``, an annotated parameter, a class name."""
+        dotted = _name(node)
+        if not dotted:
+            return None
+        if fn.owner and dotted == fn.receiver:
+            return fn.module, fn.owner
+        param = fn.param(dotted)
+        if param is not None:
+            dotted = _present(_type(param.annotation))
+            node = ast.Name(dotted)
+        elif dotted.split(".")[0] in fn.bindings:
+            return None
+        if dotted in fn.module.classes:
+            return fn.module, dotted
+        head, dot, tail = dotted.partition(".")
+        hit = self.lookup(fn.imports[head] + dot + tail) if head in fn.imports else None
+        return (hit[1], hit[2]) if hit and hit[0] == "class" else None
 
     def impure(self, fn: _Function) -> str:
         """The first effect in ``fn`` or a project function it reaches, or empty."""
@@ -514,9 +575,9 @@ class _Project:
         module, callees = fn.module, []
         for decorator in fn.node.decorator_list:
             target = decorator.func if isinstance(decorator, ast.Call) else decorator
-            if fn.qualified(target) not in _PURE_DECORATORS and fn.name not in {"__init__", "__new__", "__post_init__"}:
+            if fn.qualified(target) not in _PURE_DECORATORS and fn.name not in _CONSTRUCTORS:
                 return f"decorator at line {decorator.lineno}", []
-        constructing = fn.name in {"__init__", "__new__", "__post_init__"}
+        constructing = fn.name in _CONSTRUCTORS
         local = fn.bindings
 
         def made(node: ast.AST) -> bool:
@@ -536,6 +597,10 @@ class _Project:
             func = call.func
             if isinstance(func, ast.Name):
                 name = func.id
+                if fn.receiver and name == fn.receiver:
+                    # ``cls(...)`` in a class method.
+                    callees.extend(self.constructors(module, fn.owner))
+                    return True
                 if name in local and name not in fn.imports:
                     return all(made_here(v) for v in local[name])
                 if name in module.functions or name in module.classes:
@@ -546,6 +611,13 @@ class _Project:
                 return name in _BUILTINS
             if not isinstance(func, ast.Attribute):
                 return False
+            if owner := self.class_of(fn, func.value):
+                if method := self.find_method(*owner, func.attr):
+                    callees.append(method)
+                    return True
+                # A method the class does not write: ``self.handler(x)``, or one from a library base.
+                if fn.owner and _name(func.value) == fn.receiver:
+                    return False
             head = _name(func).split(".")[0]
             if head and head in fn.imports and head not in local:
                 dotted = fn.qualified(func)
@@ -643,6 +715,9 @@ class _Project:
         dotted = _name(node)
         if not dotted:
             return None
+        head, _, attr = dotted.rpartition(".")
+        if head in module.classes and attr in module.methods[head]:
+            return module.methods[head][attr]
         if dotted in module.functions:
             return module.functions[dotted]
         head, dot, tail = dotted.partition(".")
@@ -687,30 +762,92 @@ class _Project:
 # ---- shapes -------------------------------------------------------------
 
 
-def _parser(fn: _Function, project: _Project) -> str:
-    """How ``fn`` splits, matches or decodes its string first parameter, or empty."""
-    if not fn.params or not fn.accepts_one() or _present(_type(fn.params[0].annotation)) != "str":
-        return ""
-    if not _known(fn.returns) or fn.returns in {"str", "bool"} or fn.returns.startswith(("Literal[", "TypeGuard[", "TypeIs[")):
-        return ""
-    param = fn.params[0].arg
+def _from(fn: _Function, param: str, node: ast.AST, seen: frozenset[str] = frozenset()) -> bool:
+    """``node`` is the parameter, or a piece, an item or a cleaned copy of it."""
+    if isinstance(node, ast.Subscript):
+        return _from(fn, param, node.value, seen)
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in _CUTS:
+        return _from(fn, param, node.func.value, seen)
+    if isinstance(node, ast.BoolOp):
+        return any(_from(fn, param, v, seen) for v in node.values)
+    if isinstance(node, ast.Name):
+        if node.id == param:
+            return True
+        values = [v for v in fn.bindings.get(node.id, ()) if v is not None]
+        return node.id not in seen and bool(values) and any(_from(fn, param, v, seen | {node.id}) for v in values)
+    return False
 
-    def from_text(node: ast.AST, seen: frozenset[str] = frozenset()) -> bool:
-        """The parameter, or a piece or cleaned copy of it."""
-        if isinstance(node, ast.Subscript):
-            return from_text(node.value, seen)
-        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in _CUTS:
-            return from_text(node.func.value, seen)
-        if isinstance(node, ast.BoolOp):
-            return any(from_text(v, seen) for v in node.values)
-        if isinstance(node, ast.Name):
-            if node.id == param:
+
+def _position(fn: _Function) -> str:
+    """
+    A scanner from a position, ``(text: str, i: int) -> int``: it reads ``text`` at ``i`` and says where it stopped.
+    The position must start a slice or be an index, so a cut to a length (``text[:width]``) is not one.
+    """
+    if len(fn.params) != 2 or fn.required != 2 or fn.returns != "int" and not re.fullmatch(r"tuple\[.*\bint\]", fn.returns):
+        return ""
+    text, at = (p.arg for p in fn.params)
+    if _type(fn.params[0].annotation) not in {"str", "bytes"} or _type(fn.params[1].annotation) != "int":
+        return ""
+
+    def positions(node: ast.AST | None, seen: frozenset[str] = frozenset()) -> bool:
+        if node is None:
+            return False
+        for part in ast.walk(node):
+            if isinstance(part, ast.Name) and part.id == at:
                 return True
-            values = [v for v in fn.bindings.get(node.id, ()) if v is not None]
-            return node.id not in seen and bool(values) and any(from_text(v, seen | {node.id}) for v in values)
+            if isinstance(part, ast.Name) and part.id not in seen and any(positions(v, seen | {part.id}) for v in fn.bindings.get(part.id, ()) if v is not None):
+                return True
         return False
 
     for node in fn.nodes:
+        if isinstance(node, ast.Subscript) and isinstance(node.value, ast.Name) and node.value.id == text:
+            index = node.slice.lower if isinstance(node.slice, ast.Slice) else node.slice
+            if positions(index):
+                return f"reads `{text}` from position `{at}` at line {node.lineno}"
+    return ""
+
+
+def _lookup(fn: _Function) -> bool:
+    """
+    A method that only fetches from its own tables: every result is ``None`` or an entry of ``self.x``.
+    It splits a dotted name to find a key, and "never raises" says nothing about it.
+    """
+    def fetched(node: ast.expr | None) -> bool:
+        if node is None or isinstance(node, ast.Constant) and node.value is None:
+            return True
+        if isinstance(node, ast.IfExp):
+            return fetched(node.body) and fetched(node.orelse)
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "get":
+            node = node.func.value
+        elif isinstance(node, ast.Subscript):
+            node = node.value
+        else:
+            return False
+        return isinstance(node, ast.Attribute) and _name(node.value) == fn.receiver
+
+    returns = [node.value for node in fn.nodes if isinstance(node, ast.Return)]
+    return bool(fn.receiver) and bool(returns) and all(fetched(value) for value in returns)
+
+
+def _parser(fn: _Function, project: _Project) -> str:
+    """
+    How ``fn`` splits, matches, decodes or scans its first parameter (``str``, ``bytes`` or lines of text), or empty.
+    Text to text is a transform, and counts only when it walks the input character by character.
+    """
+    if not fn.params or not fn.accepts_one() or _lookup(fn):
+        return ""
+    text_in = _present(_type(fn.params[0].annotation))
+    if text_in not in {"str", "bytes", "list[str]"}:
+        return ""
+    if not _known(fn.returns) or fn.returns == "bool" or fn.returns.startswith(("Literal[", "TypeGuard[", "TypeIs[")):
+        return ""
+    param = fn.params[0].arg
+    transform = fn.returns == text_in
+
+    def from_text(node: ast.AST) -> bool:
+        return _from(fn, param, node)
+
+    for node in () if transform else fn.nodes:
         if not isinstance(node, ast.Call):
             continue
         func, name = node.func, fn.qualified(node.func)
@@ -725,7 +862,7 @@ def _parser(fn: _Function, project: _Project) -> str:
                 return f"`{func.value.id}.{func.attr}` {read}"
         if name in _DECODERS and node.args and from_text(node.args[0]):
             return f"`{name}` {read}"
-    if _base(fn.returns) in {"int", "float", "bytes"}:
+    if text_in == "list[str]" or _base(fn.returns) in {"int", "float"}:
         return ""
 
     def indexed(node: ast.AST, seen: frozenset[str] = frozenset()) -> bool:
@@ -748,9 +885,10 @@ def _parser(fn: _Function, project: _Project) -> str:
 
 def _target(
     fn: _Function, shape: Shape, evidence: str, callers: list[PropertyCaller], *, partner: _Function | None = None,
+    call: str | None = None,
 ) -> Target:
     return Target(
-        **fn.place().model_dump(), shape=shape, partner=partner.place() if partner else None, call=None,
+        **fn.place().model_dump(), shape=shape, partner=partner.place() if partner else None, call=call,
         signature=f"({ast.unparse(fn.node.args)}) -> {fn.returns}", evidence=evidence,
         nullable=shape == "comparator" and "None" in _options(_type(fn.params[0].annotation)),
         returns=fn.returns, callers=callers,
@@ -758,7 +896,7 @@ def _target(
 
 
 def _pairs(functions: dict[str, _Function]) -> Iterator[tuple[_Function, _Function, str]]:
-    """``(decoder, encoder, "A → B → A")`` for functions named as inverses whose types are inverse."""
+    """``(decoder, encoder, "A → B → A")`` for functions of one module, or methods of one class, named and typed as inverses."""
     by_shape = {_verb(name): fn for name, fn in functions.items()}
     paired: set[_Function] = set()
     for (verb, noun), fn in by_shape.items():
@@ -778,12 +916,13 @@ def _pairs(functions: dict[str, _Function]) -> Iterator[tuple[_Function, _Functi
 
 
 def _candidates(module: _Module, project: _Project) -> Iterator[tuple[_Function, Shape, str, _Function | None]]:
-    """``(function, shape, evidence, partner)``: each function's first shape, a pair first."""
+    """``(function, shape, evidence, partner)``: each function's and method's first shape, a pair first."""
     paired: set[_Function] = set()
-    for decoder, encoder, evidence in _pairs(module.functions):
-        paired.update((decoder, encoder))
-        yield decoder, "round-trip", evidence, encoder
-    for fn in module.functions.values():
+    for group in (module.functions, *module.methods.values()):
+        for decoder, encoder, evidence in _pairs(group):
+            paired.update((decoder, encoder))
+            yield decoder, "round-trip", evidence, encoder
+    for fn in _all_functions(module):
         if fn in paired or not fn.params or not _known(fn.returns):
             continue
         first = _type(fn.params[0].annotation)
@@ -797,8 +936,15 @@ def _candidates(module: _Module, project: _Project) -> Iterator[tuple[_Function,
             yield fn, "sort-key", f"a sort key at {at.file}:{at.line}", None
         elif _verb(fn.name)[0] in _CLEANUP and fn.accepts_one() and _known(first) and first == fn.returns:
             yield fn, "idempotent", f"its first parameter and its result are both `{first}`", None
-        elif evidence := _parser(fn, project):
+        elif evidence := _parser(fn, project) or _position(fn):
             yield fn, "parser", evidence, None
+
+
+def _all_functions(module: _Module) -> Iterator[_Function]:
+    """The module's functions, then its methods other than constructors."""
+    yield from module.functions.values()
+    for methods in module.methods.values():
+        yield from (fn for name, fn in methods.items() if name not in _CONSTRUCTORS)
 
 
 def read(root: Path, files: list[Path]) -> Found:
@@ -815,12 +961,14 @@ def read(root: Path, files: list[Path]) -> Found:
     targets: list[Target] = []
     unannotated = 0
     for module in project.modules.values():
-        unannotated += sum(not fn.annotated() for fn in module.functions.values())
+        unannotated += sum(not fn.annotated() for fn in _all_functions(module))
         for fn, shape, evidence, partner in _candidates(module, project):
             if project.impure(fn) or partner and project.impure(partner):
                 continue
             used = project.callers.get(fn, []) + (project.callers.get(partner, []) if partner else [])
-            targets.append(_target(fn, shape, evidence, used, partner=partner))
+            # A scanner's second argument, which the property has to draw too.
+            call = fn.params[1].arg if shape == "parser" and len(fn.params) == 2 and fn.required == 2 else None
+            targets.append(_target(fn, shape, evidence, used, partner=partner, call=call))
     return Found(
         targets=sorted(targets, key=lambda t: (t.file, t.line)),
         files=[module.rel for module in project.modules.values()],

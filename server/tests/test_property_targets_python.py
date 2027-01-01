@@ -21,7 +21,10 @@ def _write(root: Path, files: dict[str, str]) -> list[Path]:
 
 
 def _shapes(root: Path, files: dict[str, str]) -> dict[str, str]:
-    return {t.name: t.shape for t in analyzer.read(root, _write(root, files)).targets}
+    found = analyzer.read(root, _write(root, files))
+    # A fixture that does not parse would pass every "not a target" check.
+    assert not found.unread, found.unread
+    return {t.name: t.shape for t in found.targets}
 
 
 def _count(root: Path) -> dict:
@@ -248,3 +251,116 @@ def test_a_private_function_nothing_calls_and_a_name_in_a_typescript_test(tmp_pa
     })
     payload = _count(tmp_path)
     assert [f["message"].split(":")[0] for f in payload["findings"]] == ["parse_shelves"]
+
+
+_SHELF = """\
+    class Shelf:
+        SEPARATOR = ","
+
+        def __init__(self, marks: dict[str, str], client, log: list[str]):
+            self.marks = marks
+            self.client = client
+            self.log = log
+            self.last = None
+
+        def {body}
+    """
+
+
+@pytest.mark.parametrize("body, found", [
+    # Reads its own data.
+    ("parse_mark(self, text: str) -> list[str]:\n            return [self.marks.get(p, p) for p in text.split(self.SEPARATOR)]", True),
+    ("parse_mark(self, text: str) -> list[str]:\n            return [self._mark(p) for p in text.split()]\n\n    def _mark(self, part: str) -> str:\n            return self.marks.get(part, part)", True),
+    ("parse_mark(text: str) -> list[str]:\n            return text.split()", True),
+    ("parse_mark(cls, text: str) -> list[str]:\n            return text.split()", True),
+    # Changes the object, or calls what it cannot see into.
+    ("parse_mark(self, text: str) -> list[str]:\n            self.last = text\n            return text.split()", False),
+    ("parse_mark(self, text: str) -> list[str]:\n            self.log.append(text)\n            return text.split()", False),
+    ("parse_mark(self, text: str) -> list[str]:\n            return self.client.get(text).split()", False),
+    ("parse_mark(self, text: str) -> list[str]:\n            self.client.send(text)\n            return text.split()", False),
+    ("parse_mark(self, text: str) -> list[str]:\n            return self._save(text.split())\n\n    def _save(self, parts: list[str]) -> list[str]:\n            print(parts)\n            return parts", False),
+    # A lookup splits a name to find a key: nothing to check.
+    ("parse_mark(self, text: str) -> str | None:\n            head, _, _ = text.partition('.')\n            return self.marks.get(head)", False),
+])
+def test_a_method_is_a_target_when_it_only_reads(tmp_path, body, found):
+    decorator = {"parse_mark(cls": "    @classmethod\n", "parse_mark(text": "    @staticmethod\n"}
+    mark = next((d for start, d in decorator.items() if body.startswith(start)), "")
+    body_text = dedent(_SHELF).format(body=body).replace("    def parse_mark(", mark + "    def parse_mark(")
+    assert _shapes(tmp_path, {"shelf.py": body_text}) == ({"Shelf.parse_mark": "parser"} if found else {})
+
+
+@pytest.mark.parametrize("test, named", [
+    ("from card import Card\n\ndef test_card():\n    assert Card.decode_card(Card.encode_card(['a'])) == ['a']\n", True),
+    # Another class's method of the same name.
+    ("def test_deck(deck):\n    assert deck.decode_card(deck.encode_card(['a'])) == ['a']\n", False),
+])
+def test_a_method_is_named_by_a_test_that_names_its_class(tmp_path, test, named):
+    _write(tmp_path, {
+        "card.py": """\
+            class Card:
+                @staticmethod
+                def encode_card(lines: list[str]) -> str:
+                    return ",".join(line or "-" for line in lines)
+
+                @staticmethod
+                def decode_card(text: str) -> list[str]:
+                    if not text:
+                        return []
+                    return ["" if p == "-" and p else p for p in text.split(",")]
+            """,
+        "test_card.py": test,
+    })
+    payload = _count(tmp_path)
+    assert payload["count"] == (0 if named else 1)
+    if not named:
+        assert "for p = Card.decode_card(s), Card.decode_card(Card.encode_card(p)) equals p" in payload["findings"][0]["message"]
+    assert scopes._property(tmp_path, "card.py", "encode_card", ["test_card.py"]).startswith("Property: Card.decode_card / Card.encode_card")
+
+
+def test_wider_shapes_and_what_they_leave_out(tmp_path):
+    assert _shapes(tmp_path, {
+        "reader.py": """\
+            def read_header(data: bytes) -> list[bytes]:
+                return data.split(b"\\n")
+
+            def read_tags(lines: list[str]) -> dict[str, str]:
+                return dict(line.split("=", 1) for line in lines if "=" in line)
+
+            def unquote(text: str) -> str:
+                out, i = "", 0
+                while i < len(text):
+                    c = text[i]
+                    if c == "\\\\":
+                        i += 1
+                    elif c == "'":
+                        pass
+                    elif c == "^":
+                        break
+                    else:
+                        out += c
+                    i += 1
+                return out
+
+            def label(text: str) -> str:
+                return " ".join(text.split("_"))
+
+            def skip_number(text: str, at: int) -> int:
+                while at < len(text) and text[at].isdigit():
+                    at += 1
+                return at
+
+            def cut(text: str, width: int) -> int:
+                return len(text[:width])
+            """,
+    }) == {"read_header": "parser", "read_tags": "parser", "unquote": "parser", "skip_number": "parser"}
+
+
+def test_a_scanner_from_a_position_says_what_to_draw(tmp_path):
+    _write(tmp_path, {"scan.py": """\
+        def skip_number(text: str, at: int) -> int:
+            while at < len(text) and (text[at].isdigit() or text[at] == "_"):
+                at += 1
+            return at
+        """})
+    finding, = _count(tmp_path)["findings"]
+    assert "Property: for any string and any position in it, skip_number(text, at) raises nothing but ValueError." in finding["message"]

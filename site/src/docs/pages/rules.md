@@ -39,7 +39,9 @@ It reads JavaScript, TypeScript and Python:
 
 - JavaScript and TypeScript use inferred and declared types, and need Node.js 18 or newer.
 - Python needs no Node.js and never imports your code. It reads shapes from annotations, so it does not look for one in a function with no annotation on its result or first parameter, and says how many those are. It counts a function as pure only when it can follow every call in it; anything it cannot follow leaves the function out.
-- A Python function is named only by a Python test file.
+- Python methods are read too, including static and class methods. A method may read its object, not change it. One that only looks up an entry in its own tables is not a parser.
+- Python parsers also take `bytes` or a list of lines. A scanner from a position, `(text: str, at: int) -> int`, counts, and so does text-to-text code that walks its input character by character.
+- A Python function is named only by a Python test file, and a method by a test file that names its class and the method.
 
 With no such file to read, the count is `N/A` and the line names these languages; that does not mean there is nothing to test. When it reads only some files, the line counts the others by reason.
 

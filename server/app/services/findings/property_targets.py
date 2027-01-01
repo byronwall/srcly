@@ -18,6 +18,7 @@ a "Property" line while the file and srcly's own code are unchanged.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any, Iterable, Optional
@@ -88,7 +89,11 @@ class Assessed:
         if t.shape == "idempotent":
             return f"{t.name}({t.name}(x)) equals {t.name}(x)"
         if python:
-            return f"on any string, raises nothing but ValueError, and every result is a well-formed {t.returns}"
+            if t.call:
+                return f"for any string and any position in it, {t.name}(text, {t.call}) raises nothing but ValueError"
+            given = "any list of strings" if re.match(r"\(\w+: [Ll]ist\[str\]", t.signature) else "any string"
+            well = "" if t.returns in ("str", "bytes") else f", and every result is a well-formed {t.returns}"
+            return f"on {given}, raises nothing but ValueError{well}"
         return f"never throws on any string, and every result is a well-formed {t.returns}"
 
     def points_text(self) -> str:
@@ -146,7 +151,7 @@ def assess(
 
     for t in result.targets:
         for place in (t, t.partner) if t.partner else (t,):
-            wanted.append((rel_of(place.file), place.name))
+            wanted.extend((rel_of(place.file), part) for part in place.name.split("."))
         for c in t.callers:
             # `(module code)` and `a, b` holders are no name a test can import.
             if c.name.isidentifier():
@@ -161,7 +166,8 @@ def assess(
         places = (t, t.partner) if t.partner else (t,)
         parts = [_points(engine_root / p.file, p.line, p.endLine) for p in places]
         counted = [p for p in parts if p is not None]
-        sets = [named[(rels[p.file], p.name)] for p in places]
+        # A Python method: a test that names its class and the method.
+        sets = [named[(rels[p.file], part)] for p in places for part in p.name.split(".")]
         tests = sorted(set.intersection(*sets)) if sets else []
         rel = rels[t.file]
         cls = classify(rel, root)[0]
@@ -280,6 +286,7 @@ class PropertyTargetTool(Tool):
         if found.unannotated:
             one = found.unannotated == 1
             self.notes = {RULE: f"{found.unannotated} Python {'function has' if one else 'functions have'} a parameter or result with no annotation: no shape was looked for in {'it' if one else 'them'}."}
+        tests = scan_tests(root)
         result = PropertyScan(files=files, targets=targets)
         saved.save(KIND, root, {"root": str(root), "code": cache.code_stamp(), "result": result.model_dump()})
         findings = [
@@ -293,10 +300,11 @@ class PropertyTargetTool(Tool):
                 severity="warning",
                 tool=self.id,
             )
-            for a in assess(root, root, result, scan_tests(root), self.unused)
+            for a in assess(root, root, result, tests, self.unused)
             if a.finding
         ]
-        return findings, [str((root / f).resolve()) for f in result.files]
+        # Test files are read for the names in them: left out, they would read as files the rule missed.
+        return findings, [str((root / f).resolve()) for f in [*result.files, *(t for t in tests if t.endswith(SUFFIXES))]]
 
     def _typescript(self, root: Path) -> PropertyTargetsResult:
         from app.services.dataflow import engine as dataflow_engine
@@ -332,11 +340,14 @@ def for_symbol(root: Path, file: str, name: str, tests: Iterable[str]) -> Option
     if found is None:
         return None
     engine_root, rel, result = found
-    mine = [
-        t
-        for t in result.targets
-        if (t.file == rel and t.name == name) or (t.partner and t.partner.file == rel and t.partner.name == name)
-    ]
+
+    def named(match) -> list:
+        return [t for t in result.targets if any(p.file == rel and match(p.name) for p in (t, t.partner) if p)]
+
+    # A method is saved as ``Class.method`` and asked for by its own name: two classes with one would be a guess.
+    mine = named(lambda n: n == name)
+    if not mine and len(methods := named(lambda n: n.endswith(f".{name}"))) == 1:
+        mine = methods
     if not mine:
         return None
     one = result.model_copy(update={"targets": mine[:1]})
