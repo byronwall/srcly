@@ -2542,7 +2542,9 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
         t = time.perf_counter()
         first = runner.run if isinstance(runner, runners.WarmSession) else runner.steady
         got = first(BASELINE_LIMIT, stall)
-        return *got, runner.took if runner.left_out else time.perf_counter() - t
+        if again := getattr(runner, "again", ""):
+            notes.append(again)
+        return *got, runner.took if runner.left_out or again else time.perf_counter() - t
 
     def alone(todo: list[tuple[dict, bytes, _Target]]) -> None:
         """Cold runs with nothing beside them, in the run's own copy."""

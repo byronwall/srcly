@@ -1,4 +1,4 @@
-"""srcly mutate when the tests with nothing changed take long: the time budget."""
+"""srcly mutate when the tests with nothing changed take long: the time budget, and a slow warm session."""
 
 import json
 import os
@@ -8,7 +8,7 @@ import time
 
 import pytest
 
-from app.services.mutate import command
+from app.services.mutate import command, runners
 
 PYTEST = [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider"]
 CART = '''def price(n):
@@ -81,3 +81,26 @@ def test_a_budget_ends_a_baseline(cart, at, slow):
     assert res["counts"]["not-run"] == res["unfinished"]["mutants"] > 0
     assert not any(n for k, n in res["counts"].items() if k != "not-run")
     assert res["pids"] and not any(_alive(p) for p in res["pids"]), "a test process is still there"
+
+
+def test_a_baseline_that_was_slow_once_does_not_set_the_limits(cart, monkeypatch):
+    monkeypatch.setattr(runners, "SLOW_BY", 2.0)
+    res = cart(warm=8, turns=3)  # the cold run, the baseline and the run beside it
+    assert res["runner"] == "warm pytest" and res["counts"]["killed"] and not res["counts"]["timeout"]
+    assert res["baseline_s"] < 5 and res["timeout_s"] < 50, res
+    assert any("which sets the limit per mutant" in n for n in res["notes"]), res["notes"]
+
+
+def test_a_session_that_stays_slow_is_not_used(cart, monkeypatch):
+    monkeypatch.setattr(runners, "SLOW_BY", 2.0)
+    res = cart(warm=8)
+    assert res["runner"] == "cold" and res["counts"]["killed"] and res["timeout_s"] < 50, res
+    assert any("ran past" in n and "nothing beside them" in n and "ran cold" in n for n in res["notes"]), res["notes"]
+
+
+def test_srcly_does_not_wait_for_a_session_far_slower_than_a_cold_run(cart, monkeypatch):
+    monkeypatch.setattr(runners, "LATE_BY", 3.0)
+    monkeypatch.setattr(command, "STALL", 4.0)  # no single test hangs: together they take a minute
+    res = cart(warm=1, tests=60)
+    assert res["runner"] == "cold" and res["counts"]["killed"]
+    assert any("had not finished after" in n and "ran cold" in n for n in res["notes"]), res["notes"]
