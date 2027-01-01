@@ -1311,9 +1311,11 @@ def _run_many(result: dict, ats: list[str], changed: bool, base: str | None, max
 
 
 # Why the functions of a whole-diff run have no result. None of these says that the tests do not run the function.
+OUTCOMES = ("killed", "survived", "timeout", "crashed", "not-a-kill")
 NA_TEXT = {
     "control-survived": "{n}: the tests pass with a throw at its first line, so none fails when it throws; pass --tests with one that does",
     "control-timeout": "{n}: the control timed out, so srcly cannot tell whether the tests reach it",
+    "control-crashed": "{n}: the control crashed the test process, so srcly cannot tell whether the tests reach it",
     "control-not-a-kill": "{n}: the control run did not count, so srcly cannot tell whether the tests reach it",
     "no-mutation-sites": "{n}: no code to mutate, so nothing was tested",
     "change-not-mutable": "{n}: no operator can change the lines the change touches, so nothing was tested",
@@ -1329,7 +1331,7 @@ def _finish_many(result: dict, targets: list[_Target], na: str | None = None) ->
                 t.result[k] = result[k]
         if na and "na" not in t.result:
             _finish(t.result, "json", na=na)
-        t.result.setdefault("counts", {o: 0 for o in ("killed", "survived", "timeout", "not-a-kill")})
+        t.result.setdefault("counts", {o: 0 for o in OUTCOMES})
     result.pop("rows", None)
     result.pop("control", None)
     reasons = collections.Counter(t.result["na_reason"] for t in targets if "na_reason" in t.result)
@@ -1338,7 +1340,7 @@ def _finish_many(result: dict, targets: list[_Target], na: str | None = None) ->
     if na:
         parts = [text.format(n=_n(reasons[key], "function")) for key, text in NA_TEXT.items() if reasons[key]]
         result["na"] = f"{na} ({'; '.join(parts)})" if parts else na
-    result["counts"] = {o: sum(t.result["counts"][o] for t in targets) for o in ("killed", "survived", "timeout", "not-a-kill")}
+    result["counts"] = {o: sum(t.result["counts"][o] for t in targets) for o in OUTCOMES}
     for k in ("leads", "weak_kills"):
         if any(k in t.result for t in targets):
             result[k] = sum(t.result.get(k, 0) for t in targets)
@@ -1524,6 +1526,34 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
         else:
             r.pop("evidence", None)
 
+    clean_crashes: list[bool] = []  # the tests also crashed with nothing changed: later crashes need no check
+
+    def cause_of(r: dict, c, cap: float, write, data: bytes, orig: bytes) -> dict:
+        """
+        A cold run that crashed, and its cause: ``mutant`` (it crashes each time with the mutant, and the same tests
+        pass without it), ``unmutated`` (the tests crash without the mutant too), ``unsteady`` (a second run with the
+        mutant finished) or ``unclear`` (without the mutant they fail some other way). A mutant that crashed its warm
+        child too has crashed twice already.
+        """
+        crash = dict(c.crash, cause="unmutated")
+        if clean_crashes:
+            return crash
+        c.focus = None
+        if r.get("warm") != "crashed":
+            write(data)
+            try:
+                outcome, why, _ = c.run(cap)
+            finally:
+                write(orig)
+            if outcome != "crashed":
+                crash["again"] = f"{outcome}: {why}"
+        outcome, _, _ = c.run(cap)
+        if outcome == "crashed":
+            clean_crashes.append(True)
+        else:
+            crash["cause"] = "unsteady" if "again" in crash else "mutant" if outcome == "survived" else "unclear"
+        return crash
+
     def use(new):
         nonlocal runner
         runner = new
@@ -1599,6 +1629,8 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
             return r
         if isinstance(runner, runners.Cold):
             cold_evidence(r, runner)
+            if outcome == "crashed":
+                r["crash"] = cause_of(r, runner, limit, lambda d: clock.write(target, d), data, orig)
             runner.focus = None
         if warm_vt and isinstance(runner, runners.WarmVitest):
             r["runner"] = "warm"
@@ -1647,8 +1679,8 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
         if vt_later:
             result["confirm_s"] = round(result.get("confirm_s", 0.0) + time.perf_counter() - tt, 2)
         for r, _, t in vt_later:
-            if r.get("warm") == "survived" and r["outcome"] != "survived":
-                notes.append(f"{where(t, r)} {r['kind']}: warm survived, cold {r['outcome']} "
+            if r.get("warm") in ("survived", "crashed") and r["outcome"] != r["warm"]:
+                notes.append(f"{where(t, r)} {r['kind']}: warm {r['warm']}, cold {r['outcome']} "
                              f"({_one_line(r['why'], 80)}); the cold verdict stands")
         refused = collections.Counter(r["went_cold"] for r, _, _ in vt_later if r.get("went_cold"))
         for why, n in refused.items():
@@ -1753,6 +1785,8 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
                     r["secs"] = round(r.get("secs", 0.0) + secs, 3)
                     r.update(outcome=outcome, why=why, failed=list(c.failed) if outcome == "killed" else [], runner="cold")
                     cold_evidence(r, c)
+                    if outcome == "crashed":
+                        r["crash"] = cause_of(r, c, cold_limit[0], lambda d: clock_.write(target, d), data, orig)
                 except BaseException as e:  # noqa: BLE001 - raised again on the main thread
                     with lock:
                         errors.append(e)
@@ -1892,6 +1926,13 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
             if "refused" in a:
                 r["went_cold"] = a["refused"]
                 later.append((r, data, t))
+            elif "crash" in a:
+                # A forked child can crash on its own (a library that is not safe after fork), so a cold run decides.
+                crash = runners.crash_of(a["crash"]["exit"], a["crash"]["test"], a["crash"]["output"])
+                r.update(warm="crashed", warm_crash=crash,
+                         went_cold="the warm child " + ("died from " + crash["signal"] if crash["signal"] else
+                                                        f"ended with no result (exit {crash['exit']})"))
+                later.append((r, data, t))
             elif "error" in a:
                 r["went_cold"] = f"the warm child failed: {_one_line(a['error'], 160)}"
                 later.append((r, data, t))
@@ -1947,8 +1988,8 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
         if later:
             result["confirm_s"] = round(result.get("confirm_s", 0.0) + time.perf_counter() - tt, 2)
         for r, _, t in later:
-            if r.get("warm") == "survived" and r["outcome"] != "survived":
-                notes.append(f"{where(t, r)} {r['kind']}: warm survived, cold {r['outcome']} "
+            if r.get("warm") in ("survived", "crashed") and r["outcome"] != r["warm"]:
+                notes.append(f"{where(t, r)} {r['kind']}: warm {r['warm']}, cold {r['outcome']} "
                              f"({_one_line(r['why'], 80)}); the cold verdict stands")
         refused = collections.Counter(r["went_cold"] for r, _, _ in later if r.get("went_cold"))
         for why, n in refused.items():
@@ -2122,7 +2163,7 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
     return _finish(result, fmt)
 
 
-OUTCOME_TEXT = {"timeout": "timed out", "not-a-kill": "gave no result"}
+OUTCOME_TEXT = {"timeout": "timed out", "crashed": "crashed", "not-a-kill": "gave no result"}
 
 
 def _reach(outcome: str) -> str:
@@ -2279,7 +2320,7 @@ def _finish(result: dict, fmt: str, na: str | None = None) -> int:
     if na:
         result["na"] = na
     rows = [r for r in result.get("rows", []) if r["kind"] != "control"]
-    result["counts"] = {o: sum(1 for r in rows if r["outcome"] == o) for o in ("killed", "survived", "timeout", "not-a-kill")}
+    result["counts"] = {o: sum(1 for r in rows if r["outcome"] == o) for o in OUTCOMES}
     if rows and not na:
         result["leads"] = sum(1 for r in rows if r["outcome"] == "survived" and r.get("lead", True))
         result["weak_kills"] = sum(1 for r in rows if r.get("strength") == "weak")
@@ -2445,6 +2486,14 @@ def _format(res: dict) -> str:
 FULL = 15  # statements whose survivors the report prints in full; each other statement gets one line
 
 
+CRASH_TEXT = {
+    "mutant": "each time with the mutant and never without it, so look at what it breaks",
+    "unmutated": "and the tests crash without the mutant too, so it says nothing about the mutant",
+    "unsteady": "once, and a second run with the mutant finished, so it says nothing certain about the mutant",
+    "unclear": "and the tests fail some other way without the mutant, so it says nothing certain about the mutant",
+}
+
+
 def _outcomes(fns: list[dict], res: dict) -> list[str]:
     """
     What the mutants of a run did, for the reader who has to act on it: the counts, then each statement with a survivor,
@@ -2453,7 +2502,7 @@ def _outcomes(fns: list[dict], res: dict) -> list[str]:
     """
     c = res["counts"]
     out = [f"{_n(sum(c.values()), 'mutant')}: {c['killed']} killed, {c['survived']} survived, {c['timeout']} timed out, "
-           f"{c['not-a-kill']} not a kill."]
+           + (f"{c['crashed']} crashed, " if c.get("crashed") else "") + f"{c['not-a-kill']} not a kill."]
     rows = [(f, r) for f in fns for r in f.get("rows", []) if r["kind"] != "control"]
     asked = [(f, r) for f, r in rows if r["outcome"] == "killed" and (r["source"] != "srcly" or res.get("replay"))]
     if asked:
@@ -2492,6 +2541,17 @@ def _outcomes(fns: list[dict], res: dict) -> list[str]:
             if r.get("tags"):
                 marks.append(f"low signal: {', '.join(r['tags'])}")
             out.append(f"  {_edit(r)}" + (f" ({'; '.join(marks)})" if marks else ""))
+    crashes: dict[tuple, list[tuple]] = {}
+    for f, r in rows:
+        if r["outcome"] == "crashed":
+            crash = r.get("crash") or {"cause": "unclear", "signal": None, "exit": None, "output": []}
+            crashes.setdefault((crash["cause"], crash["signal"] or f"exit {crash['exit']}"), []).append((f, r, crash))
+    for (cause, how), hits in crashes.items():
+        out += ["", f"{len(hits)} crashed ({how}), {CRASH_TEXT[cause]}: "
+                    f"{_some([f'{f["file"]}:{r["line"]} [{r["id"]}]' for f, r, _ in hits], FULL)}"]
+        _, r, crash = hits[0]
+        out.append(f"  {'the first' if len(hits) > 1 else 'it'} died in {crash.get('test') or 'no test srcly can name'}; its last output:")
+        out += [f"  | {_one_line(line, 160)}" for line in crash["output"]] or ["  | (none)"]
     weak = [(f, r) for f, r in rows if r.get("strength") == "weak" and (f, r) not in asked]
     for title, hits, why in (
         ("weak kill", weak, _weak),

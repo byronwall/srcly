@@ -10,7 +10,8 @@ Runners: run the listed tests once against what is on disk in the copy, and name
 - ``WarmSession`` is one collected pytest session (``warm_pytest.py``) that forks a child per mutant and swaps
   the mutated functions' code objects in memory: only the tests that ran the mutated lines, up to ``jobs`` at once.
 
-A run returns ``(outcome, why, passed)``: outcome is killed, survived, timeout or not-a-kill. Each runner's
+A run returns ``(outcome, why, passed)``: outcome is killed, survived, timeout, crashed (the test process died from a
+signal, or ended with no result: the runner's ``crash`` says how) or not-a-kill. Each runner's
 ``failed`` then names the tests that failed, for every runner: a kill names its tests.
 A warm runner that times out is killed; it starts again on the next run, which comes after the
 mutant is off the disk.
@@ -436,9 +437,37 @@ def vitest_ran(report: dict | None) -> list[Path] | None:
 # --- outcomes ---------------------------------------------------------------------------------
 
 
-def vitest_outcome(report: dict | None, code: int) -> tuple[str, str, int]:
+def signal_of(code: int) -> str | None:
+    """The signal an exit code names: ``-N`` for the process itself, ``128 + N`` through a wrapper (``uv run``, a shell)."""
+    try:
+        return signal.Signals(-code if code < 0 else code - 128).name if code < 0 or code > 128 else None
+    except ValueError:
+        return None
+
+
+def crash_of(code: int, test: str, out: str) -> dict:
+    """
+    How a test process ended with no result: its exit code, the signal that names, the test it was in, and its last
+    lines. Python's fault handler prints the deepest frame first, so its report is read from the top.
+    """
+    lines = [ln.rstrip()[:300] for ln in ANSI.sub("", out).splitlines() if ln.strip()]
+    fatal = max((i for i, ln in enumerate(lines) if "Fatal Python error: " in ln), default=None)
+    return {"signal": signal_of(code), "exit": code, "test": test or None,
+            "output": lines[-8:] if fatal is None else lines[fatal : fatal + 8]}
+
+
+def crash_text(crash: dict) -> str:
+    how = f"died from {crash['signal']}" if crash["signal"] else f"ended with no result (exit {crash['exit']})"
+    return f"the test process {how}" + (f" in {crash['test']}" if crash["test"] else "")
+
+
+# Vitest's words for a worker process that died under it: it goes on, and fails the run with no failing test.
+VITEST_DIED = re.compile(r"Worker exited unexpectedly|Worker (?:forks|threads) emitted error|Worker terminated due to")
+
+
+def vitest_outcome(report: dict | None, code: int, out: str = "") -> tuple[str, str, int]:
     if report is None:
-        return "not-a-kill", f"no Vitest report (exit {code})", 0
+        return "crashed", f"no Vitest report (exit {code})", 0
     passed = report.get("numPassedTests", 0)
     if report.get("numFailedTests", 0):
         first = next(
@@ -448,6 +477,8 @@ def vitest_outcome(report: dict | None, code: int) -> tuple[str, str, int]:
         msg = (first.get("failureMessages") or [""])[0].strip().splitlines()
         name = first.get("fullName") or first.get("title", "")
         return "killed", f"{name}: {_short(msg[0]) if msg else ''}".strip(": "), passed
+    if m := VITEST_DIED.search(f"{report.get('unhandledError') or ''}\n{out if code else ''}"):
+        return "crashed", f"a Vitest worker died: {m.group(0)}", passed
     broken = [r for r in report.get("testResults", []) if r.get("status") == "failed"]
     if broken:
         return "not-a-kill", "a test file failed to load: " + _short(broken[0].get("message") or ""), passed
@@ -500,6 +531,11 @@ NODE_SPEC_ROW = re.compile(r"^(\s*)(✔|✖|﹣)\s+(.*?)(?:\s+\([\d.]+m?s\))?(\s
 NODE_TAP_ROW = re.compile(r"^(\s*)(ok|not ok)\s+\d+\s+-\s+(.*?)(\s+#\s.*)?\s*$")
 # Every summary line: tests, suites, pass, fail, cancelled, skipped, todo, duration_ms.
 NODE_SUMMARY = re.compile(r"^(?:ℹ|#) ([a-z_]+) ([\d.]+)\s*$")
+
+
+# A test file's process died: node's own report of an abort, or the signal its TAP reporter gives. The spec reporter
+# names no signal, so a segmentation fault there reads as a file that did not load.
+NODE_DIED = re.compile(r"^(?:# )?-+ Native stack trace -+$|^(?:# )?FATAL ERROR: |^\s+signal: 'SIG[A-Z]+'$", re.M)
 
 
 def node_rows(out: str) -> tuple[list[tuple[int, str, str]], dict[str, int]]:
@@ -596,16 +632,16 @@ def bun_outcome(code: int, out: str, report: dict | None, tests: list[str],
     no report at all when it is the only file: srcly reads such a run as not a kill, as for the other runners.
     A failing test is a kill; an error with every test file loaded and every test passing (an error between
     tests) fails the run, so the suite caught it, as with Vitest. A run with no report and no summary (the process
-    exited while loading) is not a kill, as a Vitest run with no report is not.
+    exited while loading) crashed, as a Vitest run with no report did.
     """
     counts = {k: int(n) for n, k in BUN_SUMMARY.findall(out)}
     if m := BUN_NO_MATCH.search(out):
         return "not-a-kill", _short(m.group(0)), 0, [], []
     if report is None and not counts:
-        # Bun stopped before its summary: the process exited while loading (code that calls process.exit). As
-        # with no Vitest report, nothing shows that a test failed.
+        # Bun stopped before its summary: the process died, or the code called process.exit. Nothing shows that a
+        # test failed.
         tail = next((ln.strip() for ln in reversed(out.strip().splitlines()) if ln.strip()), "")
-        return "not-a-kill", f"bun stopped before its summary (exit {code}): {_short(tail)}".rstrip(": "), 0, [], None
+        return "crashed", f"bun stopped before its summary (exit {code}): {_short(tail)}".rstrip(": "), 0, [], None
     cases = report["cases"] if report else []
     files = report["files"] if report else {}
     ran = [f for f, states in files.items() if states & {"passed", "failed"}]
@@ -689,6 +725,9 @@ class Cold:
         self.evidence: list[dict] = []  # each failing test's evidence from the last run (pytest with the plugin)
         self.plugin = ran_plugin(cmd)
         self.proc: subprocess.Popen | None = None
+        self.now_file = scratch / "pytest-now.txt"
+        self.done_file = scratch / "pytest-done.txt"
+        self.crash: dict | None = None  # how the last run's process ended, when it ended with no result
         # The test files the last run ran, or None when srcly cannot tell (node --test, or no report).
         self.ran: list[Path] | None = None
         self.failed: list[str] = []  # the tests the last run failed
@@ -696,11 +735,11 @@ class Cold:
 
     def run(self, timeout: float) -> tuple[str, str, int]:
         full = self.cmd + (bun_paths(self.tests) if self.kind == "bun" else self.tests) + self.plugin
-        self.ran, self.failed, self.evidence = None, [], []
-        self.ran_file.unlink(missing_ok=True)
-        self.failed_file.unlink(missing_ok=True)
-        self.evidence_file.unlink(missing_ok=True)
-        extra = {"SRCLY_RAN": str(self.ran_file), "SRCLY_FAILED": str(self.failed_file)}
+        self.ran, self.failed, self.evidence, self.crash = None, [], [], None
+        for file in (self.ran_file, self.failed_file, self.evidence_file, self.now_file, self.done_file):
+            file.unlink(missing_ok=True)
+        extra = {"SRCLY_RAN": str(self.ran_file), "SRCLY_FAILED": str(self.failed_file),
+                 "SRCLY_NOW": str(self.now_file), "SRCLY_DONE": str(self.done_file)}
         if self.plugin and self.focus is not None:
             extra.update(SRCLY_EVIDENCE=str(self.evidence_file), SRCLY_TARGET=str(self.focus[0]),
                          SRCLY_SPAN=f"{self.focus[1][0]}-{self.focus[1][1]}")
@@ -732,16 +771,30 @@ class Cold:
                 _kill(self.proc)
             log.seek(0)
             out = log.read()
-        code = self.proc.returncode
         self.last_output = out
+        outcome, why, passed = self._outcome(self.proc.returncode, out)
+        if outcome == "crashed":
+            test = self.now_file.read_text() if self.now_file.exists() else ""
+            self.crash = crash_of(self.proc.returncode, test, out)
+            if self.kind == "pytest" or self.crash["signal"]:
+                why = crash_text(self.crash)
+        return outcome, why, passed
+
+    def _outcome(self, code: int, out: str) -> tuple[str, str, int]:
         if self.kind == "vitest":
             report = json.loads(self.report.read_text()) if self.report.exists() else None
             self.last_report = report
             self.ran, self.failed = vitest_ran(report), vitest_failed(report, self.cwd)
-            return vitest_outcome(report, code)
+            return vitest_outcome(report, code, out)
         if self.kind == "pytest":
             self.ran = pytest_ran(self.ran_file) if self.plugin else None
             outcome = pytest_outcome(code, out)
+            if signal_of(code) or self.now_file.exists() and not self.done_file.exists():
+                # The process ended without pytest's own end: `os._exit(0)` in the code is no pass. A test that had
+                # failed by then is still a result.
+                failed = pytest_failed(self.failed_file if self.plugin else None, out)
+                outcome = (("killed", f"FAILED {failed[0]} (the test process then ended early, exit {code})", 0) if failed
+                           else ("crashed", "", 0))
             if outcome[0] == "killed":
                 self.failed = pytest_failed(self.failed_file if self.plugin else None, out)
                 self.evidence = read_evidence(self.evidence_file) if self.plugin and self.focus is not None else []
@@ -751,6 +804,9 @@ class Cold:
                 code, out, bun_report(self.junit, self.cwd), self.tests, self.cwd)
             return outcome, why, passed
         outcome, why, passed, self.failed = node_outcome(code, out, self.tests, self.cwd)
+        # node --test runs each file in its own process, and a file whose process died is one failing row.
+        if not self.failed and outcome != "survived" and (signal_of(code) or NODE_DIED.search(out)):
+            return "crashed", "a test file's process died", passed
         return outcome, why, passed
 
     def restored(self) -> None:

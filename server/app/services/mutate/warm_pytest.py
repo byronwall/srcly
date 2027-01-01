@@ -19,12 +19,16 @@ with the job's ``id``, in the order the jobs finish:
   the target file was not imported before the tests ran. Each failing test's ``evidence`` (what kind of failure it
   was: see ``pytest_plugin/srcly_ran.py``) comes back with it.
 
+A child that dies before it answers comes back as ``{"error", "crash": {"exit", "test", "output"}}``: its exit code
+(negative for a signal), the test that was running and the last lines of Python's fault handler.
+
 At most ``jobs`` children run at once, each in its own process group, killed at its timeout (``{"timeout": true}``).
 Prints ``{ready}`` or ``{error}`` once, after collection. This file imports nothing from srcly.
 """
 
 import ast
 import collections
+import faulthandler
 import gc
 import json
 import os
@@ -275,7 +279,35 @@ class Probe:
             r["o"] = "skipped"
 
 
+    @pytest.hookimpl(tryfirst=True)
+    def pytest_runtest_logstart(self, nodeid):
+        _say_now(nodeid)
+
+    @pytest.hookimpl(trylast=True)
+    def pytest_runtest_logfinish(self, nodeid):
+        _say_now("")
+
+
 PROBE = Probe()
+NOW = None  # in a child: the file that holds the node id of the test that runs now
+
+
+def _say_now(nodeid):
+    if NOW is not None:
+        os.ftruncate(NOW, 0)
+        os.pwrite(NOW, nodeid.encode(errors="replace"), 0)
+
+
+def _take(name):
+    """The text of one of a child's files in ``DIR``, '' when it has none; the file goes."""
+    path = os.path.join(DIR, name)
+    try:
+        with open(path, errors="replace") as f:
+            text = f.read()
+        os.unlink(path)
+    except OSError:
+        return ""
+    return text
 
 
 def _run_items(session, items, stop):
@@ -430,6 +462,7 @@ def _kill_children(signum=None, frame=None):
 
 
 def _launch(session, job):
+    global NOW
     path = os.path.join(DIR, f"{job['id']}.json")
     pid = os.fork()
     if pid == 0:
@@ -441,6 +474,9 @@ def _launch(session, job):
                 os.dup2(null, fd)
             os.close(IN)
             os.close(OUT)
+            NOW = os.open(os.path.join(DIR, f"{job['id']}.now"), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            if faulthandler.is_enabled():  # as pytest sets it; its stack goes to this child's own file
+                faulthandler.enable(open(os.path.join(DIR, f"{job['id']}.fault"), "w"))  # noqa: SIM115 - open until exit
             t = time.perf_counter()
             res = child(session, job)
             res["secs"] = round(time.perf_counter() - t, 3)
@@ -470,6 +506,11 @@ def _end_group(pid):
             pass
 
 
+def _forget(job):
+    for name in ("now", "fault"):
+        _take(f"{job['id']}.{name}")
+
+
 def _reap(pid, status):
     _end_group(pid)
     job, _ = running.pop(pid)
@@ -479,7 +520,10 @@ def _reap(pid, status):
             res = json.load(f)
         os.unlink(path)
     except (OSError, ValueError):
-        res = {"error": f"the pytest child died before it reported (exit {os.waitstatus_to_exitcode(status)})"}
+        code = os.waitstatus_to_exitcode(status)
+        res = {"error": f"the pytest child died before it reported (exit {code})",
+               "crash": {"exit": code, "test": _take(f"{job['id']}.now"), "output": _take(f"{job['id']}.fault")[-4000:]}}
+    _forget(job)
     say({"id": job["id"], **res})
 
 
@@ -524,6 +568,7 @@ def serve(session):
                 _kill([pid])
                 os.waitpid(pid, 0)
                 running.pop(pid)
+                _forget(job)
                 say({"id": job["id"], "timeout": True})
 
 

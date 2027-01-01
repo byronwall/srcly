@@ -1,6 +1,8 @@
 """srcly mutate's run half: which verdicts count, on small pytest projects."""
 
 import json
+import os
+import shutil
 import subprocess
 import sys
 
@@ -111,3 +113,122 @@ def test_a_strict_unexpected_pass_fails_the_baseline_warm_and_cold(project, muta
 ])
 def test_the_cold_count_reads_pytests_summary(out, passed):
     assert runners.pytest_outcome(0, out)[2] == passed
+
+
+# --- crashes ---------------------------------------------------------------------------------------
+
+# `pick` guards `read`, which takes the process down on a negative index: drop-guard reaches it.
+SHELF = '''\
+import os
+
+LOADED_IN = os.getpid()
+FLAG = os.environ.get("SHELF_FLAG", "")
+
+
+def read(shelf, n):
+    if n < 0:
+        {crash}
+    return shelf[n]
+
+
+def pick(shelf, n):
+    if n < 0:
+        return None
+    return read(shelf, n)
+'''
+TEST_SHELF = '''\
+from shelf import pick
+
+
+def test_pick():
+    assert pick(["a", "b"], 1) == "b"
+
+
+def test_pick_nothing():
+    assert pick(["a", "b"], -1) is None
+'''
+
+
+def _guard(res: dict) -> dict:
+    return next(r for r in res["rows"] if r["kind"] == "drop-guard")
+
+
+@pytest.mark.parametrize("cold", [True, False], ids=["cold", "warm"])
+def test_a_crash_only_the_mutant_causes_is_its_own_outcome(project, mutate, cold):
+    project(shelf=SHELF.format(crash="os.abort()"), test_shelf=TEST_SHELF)
+    res = mutate("shelf.py:pick", tests=["test_shelf.py"], cold=cold)
+    r = _guard(res)
+    assert r["outcome"] == "crashed" and "died from SIGABRT in test_shelf.py::test_pick_nothing" in r["why"]
+    assert r["crash"]["cause"] == "mutant" and r["crash"]["signal"] == "SIGABRT" and "again" not in r["crash"]
+    assert "Fatal Python error" in r["crash"]["output"][0] and any("shelf.py" in line for line in r["crash"]["output"])
+    assert res["counts"]["crashed"] >= 1 and r.get("warm") == (None if cold else "crashed")
+    assert cold or r["warm_crash"]["test"] == "test_shelf.py::test_pick_nothing"
+    report = command._format(res)
+    assert " crashed, " in report and "crashed (SIGABRT), each time with the mutant and never without it" in report
+    assert "  | " in report
+
+
+@pytest.mark.parametrize("cold", [True, False], ids=["cold", "warm"])
+def test_code_that_ends_the_process_with_exit_0_does_not_pass(project, mutate, cold):
+    project(shelf=SHELF.format(crash="os._exit(0)"), test_shelf=TEST_SHELF)
+    r = _guard(mutate("shelf.py:pick", tests=["test_shelf.py"], cold=cold))
+    assert r["outcome"] == "crashed" and "ended with no result (exit 0)" in r["why"]
+    assert r["crash"]["cause"] == "mutant" and r["crash"]["signal"] is None
+
+
+def test_a_crash_only_the_forked_child_has_leaves_the_cold_verdict(project, mutate):
+    project(shelf=SHELF.format(crash='return "?" if os.getpid() == LOADED_IN else os.abort()'), test_shelf=TEST_SHELF)
+    res = mutate("shelf.py:pick", tests=["test_shelf.py"])
+    r = _guard(res)
+    assert r["warm"] == "crashed" and r["warm_crash"]["signal"] == "SIGABRT"
+    assert r["outcome"] == "killed" and r["failed"] == ["test_shelf.py::test_pick_nothing"] and "crash" not in r
+    assert res["counts"]["crashed"] == 0 and any("warm crashed, cold killed" in n for n in res["notes"])
+
+
+@pytest.mark.parametrize("crash, test, cause", [
+    # the first run with the mutant leaves the flag: the second finishes
+    ("if os.path.exists(FLAG): return None\n        open(FLAG, 'w').close(); os.abort()", "", "unsteady"),
+    # from that run on, the tests crash with nothing changed
+    ("open(FLAG, 'w').close(); os.abort()",
+     "\n\ndef test_flag():\n    import os, shelf\n    if os.path.exists(shelf.FLAG):\n        os.abort()\n", "unmutated"),
+])
+def test_a_crash_that_is_not_the_mutants_alone_says_so(project, mutate, monkeypatch, tmp_path, crash, test, cause):
+    monkeypatch.setenv("SHELF_FLAG", str(tmp_path / "flag"))
+    project(shelf=SHELF.format(crash=crash), test_shelf=TEST_SHELF + test)
+    r = _guard(mutate("shelf.py:pick", tests=["test_shelf.py"], cold=True, limit=1))
+    assert (r["outcome"], r["crash"]["cause"]) == ("crashed", cause)
+    assert ("again" in r["crash"]) == (cause == "unsteady")
+
+
+def test_a_test_that_failed_before_the_crash_still_kills(project, mutate):
+    project(shelf=SHELF.format(crash="os.abort()"),
+            test_shelf="import shelf\n\n\ndef test_guard():\n    shelf.read, real = (lambda s, n: '?'), shelf.read\n"
+                       "    try:\n        assert shelf.pick([], -1) is None\n    finally:\n        shelf.read = real\n\n\n"
+                       "def test_nothing():\n    assert shelf.pick(['a'], -1) is None\n")
+    r = _guard(mutate("shelf.py:pick", tests=["test_shelf.py"], cold=True))
+    assert r["outcome"] == "killed" and r["failed"] == ["test_shelf.py::test_guard"]
+
+
+def test_a_signal_is_read_from_an_exit_code_and_through_a_wrapper():
+    assert [runners.signal_of(c) for c in (-11, 139, 134, 0, 1, 5, 255)] == ["SIGSEGV", "SIGSEGV", "SIGABRT"] + [None] * 4
+
+
+@pytest.mark.parametrize("report, out, outcome", [
+    (None, "", "crashed"),
+    ({"numTotalTests": 2, "numPassedTests": 2, "unhandledErrors": 1, "unhandledError": "Worker exited unexpectedly"}, "", "crashed"),
+    ({"numTotalTests": 2, "numPassedTests": 2}, "Error: [vitest-pool]: Worker forks emitted error.\n", "crashed"),
+    ({"numTotalTests": 2, "numPassedTests": 2, "unhandledErrors": 1, "unhandledError": "late"}, "", "killed"),
+])
+def test_a_vitest_worker_that_dies_is_a_crash(report, out, outcome):
+    assert runners.vitest_outcome(report, 1, out)[0] == outcome
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
+def test_a_node_test_file_whose_process_aborts_is_a_crash(project, tmp_path):
+    root = project()
+    (root / "a.test.js").write_text("const t = require('node:test');\nt('boom', () => { process.abort(); });\n")
+    c = runners.Cold(root, ["node", "--test"], ["a.test.js"], tmp_path, dict(os.environ))
+    try:
+        assert c.run(30)[0] == "crashed" and c.crash["output"]
+    finally:
+        c.close()
