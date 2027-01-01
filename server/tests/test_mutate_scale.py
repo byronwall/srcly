@@ -694,3 +694,65 @@ def test_a_slow_function_does_not_take_the_others_share():
     quick = [t is fast for t in order]
     assert sum(quick) == 50 and quick.count(False) == 30  # nine fast ones for each slow one, until they run out
     assert sum(quick[:30]) > quick[:30].count(False) * 3
+
+
+# --- no limit on tests is silent --------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("cold", [False, True], ids=["warm", "cold"])
+def test_a_mutant_runs_every_test_that_reaches_it_before_it_survives(shop, capsys, cold):
+    (shop / "fee.py").write_text("def fee(n):\n    if n > 3:\n        return 7\n    return 0\n")
+    weak = "".join(f"def test_{i:02}():\n    assert fee(9) == 7\n    assert fee(1) == 0\n\n\n" for i in range(24))
+    (shop / "test_fee.py").write_text("from fee import fee\n\n\n" + weak + "def test_last():\n    assert fee(3) == 0\n")
+    _, res = _run(capsys, "fee.py:fee", cold=cold)
+    rows = {(r["kind"], r["new"]): r for r in res["rows"]}
+    late = rows["off-by-one", ">="]
+    assert late["outcome"] == "killed" and late["failed"] == ["test_fee.py::test_last"]  # the 25th test, and only it
+    if not cold:
+        assert late["tests_run"] == 25
+    (shop / "test_fee.py").write_text("from fee import fee\n\n\n" + weak)
+    _, res = _run(capsys, "fee.py:fee", cold=cold)
+    kept = next(r for r in res["rows"] if r["kind"] == "off-by-one")
+    assert kept["outcome"] == "survived" and (cold or (kept["tests_run"] == 24 and kept["cold"]["outcome"] == "survived"))
+
+
+@pytest.mark.parametrize("cold", [False, True], ids=["warm", "cold"])
+def test_a_survivor_that_never_met_a_broken_test_is_not_finished(shop, capsys, cold):
+    (shop / "test_till.py").write_text("from shop import discount\n\n\ndef test_till():\n    assert discount(200, True) == 0\n")
+    command.run(BOTH, PYTEST, receipt="r.json", jobs=2, cold=cold)
+    said = capsys.readouterr().out
+    res = json.loads((shop / "r.json").read_text())
+    kept = [r for r in _rows(res) if r["outcome"] == "survived"]
+    assert kept and all(r["finished"] is False for r in kept)
+    assert not any("finished" in r for r in _rows(res) if r["outcome"] != "survived")
+    assert f"{len(kept)} survived (not finished), " in said
+    assert "Not finished: no survivor met test_till.py::test_till, left out because it fails with nothing changed." in said
+    (shop / "test_till.py").unlink()
+    command.run(BOTH, PYTEST, jobs=2, cold=cold)
+    assert "ot finished" not in capsys.readouterr().out
+
+
+def test_a_kill_check_that_tries_only_some_of_the_failing_tests_says_so(shop, capsys):
+    (shop / "fee.py").write_text("seen = []\n\n\ndef fee(n):\n    if n > 3:\n        seen.append(n)\n    return 0\n")
+    (shop / "test_fee.py").write_text("from fee import fee, seen\n\n\ndef test_first():\n    fee(3)\n\n\n" +
+                                      "".join(f"def test_{i}():\n    assert seen == []\n\n\n" for i in range(7)))
+    _, res = _run(capsys, "fee.py:fee", cold=True)
+    r = next(r for r in res["rows"] if (r["kind"], r["new"]) == ("off-by-one", ">="))
+    assert r["outcome"] == "not-a-kill" and len(r["passed_over"]) == 5
+    assert r["why"].endswith("not finished: srcly did not try the other 2 that failed")
+
+
+def test_a_kill_that_is_weak_when_the_search_stops_is_weak_so_far(shop, capsys):
+    (shop / "fee.py").write_text("def fee(n):\n    if n > 3:\n        return 7\n    return 0\n\n\ndef show(x):\n    return 'a' + x\n")
+    weak = "".join(f"def test_{i}():\n    show('b' if fee(9) else None)\n\n\n" for i in range(6))
+    head = "from fee import fee, show\n\n\n"
+    (shop / "test_fee.py").write_text(head + weak + "def test_last():\n    assert fee(9) == 7\n")
+    command.run("fee.py:fee", PYTEST, receipt="r.json")
+    said = capsys.readouterr().out
+    guard = next(r for r in json.loads((shop / "r.json").read_text())["rows"] if r["kind"] == "drop-guard")
+    assert guard["outcome"] == "killed" and guard["strength"] == "weak" and guard["evidence_left"] == 3
+    assert "weak kills so far" in said and "no test that runs the line checked" not in said
+    (shop / "test_fee.py").write_text(head + "".join(weak.partition("def test_2")[:1]))
+    _, res = _run(capsys, "fee.py:fee")
+    guard = next(r for r in res["rows"] if r["kind"] == "drop-guard")
+    assert guard["strength"] == "weak" and "evidence_left" not in guard  # it looked at every test

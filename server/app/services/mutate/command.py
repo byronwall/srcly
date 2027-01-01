@@ -1617,13 +1617,14 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
                         r["evidence"] = [*evidence, *(e for e in r["evidence"] if e["test"] not in (test, *over))]
                 return
             over.append(test)
-        not_alone(r, over)
+        not_alone(r, over, len(r["failed"]))
 
-    def not_alone(r: dict, over: list[str]) -> None:
+    def not_alone(r: dict, over: list[str], of: int) -> None:
         said = (f"{over[0]} failed with the mutant" if len(over) == 1 else
                 f"{len(over)} tests failed with the mutant, {over[0]} first")
         r.update(outcome="not-a-kill", failed=[], passed_over=over,
-                 why=f"{said}, but only after other tests ran: alone with the mutant {'it does' if len(over) == 1 else 'they do'} not fail")
+                 why=f"{said}, but only after other tests ran: alone with the mutant {'it does' if len(over) == 1 else 'they do'} not fail"
+                     + (f"; not finished: srcly did not try the other {of - len(over)} that failed" if of > len(over) else ""))
         r.pop("evidence", None)
 
     def stand_warm(kills: list[tuple], texts: dict, limit: float, later: list) -> None:
@@ -2035,6 +2036,7 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
             checks = []
             for (st, tests), a in zip(todo, runner.mutants([(st["text"], tests, st["file"]) for st, tests in todo], limit)):
                 if a.get("timeout") or "error" in a or "refused" in a:
+                    st["cut"] = len(st["rest"])
                     st["rest"] = st["touched"] = []  # a hang or a crash here is not worth chasing
                     continue
                 f = (a.get("failed") or [None])[0]
@@ -2052,6 +2054,11 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
                 for (st, e, _), a in zip(checks, runner.checks([ran for _, _, ran in checks], limit)):
                     if not (a.get("failed") or a.get("timeout") or "error" in a or "refused" in a):
                         st["r"].setdefault("evidence", []).append(e)
+        for st in state:
+            # The search has a limit: a kill that stays weak with tests left is weak so far, and says so.
+            left = st.get("cut") or len(st["rest"])
+            if left and not any(e["kind"] in STRONG for e in st["r"].get("evidence") or []):
+                st["r"]["evidence_left"] = left
         return n
 
     def batch(items: list[tuple], limit: float, run_tests: list[str]) -> list[dict]:
@@ -2202,6 +2209,10 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
             if merge_base:
                 result["touched_tests"] = sorted(runner.touched)
         _judge(rows, covering, bool(merge_base))
+        if _broken(result):
+            for r in rows:
+                if r["kind"] != "control" and r["outcome"] == "survived":
+                    r["finished"] = False  # it never met the tests that are left out of every run
         _rank(rows, t.by_id)
 
     def na_all(na: str) -> int:
@@ -2503,6 +2514,11 @@ def _judge(rows: list[dict], covering, claims: bool) -> None:
 GUARD = "a guard that returns or raises"
 
 
+def _broken(res: dict) -> list[str]:
+    """The tests no run has, because they fail with nothing changed. Nobody knows which mutants they would catch."""
+    return [t["test"] for t in res.get("left_out", []) if t["runs"] == "none"]
+
+
 def _rank(rows: list[dict], by_id: dict) -> None:
     """
     Order the survivors by stated reasons, no score (R15): leads (untagged) before low-signal ones (tagged); within
@@ -2728,8 +2744,9 @@ def _outcomes(fns: list[dict], res: dict) -> list[str]:
     leads first. A killed mutant srcly made is only counted; one the caller wrote is what the run was for, so it has a
     line. The receipt holds every row.
     """
-    c = res["counts"]
-    out = [*resume.line(res), f"{_n(sum(c.values()), 'mutant')}: {c['killed']} killed, {c['survived']} survived, {c['timeout']} timed out, "
+    c, broken = res["counts"], _broken(res)
+    out = [*resume.line(res), f"{_n(sum(c.values()), 'mutant')}: {c['killed']} killed, {c['survived']} survived"
+           + (" (not finished)" if c["survived"] and broken else "") + f", {c['timeout']} timed out, "
            + (f"{c['crashed']} crashed, " if c.get("crashed") else "") + f"{c['not-a-kill']} not a kill"
            + (f", {c['not-run']} not run." if c.get("not-run") else "."), *progress.lines(res, fns)]
     rows = [(f, r) for f in fns for r in f.get("rows", []) if r["kind"] != "control"]
@@ -2754,6 +2771,9 @@ def _outcomes(fns: list[dict], res: dict) -> list[str]:
         out += ["", f"Survivors in {_n(len(groups), 'statement')}: leads, not bugs. A survivor can be equivalent (no caller "
                     "tells it apart) or move only an exact threshold."
                     + (f" {low} low signal (a log, a message, a fallback), listed last." if low else "")]
+        if broken:
+            out.append(f"Not finished: no survivor met {_some(broken, 3)}, left out because {'it fails' if len(broken) == 1 else 'they fail'} "
+                       f"with nothing changed. Repair {'it' if len(broken) == 1 else 'them'} and run again before you write a test.")
     for i, ((file, line), hits) in enumerate(groups.items()):
         fn = hits[0].get("function")
         where = f"{file}:{line}" + (f" in {re.sub(r'@[0-9]+$', '', fn)}" if fn else "")
@@ -2783,7 +2803,8 @@ def _outcomes(fns: list[dict], res: dict) -> list[str]:
         out += [f"  | {_one_line(line, 160)}" for line in crash["output"]] or ["  | (none)"]
     weak = [(f, r) for f, r in rows if r.get("strength") == "weak" and (f, r) not in asked]
     for title, hits, why in (
-        ("weak kill", weak, _weak),
+        ("weak kill", [(f, r) for f, r in weak if not r.get("evidence_left")], _weak),
+        ("weak kill so far", [(f, r) for f, r in weak if r.get("evidence_left")], _weak),
         ("timed out", [(f, r) for f, r in rows if r["outcome"] == "timeout"], lambda r: ""),
         ("not a kill", [(f, r) for f, r in rows if r["outcome"] == "not-a-kill"], lambda r: _one_line(r["why"], 100)),
         ("not run", [(f, r) for f, r in rows if r["outcome"] == "not-run" and r["why"] != (res.get("unfinished") or {}).get("why")],
@@ -2794,8 +2815,10 @@ def _outcomes(fns: list[dict], res: dict) -> list[str]:
             by.setdefault(why(r), []).append(f"{f['file']}:{r['line']} [{r['id']}]")
         for reason, at in by.items():
             said = {"weak kill": f"no test that runs the line checked the result ({reason})",
+                    "weak kill so far": f"the tests srcly looked at did not check the result ({reason}), and it did not look "
+                                        "at every test that runs the line (evidence_left in the receipt)",
                     "timed out": "detected, listed apart"}.get(title, reason)
-            out += ["", f"{len(at)} {title}{'s' if title == 'weak kill' and len(at) != 1 else ''}, {said}: {_some(at, FULL)}"]
+            out += ["", f"{len(at)} {title.replace('kill', 'kills') if title.startswith('weak') and len(at) != 1 else title}, {said}: {_some(at, FULL)}"]
     return out
 
 
