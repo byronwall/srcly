@@ -285,7 +285,7 @@ class _Copy:
                 raise SystemExit(f"srcly fix: {self.rel(path)} changed while srcly verified the fixes; srcly wrote nothing. "
                                  "Run it again.")
         self.now: dict[str, bytes] = dict(self.original)
-        self.clock = sandbox.Clock()
+        self.clock = sandbox.Clock(copy)
 
     def rel(self, path: str) -> str:
         return Path(path).relative_to(self.top).as_posix()
