@@ -579,7 +579,8 @@ def _checkout(top: Path) -> dict:
     except subprocess.CalledProcessError:
         head = None
     try:
-        dirty = bool(_git(top, "status", "--porcelain").strip())
+        # No optional locks: a plain `git status` may write a refreshed .git/index into the user's checkout.
+        dirty = bool(_git(top, "--no-optional-locks", "status", "--porcelain").strip())
     except subprocess.CalledProcessError:
         dirty = None
     return {"top": str(top), "head": head, "dirty": dirty}
@@ -607,7 +608,7 @@ def _srcly_commit() -> tuple[str | None, bool | None]:
         # Only when this file is srcly's own checkout, not some project that happens to hold a copy of it.
         if (top / "server" / "app" / "services" / "mutate").resolve() == here:
             head = _git(top, "rev-parse", "HEAD").strip()
-            return head, bool(_git(top, "status", "--porcelain", "--untracked-files=no").strip())
+            return head, bool(_git(top, "--no-optional-locks", "status", "--porcelain", "--untracked-files=no").strip())
     except (subprocess.CalledProcessError, OSError):
         pass
     try:
