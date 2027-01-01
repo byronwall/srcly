@@ -37,9 +37,61 @@ import sys
 
 import pytest
 
+
+def _watch(paths):
+    """
+    Says in the file ``paths`` what this Python is, and then each thing it reads that ``--resume`` has no hash of: a
+    file or folder outside the copy, its imports and the system's own, a connection, a program that it starts. A
+    Python cannot take an audit hook back, so ``stop`` only ends its notes.
+    """
+    import tempfile
+
+    def say(**what):
+        with open(paths, "a") as f:
+            f.write(json.dumps(what) + "\n")
+
+    own = [os.path.dirname(paths), sys.prefix, sys.base_prefix, sys.exec_prefix, tempfile.gettempdir(),
+           os.environ.get("PYTEST_DEBUG_TEMPROOT"), "/dev", "/etc", "/proc", "/sys", "/usr", "/System", "/Library", "/private/etc",
+           "/private/var/db", *(p for p in sys.path if os.path.isabs(p))]
+    known = tuple({x.rstrip("/") + "/" for p in own if p and p != "/" for x in (os.path.abspath(p), os.path.realpath(p))})
+    seen, busy = set(), []
+
+    def note(kind, what):
+        if (kind, what) not in seen:
+            seen.add((kind, what))
+            say(**{kind: what})
+
+    def hook(event, args):
+        if busy or event not in EVENTS:
+            return
+        busy.append(1)  # what follows opens a file itself
+        try:
+            if event in ("subprocess.Popen", "os.exec", "os.posix_spawn", "os.system"):
+                note("started", os.path.basename(os.fsdecode(args[0])).split()[0])
+            elif event == "socket.connect":
+                note("reached", str(args[1])[:200])
+            elif isinstance(args[0], (str, bytes, os.PathLike)):
+                if event == "open":
+                    writes = args[1] is not None and not set("r+") & set(args[1]) or (args[2] or 0) & os.O_ACCMODE == os.O_WRONLY
+                    if writes:
+                        return
+                path = os.path.abspath(os.fsdecode(args[0]))
+                if event == "sqlite3.connect" and os.fsdecode(args[0]) in ("", ":memory:"):
+                    return
+                if not (path + "/").startswith(known) and not (os.path.realpath(path) + "/").startswith(known) and os.path.lexists(path):
+                    note("read", path)
+        except Exception:  # noqa: BLE001 - a hook that raises would change what the test sees
+            note("read", "something srcly could not name")
+        finally:
+            busy.clear()
+
+    say(path=sys.path, exe=sys.executable)
+    sys.addaudithook(hook)
+
+
+EVENTS = {"open", "os.listdir", "os.scandir", "sqlite3.connect", "subprocess.Popen", "os.exec", "os.posix_spawn", "os.system", "socket.connect"}
 if _paths := os.environ.pop("SRCLY_PATHS", None):  # popped: a Python that a test starts says nothing
-    with open(_paths, "a") as _f:
-        _f.write(json.dumps({"path": sys.path, "exe": sys.executable}) + "\n")
+    _watch(_paths)
 
 # A test checked the result, or saw the mutated function raise: a kill with one of these is strong. "in-test" (the
 # test choked on the result in its own code) is an error raised after the function returned, so it stays weak: a test

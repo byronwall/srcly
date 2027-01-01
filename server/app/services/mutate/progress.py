@@ -66,7 +66,8 @@ class Progress:
         self.started = started or time.time()
         self.id = old.folder.name if old else (
             time.strftime("r%Y%m%d-%H%M%S-", time.localtime(self.started)) + secrets.token_hex(2))
-        self.session = max(old.states, default=-1) + 1 if old else 0
+        # Past every session that the record names: one whose list of inputs is lost must not get another's.
+        self.session = max([*old.states, *(r["session"] for r in old.rows.values())], default=-1) + 1 if old else 0
         self.top: Path | None = None  # the checkout, once it is copied
         self.files: dict[str, str] = {}  # the copy's files and hashes, read before anything ran in it
         self.state: dict = {}  # what this session's tests can read (inputs.py)
@@ -125,18 +126,20 @@ class Progress:
         env.pop("SRCLY_PATHS", None)
         said = inputs.pythons(self.paths)
         out = inputs.outside(self.top, self.copy, self.links, said, self.started, self.hash)
-        if kind == "pytest" and not said:
+        if kind == "pytest" and not any("path" in x for x in said):
             out.unsure = "srcly could not read which packages the tests' Python imports"
-        out.unsure = self.unsure or out.unsure
+        out.unsure = self.unsure or out.unsure or inputs.unknown(said, out)
         if self.old is not None:
             self.old.receipts = {os.path.relpath(r, self.top) for r in self.asked["receipts"]}
         self.state = inputs.state(self.hash, self.files, out, self.asked["asked"]["cmd"], tests, self.asked["asked"]["timeout"],
                                   left_out)
 
-    def run(self, todo: list[tuple], some: Callable[[list[tuple]], list[dict]], jobs: int, serial: Callable[[], bool]) -> list[dict]:
+    def run(self, todo: list[tuple], some: Callable[[list[tuple]], list[dict]], jobs: int, serial: Callable[[], bool],
+            last: Callable[[], list[tuple]] | None = None) -> list[dict]:
         """
         The row of each (mutant, target) of ``todo``. ``some`` runs a part of them to their final rows.
-        While ``serial()``, nothing is shared between two mutants, so each is a part of its own.
+        While ``serial()``, nothing is shared between two mutants, so each is a part of its own. ``last`` looks back once
+        they ran, and gives the (target, row) of each row that it changed.
         """
         rows: list[dict | None] = [None] * len(todo)
         self.total += len(todo)
@@ -164,6 +167,9 @@ class Progress:
                 self.done += len(part)
                 self._fit(time.time() - t0, jobs)
                 self._say()
+            if last and self.cut in (None, "budget"):
+                for t, r in last():
+                    self.keep(t, r)
         except (KeyboardInterrupt, SystemExit) as e:
             self.stopped = e
         return [r or t.row(m) | {"outcome": "not-run", "why": self.why, "failed": []} for r, (m, t) in zip(rows, todo)]

@@ -122,12 +122,15 @@ def load(name: str, here: Path, held: bool = False, no_verdict: bool = False) ->
     old = Old(folder, asked, {}, {})
     if not held:
         old.lock()  # before its rows are read
-    rows = old.rows
+    rows, last = old.rows, None
     for line in (folder / progress.ROWS).read_bytes().splitlines() if (folder / progress.ROWS).exists() else []:
         try:
             row = json.loads(line)
-        except ValueError:
-            continue  # a line cut by a crash
+        except ValueError:  # a line cut by a crash: it may have been the newer result of any row before it
+            for k in [k for k, r in rows.items() if r["session"] != last]:
+                del rows[k]
+            continue
+        last = row["session"]
         if row["kind"] != "control":
             rows[row["id"], row["symbol"]] = row  # the newest wins; two functions may read one constant, and share its mutants
     old.states = {int(f.stem.split("-")[1]): s for f in folder.glob("state-*.json") if (s := _json(f))}

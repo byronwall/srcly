@@ -512,6 +512,14 @@ PYTEST_SUMMARY = re.compile(r"^[= ]*(?=\d).*\b\d+ (?:passed|failed|xfailed|xpass
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 
 
+ONLY_ONE = re.compile(r"=*\s*1 failed(, \d+ deselected)?(, \d+ warnings?)? in \d\S*s\b.*")
+
+
+def only_one_ran(out: str) -> bool:
+    """Whether pytest's last line counts one failed test and no other that started: a skipped one may have left something."""
+    return bool(ONLY_ONE.fullmatch((out.strip().splitlines() or [""])[-1]))
+
+
 def pytest_outcome(code: int, out: str) -> tuple[str, str, int]:
     """
     ``(outcome, why, passed)``. ``passed`` counts what the warm session counts as passed: also the expected failures

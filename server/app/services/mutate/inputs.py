@@ -11,6 +11,9 @@ far as srcly can tell, so ``resume.py`` keeps a recorded result only when every 
 - ``env``: each environment variable. ``system``: the operating system. ``srcly``: its code and what it runs on.
 - ``tests`` (the files that ran) and ``timeout``.
 
+A pytest run also says what else its tests read while nothing was changed (``unknown``): a file somewhere else, a
+connection, a program. srcly has no hash of that, so it keeps no result of such a run.
+
 Hashes are keyed with a random key kept beside the records, so a record that is passed on does not give away a short
 value. No value of a variable and no content of a file is written.
 """
@@ -207,11 +210,25 @@ def _editable(site: str) -> list[str]:
 
 
 def pythons(paths_file: Path) -> list[dict]:
-    """What each Python that loaded srcly's pytest plugin said of itself (``srcly_ran``): ``path`` and ``exe``."""
+    """What each Python that loaded srcly's pytest plugin said (``srcly_ran``): its ``path`` and ``exe``, then what it ``read``."""
     try:
         return [json.loads(x) for x in paths_file.read_text().splitlines()]
     except (OSError, ValueError):
         return []
+
+
+def unknown(said: list[dict], out: Outside) -> str:
+    """What the tests read that no hash stands for, in words, or ''."""
+    for x in said:
+        if "started" in x:
+            return f"the tests start a program ({x['started']}), and srcly cannot tell what it reads"
+        if "reached" in x:
+            return f"the tests connect to something ({x['reached']})"
+        if "read" in x:
+            real = os.path.realpath(x["read"])
+            if not any(p in out.roots for p in (real, *_parents(real))):
+                return f"the tests read {x['read']}, which srcly does not compare"
+    return ""
 
 
 def outside(top: Path, copy: Path, links: list[str], said: list[dict], since: float, h: Hasher) -> Outside:
@@ -219,7 +236,7 @@ def outside(top: Path, copy: Path, links: list[str], said: list[dict], since: fl
     for real in sorted(set(links)):
         got.add(real)
     own = [os.path.realpath(copy.parent), str(APP / "services" / "mutate")]  # the scratch folder, and srcly's plugins
-    for p in said:
+    for p in (x for x in said if "path" in x):
         entries = [os.path.realpath(x) for x in p["path"] if os.path.isabs(x) and os.path.exists(x)]
         entries += [x for e in entries if _installed(e) for x in _editable(e)]
         for real in dict.fromkeys(entries):
