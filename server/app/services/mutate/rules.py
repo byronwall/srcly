@@ -14,6 +14,7 @@ from app.services.mutate import mutants as gen
 
 text = gen._text
 TABLES = frozenset({"dictionary", "list", "tuple", "set"})
+EMPTY = frozenset({"[]", "{}", "()", '""', "''", "set()", "dict()", "list()"})
 WRAPPERS = frozenset({"frozenset", "set", "dict", "list", "tuple", "MappingProxyType", "OrderedDict"})
 
 Add = Callable[[str, int, int, str, int], None]

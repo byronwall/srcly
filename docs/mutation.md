@@ -383,7 +383,7 @@ swap-constant, string-literal and regex also change a module-level constant the 
 
 The three table operators are for data that looks tested because every mutant on its line is caught: blanking a whole table breaks the first test that reads it, and one wrong entry breaks only the test for that entry. A table is a dict, list, tuple or set with three entries or more, in the function or in a module-level constant it reads by name. It gets three mutants at most, always at the same places: two entries exchanged at its end, two in its middle, and, for a module-level table, one value changed near its start. Where the order means nothing (a set, a list that the function only loops over or tests with `in`) nothing is exchanged. A mutant of a module-level table runs cold, as every change to module-level code does.
 
-drop-clause asks whether each clause of a condition matters by itself. It leaves a clause that only keeps the next one from failing, such as `x is not None` in `x is not None and x.price > 3`.
+drop-clause asks whether each clause of a condition matters by itself. It leaves a clause that only keeps the next one from failing, such as `x is not None` in `x is not None and x.price > 3`, and a fallback to an empty value, such as `or []`.
 
 drop-raise asks whether a test expects the error. It leaves `raise NotImplementedError`.
 

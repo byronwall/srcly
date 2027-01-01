@@ -45,3 +45,10 @@ def test_a_clause_that_goes_leaves_a_space_after_the_keyword(tmp_path):
             if(a) and b:
                 return 1
         """) == ["if b:", "if(a):"]
+
+
+def test_a_clause_that_falls_back_to_an_empty_value_stays(tmp_path):
+    assert made(tmp_path, "drop-clause", """
+        def f(shop):
+            return shop.items or []
+        """) == ["return []"]

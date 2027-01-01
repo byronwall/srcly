@@ -5,8 +5,9 @@ a caught exception, a raised error, an operand. Python only. ``rules`` runs them
 
 from __future__ import annotations
 
+
 from app.services.mutate import mutants as gen
-from app.services.mutate.rules import Add, _walk, line, text
+from app.services.mutate.rules import EMPTY, Add, _walk, line, text
 
 NAMES = frozenset({"identifier", "attribute", "subscript"})
 
@@ -33,7 +34,7 @@ def clauses(nodes, add: Add) -> None:
             continue
         parts = _parts(n)
         for i in dict.fromkeys((len(parts) - 1, 0, len(parts) // 2)):
-            if _guards(parts[i], parts[i + 1 :]):
+            if _guards(parts[i], parts[i + 1 :]) or (i and text(parts[i]) in EMPTY):  # `rows or []`
                 continue
             start = parts[i].start_byte if not i else parts[i - 1].end_byte
             add("drop-clause", start, parts[1].start_byte if not i else parts[i].end_byte, "", line(parts[i]))
@@ -72,5 +73,3 @@ def raises(fn, add: Add) -> None:
     for n in _clauses_of(fn):
         if n.type == "raise_statement" and "NotImplementedError" not in text(n):
             _replace(add, "drop-raise", n, "return")
-
-
