@@ -449,3 +449,56 @@ def test_the_floor_is_set_by_the_environment_and_leaves_a_small_disk_usable(monk
     monkeypatch.setenv("SRCLY_MUTATE_MIN_FREE_MB", "lots")
     with pytest.raises(SystemExit, match="whole number of megabytes"):
         lifecycle.disk_floor(tmp_path)
+
+
+# --- closures -------------------------------------------------------------------------------------------
+
+BOXES = '''\
+class Box:
+    def __init__(self):
+        self.size = 1
+
+
+class Gift(Box):
+    def __init__(self, ribbon):
+        super().__init__()
+        self.ribbon = ribbon
+
+
+def counter(start):
+    step = 2
+
+    def count(x):
+        if x:
+            return step
+        return start
+
+    return count(True) + count(False)
+'''
+TEST_BOXES = '''\
+from boxes import Gift, counter
+
+
+def test_gift():
+    gift = Gift("red")
+    assert gift.ribbon == "red"
+    assert gift.size == 1
+
+
+def test_counter():
+    assert counter(5) == 7
+'''
+
+
+@pytest.mark.parametrize("at, old", [
+    ("boxes.py:Gift.__init__", "super().__init__()"),  # the method's only super() call: its __class__ cell goes
+    ("boxes.py:count", "step"),  # the nested function's only use of an outer name
+])
+def test_a_change_that_drops_a_closure_name_still_runs_warm(project, mutate, at, old):
+    project(boxes=BOXES, test_boxes=TEST_BOXES)
+    args = {"tests": ["test_boxes.py"], "jobs": 1}
+    warm, cold = mutate(at, **args), mutate(at, cold=True, **args)
+    r = next(r for r in warm["rows"] if r["old"] == old)
+    assert r["outcome"] == "killed" and r["runner"] == "warm" and "went_cold" not in r, r
+    assert [(r["id"], r["outcome"]) for r in warm["rows"]] == [(r["id"], r["outcome"]) for r in cold["rows"]]
+    assert not any("free variables" in n for n in warm["notes"])

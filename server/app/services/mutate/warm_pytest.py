@@ -183,6 +183,32 @@ def _outline(src):
     return ast.dump(_Strip().visit(ast.parse(src)))
 
 
+def _keep_closures(src, filename, old, new):
+    """
+    ``new`` (the mutant's code objects), compiled again when a function lost a name of its closure: Python refuses a
+    code object whose free variables are not the live function's. Deleting a method's only ``super()`` call does this
+    (``super()`` reads ``__class__``), as does deleting a nested function's only use of an outer name. An ``if False:``
+    that names them at the end of the body puts them back in the closure and adds no instruction that runs.
+    """
+    lost = {}
+    for key, was in old.items():
+        now = new.get(key)
+        if now is not None and set(now.co_freevars) < set(was.co_freevars):
+            lost[now.co_name, now.co_firstlineno] = sorted(set(was.co_freevars) - set(now.co_freevars))
+    if not lost:
+        return new
+    tree = ast.parse(src)
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            first = min([node.lineno, *(d.lineno for d in node.decorator_list)])
+            for name in lost.get((node.name, first), ()):
+                keep = ast.If(ast.Constant(False), [ast.Expr(ast.Name(name, ast.Load()))], [])
+                for n in ast.walk(ast.copy_location(keep, node.body[-1])):
+                    ast.copy_location(n, keep)
+                node.body.append(keep)
+    return _codes(compile(tree, filename, "exec", dont_inherit=True))
+
+
 class Swap:
     """One target file's code as compiled from disk, and the live functions that run it."""
 
@@ -216,7 +242,8 @@ class Swap:
         try:
             if _outline(src) != self.outline:
                 return None, "the mutant changes module-level or class-level code, which ran at import"
-            new = _codes(compile(src, self.filename, "exec", dont_inherit=True))
+            new = _keep_closures(src, self.filename, self.code,
+                                 _codes(compile(src, self.filename, "exec", dont_inherit=True)))
         except (SyntaxError, ValueError) as e:
             return None, f"the mutant does not compile: {e}"
         swaps = []
