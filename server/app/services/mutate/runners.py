@@ -114,9 +114,13 @@ def copy_env(top: Path, copy: Path) -> dict[str, str]:
     ``.direnv/python-3.x``, #732) and any venv a path names at any depth (#739) is in the copy as a folder of links
     (``command.copy_checkout``, ``command.link_named_venvs``). A place the checkout has and the copy does not
     (another ignored folder) keeps its checkout path: the tests may need it, and there is no copy of it to name.
+    ``FLOOR_VAR`` is for srcly, not for the tests: another floor must not change what they can read (``--resume``).
     """
     moved = to_copy(top, copy)
-    return {k: moved(v) for k, v in os.environ.items()}
+    return {k: moved(v) for k, v in os.environ.items() if k != FLOOR_VAR}
+
+
+FLOOR_VAR = "SRCLY_MUTATE_MIN_FREE_MB"  # how much disk must stay free (lifecycle.disk_floor)
 
 
 def env_words(cmd: list[str]) -> int:

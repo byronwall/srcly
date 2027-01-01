@@ -635,6 +635,7 @@ def _headless_parser() -> argparse.ArgumentParser:
     mutate_parser.add_argument("--patch", action="append", default=[], metavar="DIFF", help="A unified diff of one file: one mutant you wrote. Each hunk's old side must occur once in the file (its @@ line picks one of several). Repeat for more mutants, all in one file.")
     mutate_parser.add_argument("--replace", action="append", default=[], metavar="FILE:OLD::NEW", help="One mutant: OLD (exactly once in FILE) becomes NEW. FILE ends at the first ':', OLD at the next '::' that no third ':' follows (so 'if x:' reads as if x:::NEW); text holding '::' needs --patch. Repeat for more, all in one file.")
     mutate_parser.add_argument("--replay", metavar="ID", help="Run one recorded mutant again by its ID, from the folder it ran in, with its command and tests unless given.")
+    mutate_parser.add_argument("--resume", nargs="?", const="last", metavar="RUN", help="Go on with a run that stopped, by the ID it printed (without one: this checkout's newest run), with its functions, command and tests. Its results are kept only when everything the tests can read is the same (files, packages, environment); else all of it runs again and the report names the change.")
     mutate_parser.add_argument("--receipt", metavar="FILE", help="Also write the JSON receipt (every field --format json prints) to FILE.")
     mutate_parser.add_argument("--tests", nargs="+", help="Test files to run. Default: the test files that import the file (srcly refs), else those of its callers one and then two hops up, until the control mutant dies. srcly picks the tests: the command must not.")
     mutate_parser.add_argument("--base", metavar="REF", help="The change's base (a branch or commit; srcly diffs from its merge base): srcly's own mutants run only on statements the change touches (--whole-function runs them all), and a kill by a test the change touched is claimed. With --changed, the diff whose functions run (to HEAD and the working tree); default: this branch against its base.")
@@ -931,6 +932,7 @@ def _dispatch(args) -> None:
             limit=args.limit, fmt=args.format, list_only=args.list, patches=args.patch, replaces=args.replace,
             replay=args.replay, receipt=args.receipt, jobs=args.jobs, changed=args.changed, base=args.base,
             max_functions=args.max_functions, undo=args.undo, budget=args.budget, whole_function=args.whole_function,
+            carry_on=args.resume,
         ))
     if args.command == "refs":
         from app.services.symbols import refs

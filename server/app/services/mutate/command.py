@@ -38,7 +38,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Iterator
 
-from app.services.mutate import caller, callers, lifecycle, progress
+from app.services.mutate import caller, callers, lifecycle, progress, resume
 from app.services.mutate import mutants as gen
 from app.services.mutate import runners
 
@@ -481,7 +481,7 @@ def run(at: str | list[str] | None, cmd: list[str], *, tests: list[str] | None =
         patches: list[str] | None = None, replaces: list[str] | None = None, replay: str | None = None,
         receipt: str | None = None, jobs: int | None = None, changed: bool = False, base: str | None = None,
         max_functions: int | None = None, undo: str | bool | None = None, budget: float | None = None,
-        whole_function: bool = False) -> int:
+        whole_function: bool = False, carry_on: str | None = None) -> int:
     """
     One run: ``--at``'s own mutants, the caller-written ``--patch`` and ``--replace`` mutants, or both, on one file;
     or ``--replay`` one recorded mutant; or one session for several functions: every function a diff changed
@@ -489,29 +489,43 @@ def run(at: str | list[str] | None, cmd: list[str], *, tests: list[str] | None =
     ``receipt`` when given, and records each mutant it planned for ``--replay``. With a
     base, only srcly's own mutants of statements the change touches run, unless ``whole_function``. ``undo``
     puts the edits of a change back instead (``undo.py``): True for the uncommitted change or ``base``'s, else a commit.
+    ``carry_on`` is a recorded run to go on with (``--resume``): what to mutate, the command and the tests are its own.
     """
     here = Path.cwd().resolve()
+    asked = {"at": at, "cmd": cmd, "tests": tests, "cold": cold, "timeout": timeout, "limit": limit, "patches": patches,
+             "replaces": replaces, "changed": changed, "base": base, "max_functions": max_functions, "whole": whole_function}
     # Paths the caller gave are the caller's, also when --replay runs from the recorded folder.
     if receipt:
         receipt = str(here / receipt)
     result: dict = {"schema": SCHEMA}
     # Every exit, a stop or a crash too, leaves through the lifecycle: it closes what the run made and writes the
     # receipt and the --replay records (lifecycle.py).
+    done = None
     ended: BaseException | None = None  # raised again once the report of what finished is out
     try:
         with lifecycle.Lifecycle(result, receipt) as life:
-            done = life.progress = progress.Progress(
-                {"cwd": str(here), "at": at, "command": cmd, "tests": tests}, None if undo else budget, life.started)
+            old = None
+            if carry_on:
+                if list_only or replay or undo or any(v for k, v in asked.items() if k != "timeout"):
+                    raise SystemExit("srcly mutate: --resume goes on with a recorded run as it was asked; give only --budget, "
+                                     "--jobs, --timeout, --format or --receipt with it")
+                old = resume.load(carry_on, here)
+                asked = {**asked, **old.asked["asked"], **({"timeout": timeout} if timeout is not None else {})}
+                here = Path(old.asked["cwd"])
+                os.chdir(here)
+            wrote = [*(old.asked.get("receipts", []) if old else []), *([receipt] if receipt else [])]
+            done = life.progress = progress.Progress(None if replay else {"cwd": str(here), "asked": asked, "receipts": wrote},
+                                                     None if undo else budget, life.started, old)
             try:
-                code = _start(life, result, here, at, cmd, tests, cold, timeout, limit, fmt, list_only, patches, replaces,
-                              replay, jobs, changed, base, max_functions, undo, budget, whole_function)
+                code = _start(life, result, here, fmt=fmt, list_only=list_only, replay=replay, jobs=jobs, undo=undo,
+                              budget=budget, **asked)
             finally:
                 done.end(result)
             life.to("report")
             if done.stopped is not None:
                 raise done.stopped
     except (KeyboardInterrupt, SystemExit) as e:
-        if not done.done:
+        if done is None or not done.done:
             raise
         # Rows finished: the report comes first, then the interrupt, the stop or the checkout check's complaint.
         ended, code = e, 1
@@ -541,7 +555,7 @@ def run(at: str | list[str] | None, cmd: list[str], *, tests: list[str] | None =
     return code
 
 
-def _start(life, result, here, at, cmd, tests, cold, timeout, limit, fmt, list_only, patches, replaces, replay, jobs,
+def _start(life, result, here, *, at, cmd, tests, cold, timeout, limit, fmt, list_only, patches, replaces, replay, jobs,
            changed, base, max_functions, undo=None, budget=None, whole=False) -> int:
     """The run from its arguments to its last mutant; ``run`` owns its end."""
     ats = [a for a in (at if isinstance(at, list) else [at]) if a]
@@ -1500,6 +1514,7 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
     box = open_copy(top, run_dir, cmd, life, {t.rel_top: t.plan.src for t in targets})
     result["copy_s"] = box.secs
     scratch, copy, ccwd, env, cmd, named, guard = box.scratch, box.copy, box.ccwd, box.env, box.cmd, box.named, box.guard
+    life.progress.copied(top, copy, env)
     held = _Held()
     life.own("runner", lambda: held.set(None))  # closed before the scratch folder it runs in
     set_runner = held.set
@@ -1858,6 +1873,7 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
                 other = scratch / f"repo-{n}"
                 copy_checkout(top, other)
                 link_named_venvs(top, other, named)
+                life.progress.copied_again(other)
                 for t in targets:
                     if (other / t.rel_top).read_bytes() != t.plan.src:
                         raise SystemExit(f"srcly mutate: {t.rel_top} changed while srcly copied the checkout; run it again")
@@ -2316,6 +2332,7 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
         result["rows"] = [control]
         return _finish(result, fmt, na=_control_na(t.plan, tried))
     result["tried"] = tried
+    life.progress.ready([os.path.relpath(cwd / x, top) for x in result["tests"]], env, kind, result.get("left_out", []))
     if many:
         return _run_many_in_session(targets, result, fmt, jobs, isinstance(runner, runners.Cold), some, judge, life.progress)
     t = targets[0]
@@ -2564,7 +2581,7 @@ def _format_many(res: dict, planned: bool = False) -> str:
     ch = res.get("changed")
     fns = res["functions"]
     na = sum(1 for f in fns if "na" in f)
-    late = sum(1 for f in fns if "na" not in f and (f.get("control") or {}).get("outcome") == "not-run")  # the run ended first
+    late = sum(1 for f in fns if "na" not in f and f.get("rows") and all(r["outcome"] == "not-run" for r in f["rows"]))  # it ended first
     what = (f"--changed against {ch.get('base') or 'the branch base'}" if ch else "several --at")
     head = f"srcly mutate {what}: {_n(len(fns), 'function')}" + (
         "" if planned else f", {len(fns) - na - late} ran, {na} N/A" + (f", {late} not reached" if late else ""))
@@ -2697,7 +2714,7 @@ def _outcomes(fns: list[dict], res: dict) -> list[str]:
     line. The receipt holds every row.
     """
     c = res["counts"]
-    out = [f"{_n(sum(c.values()), 'mutant')}: {c['killed']} killed, {c['survived']} survived, {c['timeout']} timed out, "
+    out = [*resume.line(res), f"{_n(sum(c.values()), 'mutant')}: {c['killed']} killed, {c['survived']} survived, {c['timeout']} timed out, "
            + (f"{c['crashed']} crashed, " if c.get("crashed") else "") + f"{c['not-a-kill']} not a kill"
            + (f", {c['not-run']} not run." if c.get("not-run") else "."), *progress.lines(res, fns)]
     rows = [(f, r) for f in fns for r in f.get("rows", []) if r["kind"] != "control"]

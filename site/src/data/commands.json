@@ -1006,6 +1006,13 @@
     "takes_value": true
    },
    {
+    "name": "--resume",
+    "help": "Go on with a run that stopped, by the ID it printed (without one: this checkout's newest run), with its functions, command and tests. Its results are kept only when everything the tests can read is the same (files, packages, environment); else all of it runs again and the report names the change.",
+    "positional": false,
+    "required": false,
+    "takes_value": true
+   },
+   {
     "name": "--receipt",
     "help": "Also write the JSON receipt (every field --format json prints) to FILE.",
     "positional": false,

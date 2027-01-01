@@ -1,0 +1,113 @@
+"""
+``--resume <run>``: the recorded rows of a run that did not finish.
+
+Each session of a run stores what its tests could read (``inputs.state``). A row is kept when the session that wrote it
+had the same inputs as this one; then running the mutant again would say the same. When any input differs, every row
+runs again and the report names the input: a wrong result that is kept is worse than one that runs again, and srcly
+cannot prove which results a changed helper, fixture or package leaves alone. Controls always run again.
+
+``docs/mutation.md`` lists what srcly cannot see.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+from pathlib import Path
+
+from app.services.mutate import inputs
+
+EXTRA = ("file", "symbol", "session")  # a stored row's fields that a receipt's row does not have
+
+
+class Old:
+    """The rows of a run's earlier sessions, and which of them still hold."""
+
+    def __init__(self, folder: Path, asked: dict, rows: dict[tuple[str, str], dict], states: dict[int, dict]):
+        self.folder, self.asked, self.rows, self.states = folder, asked, rows, states
+        self.receipts: set[str] = set()  # files in the checkout that srcly wrote itself (--receipt)
+        self.counts: dict = {"reused": 0, "again": 0, "new": 0, "changed": []}
+        self._changed: dict[int, list[str]] = {}
+
+    def _since(self, session: int, now: dict) -> list[str]:
+        if session not in self._changed:
+            old = self.states.get(session)
+            self._changed[session] = inputs.changed(old, now, self.receipts) if old else ["that run kept no list of its inputs"]
+        return self._changed[session]
+
+    def take(self, fresh: dict, symbol: str, now: dict) -> dict | None:
+        """The stored row for a planned mutant when it holds, with the fields that only the plan knows taken from it."""
+        row = self.rows.get((fresh["id"], symbol))
+        if row is None:
+            self.counts["new"] += 1
+            return None
+        if why := self._since(row["session"], now):
+            self.counts["again"] += 1
+            self.counts["changed"] = list(dict.fromkeys([*self.counts["changed"], *why]))
+            return None
+        self.counts["reused"] += 1
+        plan = {k: v for k, v in fresh.items() if k not in ("outcome", "why", "secs", "failed")}
+        return {**{k: v for k, v in row.items() if k not in EXTRA}, **plan, "reused": True}
+
+
+def load(name: str, here: Path) -> Old:
+    """The record of run ``name`` (``last``: the newest one of this checkout)."""
+    from app.services.mutate import progress
+    from app.services.mutate.command import git_top
+    from app.services.mutate.lifecycle import _alive
+
+    runs = progress.runs_dir()
+    if name == "last":
+        top = str(git_top(here))
+        ours = [d for d in progress.newest() if _json(d / "run.json").get("top") == top]
+        if not ours:
+            raise SystemExit(f"srcly mutate: --resume: no run of this checkout in {runs}")
+        folder = ours[0]
+    else:
+        folder = runs / name
+        if not re.fullmatch(r"r\d{8}-\d{6}-[0-9a-f]{4}", name) or not (folder / "run.json").is_file():
+            raise SystemExit(f"srcly mutate: --resume {name}: no record of that run in {runs} (a run prints its ID when it does "
+                             f"not finish; the newest {progress.KEEP} are kept)")
+    asked = _json(folder / "run.json")
+    if (pid := asked.get("pid")) and pid != os.getpid() and _alive(pid):
+        raise SystemExit(f"srcly mutate: --resume {folder.name}: that run is still running (process {pid})")
+    if not Path(asked["cwd"]).is_dir():
+        raise SystemExit(f"srcly mutate: --resume {folder.name}: the folder it ran from is gone: {asked['cwd']}")
+    rows: dict[tuple[str, str], dict] = {}
+    for line in (folder / progress.ROWS).read_bytes().splitlines() if (folder / progress.ROWS).exists() else []:
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue  # a line cut by a crash
+        if row["kind"] != "control":
+            rows[row["id"], row["symbol"]] = row  # the newest wins; two functions may read one constant, and share its mutants
+    states = {int(f.stem.split("-")[1]): s for f in folder.glob("state-*.json") if (s := _json(f))}
+    return Old(folder, asked, rows, states)
+
+
+def _json(file: Path) -> dict:
+    try:
+        return json.loads(file.read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def line(res: dict) -> list[str]:
+    """What the report says of a resumed run."""
+    r = res.get("resumed")
+    if not r:
+        return []
+    if not (r["reused"] or r["again"] or r["new"]):
+        return [f"Resumed {r['run']}: srcly did not get to the recorded results. They are still there."]
+    new = f"{r['new']} had not run."
+    if not r["again"]:
+        return [f"Resumed {r['run']}: {r['reused']} result{'' if r['reused'] == 1 else 's'} reused; {new}"]
+    why = r["changed"]
+    more = f" and {len(why) - SHOW} more" if len(why) > SHOW else ""
+    kept = f"{r['reused']} results reused" if r["reused"] else "no result reused"
+    return [f"Resumed {r['run']}: {kept}; {r['again']} must run again, since the tests may read something else now: "
+            f"{', '.join(why[:SHOW])}{more}. {new}"]
+
+
+SHOW = 6  # changed inputs named in the report; the receipt has them all

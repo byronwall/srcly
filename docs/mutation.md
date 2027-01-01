@@ -259,6 +259,32 @@ A run of many mutants can take hours, so it keeps what it has. srcly runs the mu
 
 All of them say it the same way. The report covers the mutants that finished, counts the others as `not run`, so the counts add up to the mutants, and a `Not run` line says why, how many they are and in which functions. Nothing is known about those: they are never counted as survived, and a function whose control did not run yet is "not reached", never N/A. In the receipt, `run` is the record's `id` and its `rows` file, `unfinished` has the `reason` (`budget`, `disk`, `interrupted` or `stopped`), `why` in words, `mutants`, `functions` and `secs`, each mutant that did not run has a row with the outcome `not-run`, and `end.reason` is the same reason. The record keeps finished rows only, and not a crash whose cause srcly had no disk space to look for. An interrupted run still exits with 130.
 
+### Carry on with --resume
+
+```bash
+srcly mutate --resume r20270101-101502-3f2a        # the ID the cut run printed
+srcly mutate --resume --budget 3600                # this checkout's newest run, for one more hour
+```
+
+`--resume` goes on with a recorded run from its own folder, with its functions, command and tests; only `--budget`, `--jobs`, `--timeout`, `--format` and `--receipt` can be given again. It makes a fresh copy, and the baseline and every control run again. Then it keeps every recorded result, if the tests can read exactly what they could read before, and runs the rest in the same record. The report's `Resumed` line says how many were reused and how many had not run; the receipt has the same in `resumed`, and `reused: true` on each row it kept.
+
+If anything the tests can read is different, no result is kept: every mutant runs again, and the `Resumed` line names what changed (`app/prices.py changed`, `the variable TZ changed`). A wrong result that is kept is worse than one that runs again, and srcly cannot prove which results a changed helper or package leaves alone. So after you change the tests, `--resume` runs the same mutants again from the start. Each of these counts:
+
+| Input | What srcly compares |
+| --- | --- |
+| every file of the copy: code, tests, `conftest.py`, data, documents, lock files, small ignored files such as `.env` | the bytes, the executable bit, and where a link points |
+| what the copy's links lead to (each `node_modules` package, a workspace package with its build, a venv, a submodule), every folder on the tests' Python `sys.path`, each editable install, and the Python itself | each file's path, mode, size and times. The change time moves with every write, so an edit always shows; installing the same version again shows too |
+| the words of the command that are programs, and `node` | the file each one is on `PATH` |
+| the environment variables | the value, except `PWD`, `OLDPWD`, `SHLVL`, `_`, the names terminals give their windows (`TERM_SESSION_ID`, `ITERM_SESSION_ID`, `WINDOWID`, `TMUX_PANE`), and `SRCLY_MUTATE_MIN_FREE_MB`, which the tests do not get |
+| the operating system, srcly's own code and packages, the list of tests, `--timeout` | the version, the code, the value |
+| the tests [left out](#tests-that-fail-with-nothing-changed) because they fail with nothing changed, found anew each time | which they are, and whether they still run cold |
+
+The record holds hashes only, made with a random key in srcly's cache folder (`mutate-key`): no value of a variable and no content of a file. A receipt that `--receipt` writes into the checkout does not count as a change. Any other new file there does, so send a log or a redirected report somewhere else.
+
+srcly also keeps no result of a run whose inputs moved under it: a package installed while it started, or a file edited between its copy and a later copy for parallel runs. Python results need the pytest plugin that srcly loads; when it did not load (`python -I`), srcly cannot tell which packages the tests import and keeps nothing.
+
+It cannot see what is not in this list: a service, a database, the network, the clock, a file the tests open outside the checkout, a tool they start from `PATH`, a package that `npx` or `bunx` fetches, or a flaky test. After a change there, start a new run.
+
 ## Kill strength, low-signal survivors and ranking
 
 A kill by a test that never checks the result reads as coverage, and a survivor in a log line reads like a gap in a guard. srcly tells them apart on pytest runs, with the pytest plugin it already loads (cold) and inside the warm session.

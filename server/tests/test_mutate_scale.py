@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from app.services.mutate import command, progress, runners
+from app.services.mutate import command, inputs, progress, resume, runners
 
 SHOP = '''\
 """A small shop."""
@@ -287,3 +287,322 @@ def test_sigint_from_the_command_line_prints_the_report_and_exits_130(shop, tmp_
     assert p.returncode == 130, err
     assert "because the run was interrupted" in out and " killed, " in out
     assert not list((tmp_path / "t").glob("srcly-mutate-*"))
+
+
+# --- --resume --------------------------------------------------------------------------------------------------------
+
+BOTH = ["shop.py:discount", "shop.py:shipping"]
+
+
+def _stop_after(parts, n):
+    def cut(p):
+        if p.done >= n:
+            raise KeyboardInterrupt
+
+    parts.append(cut)
+    return cut
+
+
+def _resume(capsys, parts=None, **kw) -> dict:
+    if parts is not None:
+        parts.clear()
+    code = command.run(None, [], carry_on="last", fmt="json", **kw)
+    assert code == 0
+    return json.loads(capsys.readouterr().out)
+
+
+def _verdicts(res) -> dict[str, str]:
+    return {r["id"]: (r["outcome"], r.get("strength"), r.get("lead")) for f in res.get("functions", [res]) for r in f["rows"]}
+
+
+@pytest.mark.parametrize("at", ["shop.py:shipping", BOTH], ids=["one", "several"])
+def test_a_resumed_run_ends_as_one_that_never_stopped(shop, capsys, parts, at, monkeypatch):
+    _, whole = _run(capsys, at, jobs=2)
+    _stop_after(parts, 4)
+    with pytest.raises(KeyboardInterrupt):
+        command.run(at, PYTEST, jobs=2)
+    said = capsys.readouterr().out
+    first = [r["id"] for r in map(json.loads, (progress.newest()[0] / "rows.jsonl").read_text().splitlines()) if r["kind"] != "control"]
+    assert f"--resume {progress.newest()[0].name}" in said
+    monkeypatch.chdir(shop.parent)  # the run's own folder is the recorded one, wherever the call comes from
+    parts.clear()
+    command.run(None, [], carry_on=progress.newest()[0].name, fmt="json")
+    res = json.loads(capsys.readouterr().out)
+    assert _verdicts(res) == _verdicts(whole) and res["counts"] == whole["counts"]
+    assert res["resumed"]["reused"] == len(first) and res["resumed"]["again"] == 0 and "unfinished" not in res
+    assert res["resumed"]["new"] == sum(res["counts"].values()) - len(first)
+    reused = [r["id"] for f in res.get("functions", [res]) for r in f["rows"] if r.get("reused")]
+    assert sorted(reused) == sorted(first)
+    # The same record, one line per row that ran: nothing ran twice but the controls.
+    rows = [json.loads(x) for x in (progress.newest()[0] / "rows.jsonl").read_text().splitlines()]
+    ids = [r["id"] for r in rows if r["kind"] != "control"]
+    assert len(ids) == len(set(ids)) == sum(res["counts"].values())
+
+
+def _whole_run(shop, capsys, **kw):
+    """A finished run over two functions whose tests are in two files, with a helper, and a package outside the checkout."""
+    (shop / "shop.py").write_text(SHOP.replace('"""A small shop."""\n', '"""A small shop."""\nfrom prices import off\n')
+                                  .replace("total - 10", "total - off()"))
+    (shop / "prices.py").write_text("def off():\n    return 10\n")
+    (shop / "test_shop.py").write_text("from shop import discount\n\n\ndef test_discount():\n    assert discount(200, True) == 190\n"
+                                       "    assert discount(200, False) == 200\n")
+    (shop / "test_ship.py").write_text("from shop import shipping\n\n\ndef test_shipping():\n    assert shipping(0, False) == 2\n"
+                                       "    assert shipping(3, True) == 9\n    assert shipping(3, False) == 5\n")
+    (shop / "README.md").write_text("# shop\n")
+    _, res = _run(capsys, BOTH, jobs=2, **kw)
+    return res
+
+
+@pytest.fixture
+def library(tmp_path, monkeypatch):
+    """A package the tests can import that is not in the checkout."""
+    lib = tmp_path / "lib"
+    (lib / "taxes").mkdir(parents=True)
+    (lib / "taxes" / "__init__.py").write_text("RATE = 1\n")
+    monkeypatch.setenv("PYTHONPATH", str(lib))
+    monkeypatch.setenv("SHOP_REGION", "north-7f3a")
+    return lib
+
+
+@pytest.mark.parametrize("cold", [False, True], ids=["warm", "cold"])
+def test_with_the_same_inputs_every_finished_row_is_reused(shop, library, capsys, cold, monkeypatch):
+    receipt = shop / "receipt.json"
+    was = _whole_run(shop, capsys, cold=cold, receipt="receipt.json")
+    assert receipt.exists()  # srcly's own file in the checkout is not a change
+    monkeypatch.setenv("SHLVL", "9")  # nor is another shell
+    n = sum(was["counts"].values())
+    for _ in range(2):
+        res = _resume(capsys)
+        assert res["resumed"] == {"run": was["run"]["id"], "reused": n, "again": 0, "new": 0, "changed": []}
+        assert _verdicts(res) == _verdicts(was)
+
+
+def _write(name, text):
+    def change(shop, library, monkeypatch):
+        (shop / name).write_text(text if isinstance(text, str) else text((shop / name).read_text()))
+
+    return change
+
+
+def _package(shop, library, monkeypatch):
+    (library / "taxes" / "__init__.py").write_text("RATE = 2\n")
+
+
+def _package_back(shop, library, monkeypatch):
+    """Other bytes of the same size, under the old modification time."""
+    f = library / "taxes" / "__init__.py"
+    was = f.stat()
+    f.write_text("RATE = 3\n")
+    os.utime(f, ns=(was.st_atime_ns, was.st_mtime_ns))
+
+
+CHANGES = {
+    "the file": (_write("shop.py", lambda t: t + "\n\ndef more():\n    return 1\n"), "shop.py changed"),
+    "a helper": (_write("prices.py", "def off():\n    return 5 + 5\n"), "prices.py changed"),
+    "a test": (_write("test_ship.py", lambda t: t + "    assert shipping(1, False) == 5\n"), "test_ship.py changed"),
+    "a new test": (_write("test_more.py", "def test_more():\n    assert True\n"), "test_more.py is new"),
+    "a conftest": (_write("conftest.py", "X = 1\n"), "conftest.py is new"),
+    "the configuration": (_write("pytest.ini", "[pytest]\n"), "pytest.ini is new"),
+    "a document": (_write("README.md", "# The shop\n"), "README.md changed"),
+    "a mode": (lambda shop, *_: (shop / "prices.py").chmod(0o755), "prices.py changed"),
+    "a file that went": (lambda shop, *_: (shop / "README.md").unlink(), "README.md is gone"),
+    "a package": (_package, "lib/taxes changed"),
+    "a package, its time put back": (_package_back, "lib/taxes changed"),
+    "a variable": (lambda shop, lib, mp: mp.setenv("SHOP_REGION", "south"), "the variable SHOP_REGION changed"),
+    "a new variable": (lambda shop, lib, mp: mp.setenv("SHOP_OPEN", "1"), "the variable SHOP_OPEN is new"),
+    "srcly": (lambda shop, lib, mp: mp.setattr(inputs, "_srcly", lambda: "another build"), "srcly changed"),
+    "the key": (lambda shop, lib, mp: inputs.key_file().unlink(), "srcly's key for its hashes is new"),
+}
+
+
+@pytest.mark.parametrize("what", CHANGES)
+def test_any_changed_input_reruns_every_row_and_is_named(shop, library, capsys, what, monkeypatch):
+    was = _whole_run(shop, capsys)
+    change, why = CHANGES[what]
+    change(shop, library, monkeypatch)
+    res = _resume(capsys)
+    n = sum(was["counts"].values())
+    assert res["resumed"]["reused"] == 0 and res["resumed"]["again"] + res["resumed"]["new"] >= n
+    named = res["resumed"]["changed"]
+    assert any(why in c for c in named), named
+    if what != "a new test":  # which also joins the list of tests
+        assert len(named) == 1, named
+    assert not any(r.get("reused") for f in res["functions"] for r in f["rows"])
+    out = resume.line(res)[0]
+    assert "no result reused" in out and named[0] in out
+
+
+GATE = """import os
+
+
+def gate(n):
+    if n < 1:
+        os.abort()
+    return n if n > 2 else 0
+"""
+TEST_GATE = """from gate import gate
+
+
+def test_gate():
+    assert gate(3) == 3
+    assert gate(1) == 0
+"""
+
+
+@pytest.mark.parametrize("cold", [False, True], ids=["warm", "cold"])
+def test_crashed_and_not_run_mutants_are_counted_and_resumed(shop, capsys, parts, cold, monkeypatch):
+    (shop / "gate.py").write_text(GATE)
+    (shop / "test_gate.py").write_text(TEST_GATE)
+    at = ["gate.py:gate", "shop.py:discount"]
+    _, whole = _run(capsys, at, jobs=2, cold=cold)
+    real = progress.Progress.keep
+
+    def spend(self, target, row):
+        real(self, target, row)
+        if row["outcome"] == "crashed":
+            self.started -= 1000
+
+    with monkeypatch.context() as m:
+        m.setattr(progress.Progress, "keep", spend)
+        _, res = _run(capsys, at, budget=900, jobs=2, cold=cold)
+    n = sum(f["mutants"] for f in res["functions"])
+    c = res["counts"]
+    assert c["crashed"] >= 1 and c["not-run"] >= 1 and sum(c.values()) == n
+    assert {r["outcome"] for r in _rows(res)} >= {"crashed", "not-run"}
+    said = command._format_many(res)
+    assert f"{n} mutants:" in said and f"{c['crashed']} crashed," in said and f"{c['not-run']} not run." in said
+    again = _resume(capsys, parts)
+    assert again["resumed"]["reused"] == n - c["not-run"] and again["resumed"]["new"] == c["not-run"]
+    assert again["counts"] == whole["counts"] and sum(again["counts"].values()) == n
+    first = {r["id"]: r["crash"] for r in _rows(res) if r["outcome"] == "crashed"}
+    assert first and all(r["crash"] == first[r["id"]] for r in _rows(again) if r["id"] in first and r["reused"])
+
+
+def _rows(res) -> list[dict]:
+    return [r for f in res["functions"] for r in f["rows"] if r["kind"] != "control"]
+
+
+def test_a_run_that_the_disk_ended_goes_on_with_another_floor(shop, capsys, parts, monkeypatch):
+    with monkeypatch.context() as full:
+        parts.append(lambda p: full.setattr(runners, "floor", 1 << 62) if p.done >= 4 else None)
+        _, res = _run(capsys, BOTH, jobs=2)
+    left = res["counts"]["not-run"]
+    assert res["end"]["reason"] == "disk" and left
+    monkeypatch.setenv("SRCLY_MUTATE_MIN_FREE_MB", "1")
+    again = _resume(capsys, parts)
+    assert again["resumed"]["changed"] == [] and again["resumed"]["new"] == left and again["counts"]["not-run"] == 0
+
+
+@pytest.mark.parametrize("cold", [False, True], ids=["warm", "cold"])
+def test_a_test_left_out_in_one_session_only_reruns_every_row(shop, capsys, tmp_path, cold):
+    """Whether it fails depends on a file outside the checkout, which srcly cannot see."""
+    till = tmp_path / "till"
+    (shop / "test_till.py").write_text(f"import os\nfrom shop import discount\n\n\ndef test_till():\n    assert not os.path.exists({str(till)!r})\n"
+                                       "    assert discount(200, True) == 190\n")
+    till.write_text("open")
+    _, was = _run(capsys, BOTH, jobs=2, cold=cold)
+    assert [t["test"] for t in was["left_out"]] == ["test_till.py::test_till"]
+    n = sum(was["counts"].values())
+    same = _resume(capsys)
+    assert same["resumed"]["reused"] == n and same["left_out"] == was["left_out"] and _verdicts(same) == _verdicts(was)
+    till.unlink()
+    res = _resume(capsys)
+    assert res["resumed"]["reused"] == 0 and "the tests left out of the runs changed" in res["resumed"]["changed"]
+    assert "left_out" not in res
+
+
+def test_a_resumed_run_out_of_time_still_reports_the_recorded_results(shop, capsys, parts):
+    _stop_after(parts, 4)
+    with pytest.raises(KeyboardInterrupt):
+        command.run(BOTH, PYTEST, jobs=2)
+    capsys.readouterr()
+    res = _resume(capsys, parts, budget=0)
+    c = res["counts"]
+    assert res["resumed"]["reused"] == sum(c.values()) - c["not-run"] > 0 and c["not-run"] == res["resumed"]["new"] > 0
+    assert sum(c.values()) == sum(f["mutants"] for f in res["functions"])
+    reached = sum(1 for f in res["functions"] if any(r.get("reused") for r in f["rows"]))
+    assert f"{reached} ran, 0 N/A" in command._format_many(res)
+    assert _resume(capsys)["resumed"]["reused"] == res["resumed"]["reused"]
+
+
+def test_another_timeout_reruns_every_row(shop, capsys):
+    _whole_run(shop, capsys)
+    res = _resume(capsys, timeout=30)
+    assert res["resumed"]["reused"] == 0 and res["resumed"]["changed"] == ["--timeout changed"]
+
+
+def test_a_record_holds_no_value_of_a_variable_or_a_file(shop, library, capsys):
+    (shop / ".env").write_text("TILL_CODE=quiet-otter\n")
+    _whole_run(shop, capsys)
+    folder = progress.newest()[0]
+    kept = "".join(f.read_text() for f in folder.iterdir())
+    assert '"SHOP_REGION"' in kept and '".env"' in kept
+    assert "north-7f3a" not in kept and "quiet-otter" not in kept
+    assert inputs.key_file().stat().st_mode & 0o77 == 0 and not inputs.key_file().is_relative_to(folder)
+
+
+def test_a_change_while_the_run_starts_or_between_two_copies_is_never_trusted(tmp_path):
+    def made(name, text):
+        (tmp_path / name / "repo").mkdir(parents=True)
+        (tmp_path / name / "repo" / "prices.py").write_text(text)
+        return tmp_path / name / "repo"
+
+    lib = tmp_path / "lib"
+    lib.mkdir()
+    (lib / "tax.py").write_text("RATE = 1\n")
+    h = inputs.Hasher()
+    said = [{"path": [str(lib)], "exe": sys.executable}]
+    calm = inputs.outside(tmp_path, made("a", "1"), [], said, time.time() + 9, h)
+    late = inputs.outside(tmp_path, tmp_path / "a" / "repo", [], said, (lib / "tax.py").stat().st_ctime - 1, h)
+    assert calm.unsure == "" and late.unsure == "lib changed while that run started"
+
+    p = progress.Progress({"cwd": str(tmp_path), "asked": {"cmd": PYTEST, "timeout": None}, "receipts": []})
+    p.copied(tmp_path, tmp_path / "a" / "repo", {})
+    p.copied_again(made("b", "1"))
+    assert not p.unsure
+    p.copied_again(made("c", "2"))
+    assert p.unsure == "prices.py changed while that run ran"
+    p.ready(["test_shop.py"], {}, "vitest", [])
+    assert inputs.changed(p.state, p.state, set()) == [p.unsure]
+
+
+def test_what_the_links_of_the_copy_lead_to_counts(tmp_path):
+    """An installed package, a package it links to in a store, a workspace package with its build, and an editable install."""
+    top, copy = tmp_path / "top", tmp_path / "scratch" / "repo"
+    files = ["node_modules/.pnpm/till@1/node_modules/till/index.js", "packages/ui/dist/index.js", "packages/ui/node_modules/.cache/x",
+             ".venv/lib/python3/site-packages/tax/__init__.py", ".venv/lib/python3/site-packages/tax/__pycache__/x.pyc", "gen/rates.py"]
+    for f in files:
+        (top / f).parent.mkdir(parents=True, exist_ok=True)
+        (top / f).write_text("1")
+    (top / "node_modules" / "till").symlink_to(".pnpm/till@1/node_modules/till")
+    (top / "node_modules" / "ui").symlink_to("../packages/ui")
+    info = top / ".venv/lib/python3/site-packages/shop-1.dist-info"
+    info.mkdir()
+    (info / "direct_url.json").write_text(json.dumps({"url": top.as_uri(), "dir_info": {"editable": True}}))
+    (copy / "node_modules").mkdir(parents=True)
+    (copy / "packages").mkdir()
+    for name in ("till", "ui"):
+        (copy / "node_modules" / name).symlink_to(top / "node_modules" / name)
+    h = inputs.Hasher()
+    said = [{"path": [str(top / ".venv/lib/python3/site-packages")], "exe": sys.executable}]
+
+    def groups():
+        return inputs.outside(top, copy, inputs.files(copy, h)[1], said, time.time() + 9, h).groups()
+
+    was = groups()
+    assert was == groups()
+    seen = {"node_modules/.pnpm/till@1/node_modules/till", "packages/ui/dist", ".venv/lib/python3/site-packages/tax", "gen"}
+    assert seen <= was.keys()
+    for f in files:
+        (top / f).write_text("2")
+    now = groups()
+    assert {k for k in was.keys() | now.keys() if was.get(k) != now.get(k)} == seen  # no cache counts
+
+
+def test_resume_says_why_it_cannot(shop, capsys):
+    with pytest.raises(SystemExit, match="no run of this checkout"):
+        command.run(None, [], carry_on="last")
+    with pytest.raises(SystemExit, match="no record of that run"):
+        command.run(None, [], carry_on="r20300101-000000-abcd")
+    with pytest.raises(SystemExit, match="give only --budget"):
+        command.run("shop.py:discount", PYTEST, carry_on="last")

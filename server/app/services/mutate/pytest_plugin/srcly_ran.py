@@ -15,6 +15,9 @@ it gave a result, in the test the first one names.
 Which tests run: when ``$SRCLY_ONLY`` holds a node id, pytest collects as it would and runs only that test. The JSON
 file ``$SRCLY_LEAVE_OUT`` names maps the node ids it leaves out to why.
 
+What the tests can import: on import, one JSON line with this Python's ``sys.path`` and its own file is appended to
+the file ``$SRCLY_PATHS`` names, so ``--resume`` can tell when an installed package changed.
+
 Kill evidence: when ``$SRCLY_EVIDENCE`` names a file, each failing test's first failure is appended to it as one JSON
 line, ``{"test", "when", "kind", "exc", "where", "msg", "touched"}``, in the order the tests failed, where ``kind`` is
 what `evidence` decides (``xpass`` for a strict xfail that passed: no exception to read). The
@@ -27,8 +30,13 @@ import inspect
 import json
 import os
 import re
+import sys
 
 import pytest
+
+if _paths := os.environ.pop("SRCLY_PATHS", None):  # popped: a Python that a test starts says nothing
+    with open(_paths, "a") as _f:
+        _f.write(json.dumps({"path": sys.path, "exe": sys.executable}) + "\n")
 
 # A test checked the result, or saw the mutated function raise: a kill with one of these is strong. "in-test" (the
 # test choked on the result in its own code) is an error raised after the function returned, so it stays weak: a test
