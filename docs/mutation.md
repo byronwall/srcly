@@ -377,6 +377,7 @@ Two kinds of operator, each run one mutant at a time. Branch operators come from
 | swap-entry | two neighbors of a table (Python) | exchanged: the values of two keys, or two items of a list that the function indexes |
 | swap-chars | two neighbors in a string that is indexed, `"kMG"[i]` (Python) | exchanged |
 | drop-clause | `a and b`, `a or b`, `0 <= x < 10` (Python) | `a`, `b`; `0 <= x`, `x < 10`: three at most for one chain |
+| drop-raise | `raise X` (Python) | `return`: the caller gets None in place of the error |
 
 swap-constant, string-literal and regex also change a module-level constant the function reads by name, such as `_BARE_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_$]*")` read by `_login_name`. A name counts when the function reads it free: not a parameter, not assigned in the function, not an attribute (`x.LIMIT`), and not only inside a log call or a raise. Its mutants run with that function's control and tests, and show the constant's line.
 
@@ -384,10 +385,12 @@ The three table operators are for data that looks tested because every mutant on
 
 drop-clause asks whether each clause of a condition matters by itself. It leaves a clause that only keeps the next one from failing, such as `x is not None` in `x is not None and x.price > 3`.
 
+drop-raise asks whether a test expects the error. It leaves `raise NotImplementedError`.
+
 srcly writes no mutant whose only effect is on what a person or a log reads, because such a survivor is noise (Google's "arid" nodes, the replay benchmark's largest noise class):
 
 - nothing in a log or telemetry call: `print`, a call on a receiver named `log`, `logger`, `logging`, `logfire`, `console`, `span`, `tracer`, `telemetry`, `statsd`, `warnings`, `stderr` or `stdout`; a telemetry method (`incr`, `gauge`, `timing`, `observe`, `set_attribute`, ...) on `metrics`, `stats` or `trace`; a log method (`info`, `warning`, ...) on a receiver with the word `log` in its name; or a function named with `log`, `telemetry` or `metric` and a verb such as `emit`, `record` or `event` (`emit_runtime_log`, not `log_in` or `math.log`). No assignment to a log or span field either (`span.outcome = ...`);
-- nothing in a `raise`, `throw` or `assert`, or in an exception's constructor (`ValueError("...")`, `new Error("...")`);
+- nothing inside a `raise`, `throw` or `assert`, or in an exception's constructor (`ValueError("...")`, `new Error("...")`);
 - no string that is a sentence for a person: three or more words with a leading capital or punctuation, and no SQL;
 - no docstring, type, JSX, decorator, f-string or template string;
 - no swap-constant or drop-kwarg on a duration: a name with the word `timeout`, `sleep`, `delay`, `interval`, `ttl`, `wait`, `backoff`, `seconds` or `ms`, or an argument to such a call.

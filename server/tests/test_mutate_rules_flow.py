@@ -25,6 +25,20 @@ def test_a_clause_that_keeps_the_next_from_failing_stays(tmp_path):
                  "return x is not None and x > 1", "return x is not None and x > 1 or isinstance(y, str)"]
 
 
+def test_a_raise_returns(tmp_path):
+    assert made(tmp_path, "drop-raise", """
+        def f(x):
+            if x < 0:
+                raise ValueError("below zero")
+            if x == 1:
+                raise NotImplementedError
+
+            def inner():
+                raise KeyError(x)
+            return inner
+        """) == ["return"]
+
+
 def test_a_clause_that_goes_leaves_a_space_after_the_keyword(tmp_path):
     assert made(tmp_path, "drop-clause", """
         def f(a, b):

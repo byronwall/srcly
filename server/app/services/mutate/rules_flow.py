@@ -5,6 +5,7 @@ a caught exception, a raised error, an operand. Python only. ``rules`` runs them
 
 from __future__ import annotations
 
+from app.services.mutate import mutants as gen
 from app.services.mutate.rules import Add, _walk, line, text
 
 NAMES = frozenset({"identifier", "attribute", "subscript"})
@@ -12,6 +13,7 @@ NAMES = frozenset({"identifier", "attribute", "subscript"})
 
 def add_rules(fn, nodes, add: Add) -> None:
     clauses(nodes, add)
+    raises(fn, add)
 
 
 def _replace(add: Add, kind: str, old, new) -> None:
@@ -56,5 +58,19 @@ def _guards(clause, later: list) -> bool:
     elif x.type == "call" and text(x.child_by_field_name("function")) == "isinstance":
         x = x.child_by_field_name("arguments").named_children[0]
     return x.type in NAMES and any(text(k) == text(x) for part in later for k in _walk(part) if k.type == x.type)
+
+
+def _clauses_of(fn):
+    """``fn``'s own ``except`` clauses and ``raise`` statements."""
+    for n in _walk(fn.child_by_field_name("body") or fn):
+        if n.type in ("except_clause", "raise_statement") and gen._same(gen._owner(n), fn):
+            yield n
+
+
+def raises(fn, add: Add) -> None:
+    """``raise X`` → ``return``: the caller gets None in place of an error."""
+    for n in _clauses_of(fn):
+        if n.type == "raise_statement" and "NotImplementedError" not in text(n):
+            _replace(add, "drop-raise", n, "return")
 
 
