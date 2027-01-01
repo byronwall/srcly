@@ -1,6 +1,118 @@
 # srcly mutate
 
-`srcly mutate` changes a function's branches, one at a time, and runs that function's tests on each change. It takes one function, several, the functions a diff changed, or [every function of a file or folder](#a-whole-file-or-folder---in). A change that no test notices (a survivor) is behavior that no test checks. It is the one command in which srcly runs a test command.
+`srcly mutate` makes one small change to your code at a time (a mutant) and runs the tests on each. A change that no test notices (a survivor) is behavior that no test checks. srcly works in a scratch copy, so your files do not change. It is the one command in which srcly runs a test command.
+
+## From survivors to tests
+
+A library's `loans.py` has two functions, and two tests that pass:
+
+```python
+def late_fee(days, member):
+    """What a late book costs, in cents."""
+    if days <= 0:
+        return 0
+    if member and days <= 3:
+        return 0
+    return min(days * 50, 1000)
+
+
+def can_renew(loans, reserved, owed):
+    """A reader may keep a book for longer."""
+    if reserved:
+        return False
+    return loans < 5 and owed == 0
+```
+
+### 1. Run the file, with a probe
+
+A probe is a small script of yours that calls the code on many inputs and prints one case on each line. It has no expected values, so it takes a minute to write:
+
+```python
+# probe.py
+from loans import can_renew, late_fee
+
+for days in range(-1, 25):
+    for member in (True, False):
+        print(f"late_fee({days}, {member}) = {late_fee(days, member)}")
+for loans in range(8):
+    for reserved in (True, False):
+        for owed in (0, 50):
+            print(f"can_renew({loans}, {reserved}, {owed}) = {can_renew(loans, reserved, owed)}")
+```
+
+```bash
+srcly mutate --in loans.py --probe 'uv run python probe.py' -- uv run pytest -q
+```
+
+```text
+24 mutants: 12 killed, 12 survived, 0 timed out, 0 not a kill.
+
+Where the tests are weakest:
+  function            mutants run  survived  proven  no test runs the line
+  loans.py:late_fee            16         9       8                      3
+  loans.py:can_renew            8         3       3                      2
+
+Probe (uv run python probe.py): of 12 survivors, 11 proven to change the output, 1 with the same output (still leads). 56 runs in 0.7 s.
+Self-check: the probe noticed 8 of 8 changes that the tests catch, each on a line it runs.
+
+Survivors in 7 statements: leads, not bugs. …
+loans.py:3 in late_fee
+  drop-guard "days <= 0" → "False" [mdae90bee73c] (no test runs it; PROVEN: output line 2: "late_fee(-1, False) = 0" → "late_fee(-1, False) = -50")
+  off-by-one "<=" → "<" [m8e5bf13d54a] (same output, still a lead)
+loans.py:14 in can_renew
+  swap-constant "5" → "6" [m3b8a1486f01] (PROVEN: output line 75: "can_renew(5, False, 0) = False" → "can_renew(5, False, 0) = True")
+…
+This run is r20270101-123400-a28c. After new tests, srcly mutate --against r20270101-123400-a28c says what they catch.
+```
+
+Read it from the top. The table says where to start: `late_fee`. **PROVEN** means that the change gives a real caller another answer, and the line shows which: without the first guard, a book returned a day early costs −50 cents, and no test fails. "Same output" means that the probe saw no difference. That is still a lead, not proof. The self-check says how far to trust it: the probe noticed all 8 of the changes that the tests catch.
+
+### 2. Decide, and write down what you decided
+
+At 0 days late, `<` and `<=` both give 0, so no test can tell them apart. Say so once, and later reports list it last, with your reason, until `late_fee` changes:
+
+```bash
+srcly mutate --judge m8e5bf13d54a harmless --why "0 days late costs 0 either way"
+```
+
+### 3. Write tests for the proven ones
+
+The report's line has the input and the right answer, so each proven survivor is almost a test. Name the behavior, not the mutant, and check the value at the limit and next to it. One test often catches several. Here are two of the five that this file needed:
+
+```python
+def test_a_reader_with_five_books_cannot_renew():
+    assert [can_renew(loans, False, 0) for loans in (4, 5)] == [True, False]
+
+
+def test_nobody_pays_for_a_book_that_is_not_late():
+    assert [late_fee(days, False) for days in (-1, 0, 1)] == [0, 0, 50]
+```
+
+Is the clean output itself wrong? Then you have found a bug. Fix the code before you write a test that keeps it.
+
+### 4. Compare
+
+```bash
+srcly mutate --against r20270101-123400-a28c
+```
+
+```text
+Against r20270101-123400-a28c (2027-01-01 12:34):
+  Since then: test_loans.py changed.
+  11 newly caught (11 had been proven by a probe)
+  1 still survives
+  0 no longer caught
+  12 caught both times
+
+1 survivor judged harmless or noise before:
+  loans.py:3 off-by-one "<=" → "<" [m8e5bf13d54a] (judged harmless on 2027-01-01: 0 days late costs 0 either way)
+```
+
+For a file that is too big for one sitting, add [`--budget`](#a-whole-file-or-folder---in) and go on later with [`--resume`](#carry-on-with---resume). To learn whether the new tests are good or only fit the list, start with [`--hold-out 20`](#are-the-new-tests-good-or-do-they-fit-the-list---hold-out). The sections on [the table](#where-the-tests-are-weakest), [`--probe`](#does-a-survivor-change-anything---probe), [`--judge`](#remember-what-you-decided---judge) and [`--against`](#did-the-new-tests-help---against) have the rules.
+
+## What to mutate
+
+One function, several, the functions a diff changed, or [every function of a file or folder](#a-whole-file-or-folder---in):
 
 ```bash
 cd app && srcly mutate --at src/lib/collections/query.ts:compareKeys -- pnpm vitest run

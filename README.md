@@ -89,6 +89,8 @@ cd server && uvx srcly mutate --at app/services/file_classes.py:classify -- uv r
 uvx srcly mutate --changed --base main -- pnpm vitest run   # only the statements your branch touches
 uvx srcly mutate --undo -- pnpm vitest run                  # which of your edits does no test need?
 uvx srcly mutate --replay <id> --tests <new test>           # does the new test catch that survivor?
+uvx srcly mutate --in src/cart.py --probe 'uv run python probe.py' -- uv run pytest -q   # a whole file: where are its tests weakest?
+uvx srcly mutate --against                                  # what do the new tests catch that the old ones missed?
 ```
 
 Start with the [mutation testing guide](https://byronwall.github.io/srcly/docs/mutation/). [docs/mutation.md](docs/mutation.md) is the full reference.

@@ -89,6 +89,18 @@ uvx srcly compare --json
 
 Progress, version banners and cache warnings go to stderr, so stdout stays parseable even when a cache write fails. `--limit`, `--tree-depth` and `--tree-top` must be 1 or more.
 
+## Add Tests Where They Matter
+
+Use this when asked to improve the tests of a file, or to say whether they are good.
+
+1. Write a probe: a script that calls the file's functions on many inputs, the limits and the values next to them included, and prints one case on each line (`print(f"late_fee({days}) = {late_fee(days)}")`). It must print the same each time and touch nothing outside the checkout. Keep it out of the commit. Start it as the tests start: `uv run python probe.py` beside `uv run pytest`.
+2. From the folder where the package's tests run: `uvx srcly mutate --in <file> --probe 'uv run python probe.py' --hold-out 20 --budget 900 -- <test runner>`. Keep the run ID that the report ends with. If the report says "Not run", finish with `uvx srcly mutate --resume --probe 'uv run python probe.py'`.
+3. Read the self-check first. When the probe noticed few of the changes that the tests catch, or many survivors are "not reached", give it more inputs before you trust "same output".
+4. Start with the first function in "Where the tests are weakest" and its PROVEN survivors. Each shows an input and the answer before and after. Read the code: is the clean answer right? If not, report the bug. Do not write a test that keeps it.
+5. Write tests for behavior, not for mutants: a name that says the rule, and the values at the limit and next to it. One test often catches several survivors.
+6. "Same output" is a lead, never proof that a change is harmless. When you can say why no caller sees the change, record it: `uvx srcly mutate --judge <id> harmless --why "<reason>"`. Do not judge a survivor to shorten the list, and do not use `--share` unless the user asks: it writes a file to commit.
+7. `uvx srcly mutate --against <run ID>`, with `--tests` when you named the tests before. Report its counts as they are: newly caught, still surviving, no longer caught, not comparable. When the listed survivors are caught and the held-out ones are not, the tests fit the list: go back to step 5. Never turn the counts into a score.
+
 ## How To Interpret Findings
 
 - High complexity: inspect control flow and tests before suggesting simplification.
