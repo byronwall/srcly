@@ -54,6 +54,23 @@ With a base (`--base`, or the one `--changed` finds for the branch), srcly plans
 
 The report counts the killed mutants and groups the survivors by statement, leads first ([ranking](#kill-strength-low-signal-survivors-and-ranking)). It prints the first 15 statements in full, then one line for each other statement, so every statement with a survivor is named. A mutant you wrote, or replayed, has its own line when it is killed, with the tests that failed. Weak kills, timeouts and runs that are not a kill have one line per reason. `--format json` and `--receipt` hold every mutant.
 
+## Where the tests are weakest
+
+A run over several functions (`--in`, `--changed`, several `--at`) starts its list of survivors with a table, so you know which function to write tests for first:
+
+```text
+Where the tests are weakest:
+  function          mutants run  survived  proven  no test runs the line
+  cart.py:price              22         9       6                      0
+  cart.py:shipping           14         8       1                      5
+  and 6 functions with no survivor
+Kinds of change that survived: swap-constant 7 (of 15 run), off-by-one 4 (of 6 run), drop-guard 2 (of 5 run).
+```
+
+The functions with the most [proven](#does-a-survivor-change-anything---probe) survivors come first, then those with the most survivors. Survivors [judged](#remember-what-you-decided---judge) harmless or noise have a column of their own and do not move a function up. After [`--no-confirm`](#leave-the-cold-runs-out---no-confirm), "no verdict yet" counts the mutants that no cold run has judged: they are not survivors, and a function that has one is not "with no survivor". "No test runs the line" is known only in the warm pytest session, and "not known" elsewhere. The kinds are the operators of [Mutants](#mutants): many off-by-one survivors say that no test tries the exact limits. A constant that two functions read counts once there.
+
+These are counts, with no share and no score: a function with more code has more mutants. A function that is N/A is not in the table. Read its line above it, since "no test fails when it throws" is the weakest of all. The receipt has the whole table in `weakest` (`functions`, `without_survivor`, `kinds`).
+
 ## Does a survivor change anything? (`--probe`)
 
 ```bash

@@ -39,7 +39,7 @@ from typing import Iterator
 
 from app.services.mutate import against, caller, callers, confirm, copies, holdout, judgments, lifecycle, probe, progress, reaper, resume
 from app.services.mutate import mutants as gen
-from app.services.mutate import runners
+from app.services.mutate import runners, weakest
 from app.services.mutate import whole as whole_files
 from app.services.mutate.git_program import git
 
@@ -2779,6 +2779,8 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
         judgments.apply(targets, top, result)
         if life.probe:
             life.probe.run(targets, slot, slots, jobs, life.progress, result)
+        if many:
+            result["weakest"] = weakest.table({**result, "functions": [t.result for t in targets]})
         return code
 
     if many:
@@ -3205,7 +3207,7 @@ def _outcomes(fns: list[dict], res: dict) -> list[str]:
            f"{_n(sum(c.values()), 'mutant')}: {c['killed']} killed, {c['survived']} survived{marked}, {c['timeout']} timed out, "
            + (f"{c['crashed']} crashed, " if c.get("crashed") else "") + f"{c['not-a-kill']} not a kill"
            + (f", {c['not-run']} not run" if c.get("not-run") else "") + confirm.count(c) + ".",
-           *confirm.lines(res), *progress.lines(res, fns), *against.lines(res, _edit)]
+           *confirm.lines(res), *progress.lines(res, fns), *against.lines(res, _edit), *weakest.lines(res)]
     asked = [(f, r) for f, r in rows if r["outcome"] == "killed" and (r["source"] != "srcly" or res.get("replay"))]
     if asked:
         out += ["", "Killed (the tests that failed):"]
