@@ -654,6 +654,9 @@ def _headless_parser() -> argparse.ArgumentParser:
     mutate_parser.add_argument("--probe", metavar="COMMAND", help="Show which survivors change what the code does: a command of yours, in quotes, that runs the code on many inputs and prints the results (--probe 'uv run python probe.py'). srcly runs it on clean code, where it must print the same each time, then once per survivor in a copy of the checkout, and compares standard output and the exit code. It runs for real: give it no side effects outside the checkout.")
     mutate_parser.add_argument("--probe-limit", type=_positive_int, metavar="N", help="With --probe: only the N survivors that are most useful to probe (leads first, one per statement before a second).")
     mutate_parser.add_argument("--probe-only", nargs="+", metavar="ID", help="With --probe: only the survivors with these IDs.")
+    mutate_parser.add_argument("--judge", nargs=2, action="append", metavar=("ID", "VERDICT"), help="Remember what you decided about a survivor: matters, harmless or noise (forget takes it back), with --why. Runs nothing. Later reports show it, and list harmless and noise last, until the function's code changes. Repeat it for more survivors with the same reason.")
+    mutate_parser.add_argument("--why", metavar="TEXT", help="With --judge: the reason, for the next reader.")
+    mutate_parser.add_argument("--share", action="store_true", help="Keep this repository's judgments in .srcly/judgments.jsonl, which you can commit, and not in your own cache. Alone or with --judge.")
     mutate_parser.add_argument("--list", action="store_true", help="Print the mutants; run nothing. With --format json, each has the byte offsets, line and column of the text it changes and the ID --replay takes.")
     mutate_parser.add_argument("--format", choices=("md", "json"), default="md", help="md (default) or json (every mutant).")
     mutate_parser.add_argument("--", dest="_dashdash", metavar="COMMAND", help="The test runner and its options, with no test paths or filters; srcly appends the test files.")
@@ -937,8 +940,12 @@ def _dispatch(args) -> None:
         return
     if args.command == "mutate":
         from app.services.mutate import command as mutate
-        from app.services.mutate import probe
+        from app.services.mutate import judgments, probe
 
+        if args.judge or args.share:
+            raise SystemExit(judgments.record(args.judge or [], args.why, args.share, Path.cwd().resolve()))
+        if args.why:
+            raise SystemExit("srcly mutate: --why goes with --judge")
         raise SystemExit(mutate.run(
             args.at, args.command_words, tests=args.tests, cold=args.cold, timeout=args.timeout,
             limit=args.limit, fmt=args.format, list_only=args.list, patches=args.patch, replaces=args.replace,

@@ -99,6 +99,29 @@ Self-check: the probe noticed 6 of 8 changes that the tests catch, each on a lin
 
 How it can still mislead: a proven difference can be trivial (a word in a message, the last digit of a float), so read the line that the report shows. A probe that prints too little proves nothing about what it does not print.
 
+## Remember what you decided (`--judge`)
+
+```bash
+srcly mutate --judge m7b53b2305f5 harmless --why "a full basket never costs that"
+srcly mutate --judge m18bb7b3e56b matters --why "members would pay the wrong price"
+srcly mutate --judge m7b53b2305f5 forget                              # take it back
+srcly mutate --share                                                  # keep them in the repository from now on
+```
+
+Somebody reads a survivor and decides. `--judge` keeps the decision, so the next reader of a report doesn't start over. It takes an ID from a report or from `--list`, one of three verdicts and a reason, and runs nothing. Repeat `--judge` to give several survivors the same reason.
+
+| Verdict | Use it when | In later reports |
+| --- | --- | --- |
+| matters | A test should catch this. | First, with the reason. |
+| harmless | The change can't do damage, or does nothing. | At the end, in a list of their own. |
+| noise | Nobody would write a test for it (a log line, a label). | At the end, in the same list. |
+
+- **It hides nothing.** A judged survivor is still a survivor: it is counted and listed. A survivor that you judged harmless and that a [probe](#does-a-survivor-change-anything---probe) proves shows both, because one of the two needs another look.
+- **It belongs to the code.** srcly stores a hash of the function's text with each judgment. The judgment follows the function when it moves in its file. When any character of the function changes, its judgments are dropped, and the report says how many and where. Undo the edit and they hold again. For a change outside a function (a module constant), the text is that one statement.
+- **Where they are.** In your cache (`$SRCLY_CACHE_DIR/judgments/`, else `~/.cache/srcly/judgments/`), one file per repository, so all of its worktrees share them. `--share` makes `.srcly/judgments.jsonl` in the repository, with the judgments of your cache in it, and from then on `--judge` writes there. Commit that file to share it. The reasons in it are then as public as the repository.
+- **The newest one counts.** Each judgment is one line, added at the end. A merge that keeps both sides is right, and a line that isn't a judgment (a conflict marker) is skipped.
+- **In the receipt**, a survivor's row has `judgment` (`verdict`, `why`, `when`), the run has `judgments` (`shown`, and `dropped` by function), and each row has `code` (`text`, the hash, and `at`, the byte offset in that text).
+
 ## Which of my edits does no test notice? (`--undo`)
 
 ```bash

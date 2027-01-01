@@ -37,7 +37,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Iterator
 
-from app.services.mutate import caller, callers, confirm, copies, holdout, lifecycle, probe, progress, reaper, resume
+from app.services.mutate import caller, callers, confirm, copies, holdout, judgments, lifecycle, probe, progress, reaper, resume
 from app.services.mutate import mutants as gen
 from app.services.mutate import runners
 from app.services.mutate import whole as whole_files
@@ -354,6 +354,8 @@ class Integrity:
             if len(entry) < 4:
                 continue  # empty, or the source path of a rename
             rel = entry[3:]
+            if judgments.is_ours(rel):
+                continue
             try:
                 st = os.lstat(self.top / rel)
                 status[rel] = f"{entry[:2]} {st.st_size} {st.st_mtime_ns}"
@@ -1060,7 +1062,7 @@ def _run(result: dict, at, cmd, tests, cold, timeout, limit, fmt, list_only, pat
             rec = {"id": r["id"], "source": r["source"], "kind": r["kind"], "name": r["name"], "cwd": str(cwd),
                    "top": str(top), "file": rel_top, "file_shown": shown, "symbol": plan.symbol, "line": r["line"],
                    "old": r["old"], "new": r["new"], "command": cmd, "tests": result.get("tests") or None,
-                   "file_sha": file_sha}
+                   "file_sha": file_sha, "code": r["code"]}
             if isinstance(m, caller.CallerMutant):
                 rec["edits"] = [{"find": e.find, "put": e.put, "at_line": e.at_line} for e in m.edits]
             out.append(rec)
@@ -1078,6 +1080,7 @@ def _run(result: dict, at, cmd, tests, cold, timeout, limit, fmt, list_only, pat
             out["span"] = gen.span(src, m.edits[0].at, m.edits[0].at + len(m.edits[0].key[2].encode()))
         else:
             out["span"] = gen.span(src, m.start, m.end)
+        out["code"] = judgments.place(plan, m)
         if getattr(m, "tags", ()):
             out["tags"], out["tag_why"] = list(m.tags), m.tag_why
         return out
@@ -1254,6 +1257,7 @@ def _own_target(path: Path, top: Path, cwd: Path, plan, limit: int | None, sessi
         out = asdict(Row(m.kind, m.line, m.old, m.new, "", "", 0.0, _sid(rel_top, src, m), None, "srcly", "", fn_name))
         _place(out, [m.stmt], change if based else None)
         out["span"] = gen.span(src, m.start, m.end)
+        out["code"] = judgments.place(plan, m)
         if getattr(m, "tags", ()):
             out["tags"], out["tag_why"] = list(m.tags), m.tag_why
         return out
@@ -1262,7 +1266,8 @@ def _own_target(path: Path, top: Path, cwd: Path, plan, limit: int | None, sessi
         ids = {_sid(rel_top, src, m) for m in own}
         return [{"id": r["id"], "source": "srcly", "kind": r["kind"], "name": "", "cwd": str(cwd), "top": str(top),
                  "file": rel_top, "file_shown": shown, "symbol": plan.symbol, "line": r["line"], "old": r["old"],
-                 "new": r["new"], "command": ctx.get("cmd"), "tests": session.get("tests") or None, "file_sha": file_sha}
+                 "new": r["new"], "command": ctx.get("cmd"), "tests": session.get("tests") or None, "file_sha": file_sha,
+                 "code": r["code"]}
                 for r in rows if r["kind"] != "control" and r["id"] in ids]
 
     res = {"srcly": session["srcly"], "srcly_commit": session.get("srcly_commit"),
@@ -2738,6 +2743,7 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
     life.progress.ready([os.path.relpath(cwd / x, top) for x in result["tests"]], env, kind, result.get("left_out", []))
 
     def probed(code: int) -> int:
+        judgments.apply(targets, top, result)
         if life.probe:
             life.probe.run(targets, slot, slots, jobs, life.progress, result)
         return code
@@ -3180,20 +3186,22 @@ def _outcomes(fns: list[dict], res: dict) -> list[str]:
                 why += " (claimed: a test the change touched checked it)"
             out.append(_lead(f["file"], r) + why)
     out += probe.lines(res)
-    low = {"survived": c["survived"] - res.get("leads", c["survived"]),
-           confirm.UNCONFIRMED: c[confirm.UNCONFIRMED] - res.get("confirmation", {}).get("unconfirmed_leads", 0)}
+    sunk = [(f, r) for f, r in rows if r["outcome"] in ("survived", confirm.UNCONFIRMED) and judgments.sunk(r)]  # harmless or noise
     for outcome, noun, title in (
         ("survived", "survivor", "Survivors in {n}: leads, not bugs. A survivor can be equivalent (no caller tells it apart) or move "
                                  "only an exact threshold."),
         (confirm.UNCONFIRMED, "unconfirmed mutant", confirm.TITLE),
     ):
-        if lines := _by_statement([(f, r) for f, r in rows if r["outcome"] == outcome], noun):
+        here = [(f, r) for f, r in rows if r["outcome"] == outcome and not judgments.sunk(r)]
+        low = sum(1 for _, r in here if not r.get("lead", True))
+        if lines := _by_statement(here, noun):
             out += ["", title.format(n=_n(lines.pop(0), "statement"))
-                    + (f" {low[outcome]} low signal (a log, a message, a fallback), listed last." if low[outcome] else "")]
+                    + (f" {low} low signal (a log, a message, a fallback), listed last." if low else "")]
             if broken:
                 out.append(f"Not finished: no {noun} met {_some(broken, 3)}, left out because {'it fails' if len(broken) == 1 else 'they fail'} "
                            f"with nothing changed. Repair {'it' if len(broken) == 1 else 'them'} and run again before you write a test.")
             out += lines
+    out += judgments.lines(res, [(r, f"  {f['file']}:{r['line']} {_edit(r)} ({'; '.join([*judgments.mark(r), *probe.mark(r)])})") for f, r in sunk])
     crashes: dict[tuple, list[tuple]] = {}
     for f, r in rows:
         if r["outcome"] == "crashed":
@@ -3246,7 +3254,7 @@ def _by_statement(rows: list[tuple[dict, dict]], noun: str) -> list:
                 marks.append("no test runs it")
             if r.get("tags"):
                 marks.append(f"low signal: {', '.join(r['tags'])}")
-            marks += probe.mark(r)
+            marks += judgments.mark(r) + probe.mark(r)
             out.append(f"  {_edit(r)}" + (f" ({'; '.join(marks)})" if marks else ""))
     return out
 

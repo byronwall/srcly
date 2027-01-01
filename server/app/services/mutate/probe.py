@@ -44,7 +44,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from app.services.mutate import mutants as gen
-from app.services.mutate import progress, runners, selfcheck
+from app.services.mutate import judgments, progress, runners, selfcheck
 from app.services.mutate.reaper import clear
 
 PROBED = ("survived", "unconfirmed")  # the outcomes of a mutant that no test is known to catch
@@ -304,7 +304,8 @@ class Probe:
     def _items(self, targets) -> list[_Item]:
         """
         The survivors, the most useful first: leads before low-signal ones, and in each the best-ranked survivor of every
-        statement before the second of any, since one proven change of a statement already asks for a test there.
+        statement before the second of any, since one proven change of a statement already asks for a test there. The ones
+        judged harmless or noise come last.
         """
         found: dict[tuple, _Item] = {}
         for t in targets:
@@ -312,13 +313,13 @@ class Probe:
                 if r["kind"] != "control" and r["outcome"] in PROBED and r["id"] in t.by_id:
                     r.pop("probe", None)
                     found.setdefault((t.rel_top, r["id"]), _Item(t, t.by_id[r["id"]])).rows.append(r)
-        items = sorted(found.values(), key=lambda i: (not i.rows[0].get("lead", True), i.rows[0].get("rank", 0)))
+        items = sorted(found.values(), key=lambda i: (judgments.order(i.rows[0]), i.rows[0].get("rank", 0)))
         nth: collections.Counter = collections.Counter()
         turn = {}
         for i in items:
             at = (i.target.rel_top, i.rows[0].get("statement"), i.rows[0].get("lead", True))
             turn[id(i)], nth[at] = nth[at], nth[at] + 1
-        return sorted(items, key=lambda i: (not i.rows[0].get("lead", True), turn[id(i)]))
+        return sorted(items, key=lambda i: (judgments.sunk(i.rows[0]), not i.rows[0].get("lead", True), turn[id(i)]))
 
     def _survivors(self, todo: list[_Item], targets, slot, slots, jobs: int, prog) -> None:
         # A copy costs a second or two: no more of them than the work pays for.

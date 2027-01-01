@@ -28,7 +28,7 @@ import time
 from pathlib import Path
 from typing import Callable
 
-from app.services.mutate import caller, confirm, holdout, inputs
+from app.services.mutate import caller, confirm, holdout, inputs, judgments
 
 KEEP = 50  # run records; a mutant's own --replay record is not one of them
 PART_SECS = 20.0  # what one part of the mutants should take: what an interrupt can lose, and a budget overrun
@@ -130,7 +130,7 @@ class Progress:
             out.unsure = "srcly could not read which packages the tests' Python imports"
         out.unsure = self.unsure or out.unsure or inputs.unknown(said, out)
         if self.old is not None:
-            self.old.receipts = {os.path.relpath(r, self.top) for r in self.asked["receipts"]}
+            self.old.receipts = {os.path.relpath(r, self.top) for r in self.asked["receipts"]} | {judgments.SHARED}
         self.state = inputs.state(self.hash, self.files, out, self.asked["asked"]["cmd"], tests, self.asked["asked"]["timeout"],
                                   left_out)
 
