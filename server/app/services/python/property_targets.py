@@ -103,7 +103,7 @@ _ARGUMENT_MUTATORS = frozenset("bisect.insort bisect.insort_left bisect.insort_r
 _PURE_DECORATORS = frozenset({"classmethod", "functools.cache", "functools.lru_cache", "staticmethod"})
 _IMMUTABLE_TYPES = frozenset("bool bytes float frozenset int str tuple".split())
 _PLAIN_TYPES = _IMMUTABLE_TYPES | frozenset(
-    "None Any* Counter DefaultDict Deque Dict FrozenSet Iterable Iterator List Mapping Match MutableMapping MutableSequence "
+    "None Counter DefaultDict Deque Dict FrozenSet Iterable Iterator List Mapping Match MutableMapping MutableSequence "
     "OrderedDict Path Pattern PurePath PurePosixPath Sequence Set Tuple bytearray date datetime defaultdict deque dict list set "
     "timedelta".split()
 )
@@ -556,6 +556,30 @@ class _Project:
         hit = self.lookup(fn.imports[head] + dot + tail) if head in fn.imports else None
         return (hit[1], hit[2]) if hit and hit[0] == "class" else None
 
+    def handle(self, fn: _Function, node: ast.AST, seen: frozenset[str] = frozenset()) -> bool:
+        """A field of a parameter that nothing declares as data: ``stock.session.get`` may go over the network."""
+        first, field_name, indexed = node, "", False
+        while isinstance(first, (ast.Attribute, ast.Subscript)):
+            if isinstance(first, ast.Attribute):
+                field_name, indexed = first.attr, False
+            else:
+                indexed = True
+            first = first.value
+        if not isinstance(first, ast.Name) or first.id == fn.receiver or first.id in seen:
+            return False
+        param = fn.param(first.id)
+        if param is None:
+            # A local name for the field.
+            return any(v is not None and self.handle(fn, v, seen | {first.id}) for v in fn.bindings.get(first.id, ()))
+        if not field_name:
+            return False
+        if indexed:
+            return True  # an element of a container: which class it is, the annotation is not read for
+        if all(_base(part) in _PLAIN_TYPES for part in _options(_type(param.annotation))):
+            return False
+        owner = self.class_of(fn, first)
+        return owner is None or not owner[0].field_is_data(owner[1], field_name)
+
     def impure(self, fn: _Function) -> str:
         """The first effect in ``fn`` or a project function it reaches, or empty."""
         queue, seen = [fn], {fn}
@@ -635,7 +659,9 @@ class _Project:
             # ``Path.replace(target)`` renames a file; ``str.replace`` takes two arguments, ``datetime.replace`` none.
             if func.attr == "replace" and len(call.args) == 1:
                 return False
-            return func.attr in _READ_METHODS and (fn.plain(func.value) or imported_data(func.value))
+            if func.attr not in _READ_METHODS:
+                return False
+            return fn.plain(func.value) and not self.handle(fn, func.value) or imported_data(func.value)
 
         def imported_data(node: ast.AST) -> bool:
             hit = self.lookup(fn.qualified(node)) if _name(node).split(".")[0] in fn.imports else None

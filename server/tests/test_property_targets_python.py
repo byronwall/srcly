@@ -364,3 +364,37 @@ def test_a_scanner_from_a_position_says_what_to_draw(tmp_path):
         """})
     finding, = _count(tmp_path)["findings"]
     assert "Property: for any string and any position in it, skip_number(text, at) raises nothing but ValueError." in finding["message"]
+
+
+CLIENT = """\
+from dataclasses import dataclass, field
+from pathlib import Path
+
+@dataclass
+class Stock:
+    session: Session
+    prices: dict[str, int] = field(default_factory=dict)
+
+def parse_titles(text: str, {param} = None) -> list[str]:
+    titles = []
+    for part in text.split(","):
+        if part and part.strip():
+            {body}
+            titles.append(part.strip())
+    return titles
+"""
+
+
+@pytest.mark.parametrize("param, body, found", [
+    ("stock: Stock", "stock.session.get(part)", False),
+    ("stock: 'Stock | None'", "stock.session.get(part)", False),
+    ("stock", "stock.session.get(part)", False),  # no annotation says what it holds
+    ("stock: Stock", "session = stock.session\n            session.get(part)", False),
+    ("stocks: list[Stock]", "stocks[0].session.get(part)", False),
+    ("stock: Stock", "stock.prices.get(part)", True),
+    ("shelf: Path", "shelf.name.find(part)", True),
+    ("prices: dict[str, int]", "prices.get(part)", True),
+    ("prices: dict[str, dict[str, int]]", "prices['tea'].get(part)", True),
+])
+def test_a_read_method_on_a_field_counts_only_where_the_field_is_declared_data(tmp_path, param, body, found):
+    assert ("parse_titles" in _shapes(tmp_path, {"catalog.py": CLIENT.format(param=param, body=body)})) is found
