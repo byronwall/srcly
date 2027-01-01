@@ -1787,13 +1787,13 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
         return crash
 
     cold_limit = [None]
-    left = [False]  # a run was stopped in the copy and no runner has answered for it yet
+    unproved = [False]  # a run was stopped in the copy and no runner has answered for it yet
 
     def use(new):
         nonlocal runner
-        left[0] = left[0] or getattr(runner, "stopped", False)  # every runner here works in the run's own copy
+        unproved[0] = unproved[0] or getattr(runner, "stopped", False)  # every runner here works in the run's own copy
         if new is not None:
-            new.stopped, left[0] = new.stopped or left[0], False
+            new.stopped, unproved[0] = new.stopped or unproved[0], False
         runner = new
         set_runner(new)
 
