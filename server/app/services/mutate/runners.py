@@ -754,6 +754,7 @@ class Cold:
         self.last_report: dict | None = None  # the last Vitest report
         self.stuck = ""  # the test that ran past the stall limit in the last run
         self.took = 0.0  # the last run's seconds
+        self.closed = False  # srcly is stopping: no run starts any more
         self.left_out: dict[str, str] = {}  # tests ``steady`` leaves out of this and every later run -> why
         self.stopped = False  # a run here was killed or died, so it cleaned up nothing: see ``sound``
         self.lost = ""  # why the check of ``sound`` gave no answer
@@ -842,6 +843,8 @@ class Cold:
             self.took = time.perf_counter() - t0
 
     def _run(self, timeout: float, only: str | None, stall: float | None) -> tuple[str, str, int]:
+        if self.closed:
+            return "not-run", "srcly stopped", 0
         tests = [only.split(" > ")[0]] if only and self.kind == "bun" else self.tests
         full = self.cmd + (bun_paths(tests) if self.kind == "bun" else tests) + self.plugin
         self.ran, self.failed, self.evidence, self.crash, self.stuck, self.last_output = None, [], [], None, "", ""
@@ -891,6 +894,8 @@ class Cold:
             except OSError as e:
                 return "not-a-kill", f"the command did not start: {e}", 0
             try:
+                if self.closed:  # since this run began
+                    return "not-run", "srcly stopped", 0
                 if why := self._wait(timeout, stall):
                     self.stopped = True
                     return "not-run" if why == disk_why() else "timeout", why, 0
@@ -942,6 +947,7 @@ class Cold:
         pass
 
     def close(self) -> None:
+        self.closed = True
         _kill(self.proc)
 
 
