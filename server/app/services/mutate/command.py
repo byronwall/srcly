@@ -3219,7 +3219,10 @@ def _outcomes(fns: list[dict], res: dict) -> list[str]:
                 why += f" (weak kill: {_weak(r)})"
             elif r.get("claimed"):
                 why += " (claimed: a test the change touched checked it)"
-            out.append(_lead(f["file"], r) + why)
+            out.append(_lead(f["file"], r) + why + probe.after(r))
+    if other := [(f, r) for f, r in rows if r["outcome"] != "killed" and probe.edited(r) and "probe" in r]:
+        out += ["", "Your other edits (no failing test caught them, and they are no survivors):"]
+        out += [f"{_lead(f['file'], r)} ({_one_line(r['why'], 100)}){probe.after(r)}" for f, r in other]
     out += probe.lines(res)
     sunk = [(f, r) for f, r in rows if r["outcome"] in ("survived", confirm.UNCONFIRMED) and judgments.sunk(r)]  # harmless or noise
     for outcome, noun, title in (

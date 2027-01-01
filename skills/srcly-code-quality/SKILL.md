@@ -101,6 +101,12 @@ Use this when asked to improve the tests of a file, or to say whether they are g
 6. "Same output" is a lead, never proof that a change is harmless. When you can say why no caller sees the change, record it: `uvx srcly mutate --judge <id> harmless --why "<reason>"`. Do not judge a survivor to shorten the list, and do not use `--share` unless the user asks: it writes a file to commit.
 7. `uvx srcly mutate --against <run ID>`, with `--tests` when you named the tests before. Report its counts as they are: newly caught, still surviving, no longer caught, not comparable. When the listed survivors are caught and the held-out ones are not, the tests fit the list: go back to step 5. Never turn the counts into a score.
 
+To try edits of your own, do not write a script that swaps them in and runs the tests: give them all to one run, with a sample call as the probe. For each edit the report names the test that catches it, or lists it as a survivor, and shows what the call gives before and after. All edits of one run are in one file:
+
+```bash
+uvx srcly mutate --replace '<file>:<old>::<new>' --replace '<file>:<old>::<new>' --probe "uv run python -c 'from <module> import <f>; print(<f>(<args>))'" -- uv run pytest -q
+```
+
 ## How To Interpret Findings
 
 - High complexity: inspect control flow and tests before suggesting simplification.

@@ -270,7 +270,7 @@ class Probe:
     def run(self, targets, slot, slots, jobs: int, prog, result: dict) -> None:
         """Probe the survivors of a judged run, most useful first. Each gets a ``probe`` with its verdict."""
         t0 = time.perf_counter()
-        items = self._items(targets)
+        items = [*self._items(targets), *self._edits(targets)]
         for item in items:
             if why := self._unreached(item.target, item.mutant):
                 _set(item, "not-reached", why)
@@ -291,14 +291,16 @@ class Probe:
         if todo:
             self._survivors(todo, targets, slot, slots, jobs, prog)
         rows = [r for i in items for r in i.rows]
-        counts = collections.Counter(i.rows[0]["probe"]["verdict"] for i in items)
-        unconfirmed = sum(1 for i in items if i.rows[0]["outcome"] != "survived")
+        left = [i.rows[0] for i in items if i.rows[0]["outcome"] in PROBED]
+        edits = collections.Counter(i.rows[0]["probe"]["verdict"] for i in items if i.rows[0]["outcome"] not in PROBED)
+        counts = collections.Counter(r["probe"]["verdict"] for r in left)
+        unconfirmed = sum(1 for r in left if r["outcome"] != "survived")
         result["probe"] = {
             "command": self.text, "clean_s": round(self.clean.secs, 2), "copied": self.copied, "runs": self.runs,
-            "secs": round(time.perf_counter() - t0, 2), "survivors": len(items), "counts": dict(counts),
+            "secs": round(time.perf_counter() - t0, 2), "survivors": len(left), "counts": dict(counts),
             "reach": "lines" if self.reached is not None else "unknown", "notes": self.notes,
             **({"self_check": self.self_check} if self.self_check else {}),
-            **({"unconfirmed": unconfirmed} if unconfirmed else {})}
+            **({"edits": dict(edits)} if edits else {}), **({"unconfirmed": unconfirmed} if unconfirmed else {})}
         self._keep(prog, rows)
 
     def _items(self, targets) -> list[_Item]:
@@ -321,6 +323,16 @@ class Probe:
             turn[id(i)], nth[at] = nth[at], nth[at] + 1
         return sorted(items, key=lambda i: (judgments.sunk(i.rows[0]), not i.rows[0].get("lead", True), turn[id(i)]))
 
+    def _edits(self, targets) -> list[_Item]:
+        """The edits the caller wrote that are no survivors: whoever wrote one wants to see what it changes, caught or not."""
+        found: dict[tuple, _Item] = {}
+        for t in targets:
+            for r in t.result.get("rows", []):
+                if edited(r) and r["id"] in t.by_id:
+                    r.pop("probe", None)
+                    found.setdefault((t.rel_top, r["id"]), _Item(t, t.by_id[r["id"]])).rows.append(r)
+        return list(found.values())
+
     def _survivors(self, todo: list[_Item], targets, slot, slots, jobs: int, prog) -> None:
         # A copy costs a second or two: no more of them than the work pays for.
         width = min(jobs, len(todo), max(len(slots), int(len(todo) * self.clean.secs / 2) + 1))
@@ -330,10 +342,13 @@ class Probe:
             use = self._side_by_side(use, slot, slots)
             if self.reached is None:
                 todo = self._functions(todo, use, prog)
-            if todo:
-                checks = [_Item(t, m, [t.row(m)]) for t, m in selfcheck.pick(targets, self._unseen, todo)]
-            # In turns, so an early stop leaves some of both.
-            mixed = [i for pair in itertools.zip_longest(todo, checks) for i in pair if i is not None]
+            left = [i for i in todo if i.rows[0]["outcome"] in PROBED]
+            edits = {id(i.mutant): i for i in todo if i.rows[0]["outcome"] not in PROBED}
+            if left:
+                checks = [edits.get(id(m)) or _Item(t, m, [t.row(m)]) for t, m in selfcheck.pick(targets, self._unseen, left)]
+            # In turns, so an early stop leaves some of both. The caller's edits that no check needed come last.
+            mixed = [i for pair in itertools.zip_longest(left, checks) for i in pair if i is not None]
+            mixed += [i for i in edits.values() if not any(i is c for c in checks)]
             late = self._spread(mixed, use, prog)
             # Alone now: a slow machine is not a mutant that hangs.
             self._spread(late, use[:1], prog, alone=True)
@@ -341,7 +356,7 @@ class Probe:
             if not progress.interrupt(e):
                 raise
             prog.stopped = e  # raised again once the report is out
-        if checks or todo:
+        if checks or any(i.rows[0]["outcome"] in PROBED for i in todo):
             self.self_check = selfcheck.result(checks, self.reached is not None)
         for i in todo:
             if "probe" not in i.rows[0]:
@@ -617,6 +632,29 @@ def mark(r: dict) -> list[str]:
     return [why] if why else []
 
 
+def edited(r: dict) -> bool:
+    """An edit that the caller wrote, that ran, and that is not in the list of survivors."""
+    return (r["kind"] != "control" and r.get("source") in ("patch", "replace") and r["outcome"] not in (*PROBED, "not-run")
+            and not r["why"].startswith("the mutant does not "))  # parse, or compile
+
+
+def after(r: dict) -> str:
+    """What a probe says of an edit that is no survivor: what it prints before and after."""
+    p = r.get("probe")
+    if p is None or p["verdict"] == "not-probed":
+        return ""
+    return "; " + {"proven": p["why"], "crashed": f"crashes the probe: {p['why']}", "same": "the probe prints the same"}.get(p["verdict"], p["why"])
+
+
+def _edits(p: dict) -> list[str]:
+    c = p.get("edits")
+    if not c:
+        return []
+    n = sum(c.values())
+    said = ", ".join(f"{c[k]} {text}" for k, text in SAID if c.get(k)).replace(" (still leads)", "")
+    return [f"It also ran on the {n} {'edit of yours that is no survivor' if n == 1 else 'edits of yours that are no survivors'}: {said}."]
+
+
 def _secs(secs: float) -> str:
     return f"{secs:.1f} s" if secs < 10 else progress.minutes(secs)
 
@@ -632,13 +670,14 @@ def lines(res: dict) -> list[str]:
         return []
     c = p["counts"]
     if not p["survivors"]:
-        return ["", f"Probe ({p['command']}): there is no survivor to probe."]
+        return ["", f"Probe ({p['command']}): there is no survivor to probe.", *_edits(p)]
     open_ = p.get("unconfirmed", 0)
     sure = p["survivors"] - open_
     what = " and ".join([f"{sure} survivor{'' if sure == 1 else 's'}"] * bool(sure or not open_)
                         + [f"{open_} unconfirmed mutant{'' if open_ == 1 else 's'}"] * bool(open_))
     out = ["", f"Probe ({p['command']}): of {what}, "
                + ", ".join(f"{c[k]} {text}" for k, text in SAID if c.get(k)) + f". {p['runs']} runs in {_secs(p['secs'])}."]
+    out += _edits(p)
     out += selfcheck.line(p.get("self_check"))
     if c.get("same"):
         out.append("The same output is not proof that a change is harmless: the probe may not try the input that shows it.")

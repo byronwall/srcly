@@ -404,6 +404,32 @@ A reviewer (break-it, the review gate's skill) writes the mutants a branch opera
 - The control is a throw at the first statement of the named function around each mutant (an anonymous callback gives way to the named function around it). srcly places a mutant by its smallest change, read in the mutated file: a line added at the end of a body is in that function, a line added above `def` is not, and a change to the `def` line itself is. The first one picks the test list, as `--at`'s does. Each other function gets its own control with that list: when its control survives, no test fails when that function throws, and its mutants are not a kill, without a run. A control that times out leaves that unknown, and srcly says so. A mutant outside any function has no control, and the report says so.
 - A mutant that does not compile (Python) or parse (TypeScript, JavaScript) is not a kill, and does not run: it can only fail every test.
 
+### See what each edit changes
+
+Give a [probe](#does-a-survivor-change-anything---probe) with the edits, and the report shows what each one does to a real call, before and after, whether a test catches it or not. One `python -c` is enough:
+
+```bash
+srcly mutate \
+  --replace 'loans.py:days * 50::days * 60' \
+  --replace 'loans.py:loans < 5::loans < 9' \
+  --replace 'loans.py:days <= 3::days <= 2' \
+  --replace 'loans.py:days <= 0::days < -1' \
+  --probe "uv run python -c 'from loans import *; print(late_fee(3, True), late_fee(10, False)); print(can_renew(5, False, 0))'" \
+  -- uv run pytest -q
+```
+
+```text
+Killed (the tests that failed):
+loans.py:7 killed … "days * 50" → "days * 60" [me01e7217bda]: test_loans.py::test_late_fee; output line 1: "0 500" → "0 600"
+loans.py:14 killed … "loans < 5" → "loans < 9" [m8b29a3eccf2]: test_loans.py::test_a_reader_with_five_books_cannot_renew; output line 2: "False" → "True"
+loans.py:5 killed … "days <= 3" → "days <= 2" [m4204b35d6b8]: test_loans.py::test_a_member_has_three_free_days; output line 1: "0 500" → "150 500"
+loans.py:3 killed … "days <= 0" → "days < -1" [mb856cf8348a]: test_loans.py::test_nobody_pays_for_a_book_that_is_not_late; the probe prints the same
+```
+
+An edit that survives has the same before and after in the list of survivors. The line shown is the first that differs, so print one case on each line.
+
+In the receipt, each edit's row has `probe`, and the run's `probe.edits` counts the verdicts of the ones that are no survivors. An edit that hangs, crashes or makes tests skip has its before and after too. `--probe-limit` takes the survivors first.
+
 ## Mutant IDs and --replay
 
 Every mutant has an ID, `m` and 11 hex digits: a hash of the file, the operator, the line, the column and the text it changes for srcly's own; for yours, the smallest change each edit makes (line, column, old text, new text). The same mutant gets the same ID on any machine, and a `--patch` and a `--replace` that make the same change share one. An ID holds a line, so it lasts while the file above the mutant does not change.

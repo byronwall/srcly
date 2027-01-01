@@ -385,3 +385,49 @@ def test_only_an_exception_nobody_caught_is_a_crash():
     assert probe.uncaught(_out("a", trace, 1), _out("a", trace)) == ""
     assert probe.uncaught(_out("a", "TypeError: x\n    at f\n\nNode.js v22.1.0\n", 1), clean) == "the probe fails with TypeError: x"
     assert probe.uncaught(_out("a", "", -11), clean) == "the probe died with SIGSEGV"
+
+
+# --- edits the caller wrote ------------------------------------------------------------------------------------------
+
+EDITS = ["shop.py:return total::return -total", "shop.py:total - 10::total - 11", "shop.py:nothing to pay::no"]
+
+
+def test_every_edit_the_caller_wrote_says_what_it_changes_caught_or_not(shop, capsys):
+    got = _run(capsys, at=None, replaces=EDITS)
+    by = {r["new"]: r for r in _rows(got)}
+    killed, lived, same = by["return -total"], by["total - 11"], by["no"]
+    assert [r["outcome"] for r in (killed, lived, same)] == ["killed", "survived", "survived"]
+    assert [r["probe"]["verdict"] for r in (killed, lived, same)] == ["proven", "proven", "same"]
+    assert got["probe"]["survivors"] == 2 and got["probe"]["edits"] == {"proven": 1}
+    command.run(None, PYTEST, replaces=EDITS, jobs=2, probing=probe.Probe(RUN))
+    out = capsys.readouterr().out
+    line = next(x for x in out.splitlines() if " killed " in x and "return -total" in x)
+    assert "test_shop.py::" in line and line.endswith(killed["probe"]["why"]) and "→" in killed["probe"]["why"]
+    assert "It also ran on the 1 edit of yours that is no survivor: 1 proven to change the output." in out
+
+
+def test_edits_that_are_all_caught_are_shown_too_and_a_limit_takes_survivors_first(shop, capsys):
+    got = _run(capsys, at=None, replaces=EDITS[:1])
+    assert got["probe"]["survivors"] == 0 and got["probe"]["edits"] == {"proven": 1} and "self_check" not in got["probe"]
+    said = "\n".join(probe.lines(got))
+    assert "there is no survivor to probe." in said and "It also ran on the 1 edit of yours" in said
+    got = _run(capsys, at=None, replaces=EDITS[:2], most=1)
+    assert got["probe"]["counts"] == {"proven": 1} and got["probe"]["edits"] == {"not-probed": 1}
+
+
+def test_srclys_own_caught_mutants_are_not_listed_with_the_edits(shop, capsys):
+    got = _run(capsys)
+    assert "edits" not in got["probe"] and not any("probe" in r for r in _rows(got) if r["outcome"] == "killed")
+
+
+def test_an_edit_that_makes_a_test_skip_shows_its_change_and_one_that_does_not_parse_does_not_run(shop, capsys):
+    (shop / "test_shop.py").write_text("import pytest\n" + TESTS.replace(
+        "    assert price(200, True) > 0", "    if price(200, True) != 190:\n        pytest.skip('no such price')"))
+    edits = ["shop.py:total - 10::total - 11", "shop.py:return total::return ((total"]
+    got = _run(capsys, at=None, replaces=edits)
+    by = {r["new"]: r for r in _rows(got)}
+    skips, broken = by["total - 11"], by["return ((total"]
+    assert skips["outcome"] == broken["outcome"] == "not-a-kill" and skips["probe"]["verdict"] == "proven" and "probe" not in broken
+    command.run(None, PYTEST, replaces=edits, jobs=2, probing=probe.Probe(RUN))
+    out = capsys.readouterr().out.split("Your other edits")[1]
+    assert skips["probe"]["why"] in out and "did not run to the end" in out.split("\n")[1]

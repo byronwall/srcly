@@ -242,6 +242,30 @@ uvx srcly mutate --patch mistake.diff -- uv run pytest -q
 
 `--replace` takes `<file>:<old>::<new>`, and the old text must occur once in the file. `--patch` takes a unified diff of one file. Repeat either flag for more mutants. All of them must be in one file.
 
+### See what each edit changes
+
+Give a [probe](#1-run-the-file-with-a-probe) with the edits, and the report shows what each one does to a real call, before and after, whether a test catches it or not. One `python -c` is enough:
+
+```bash
+uvx srcly mutate \
+  --replace 'loans.py:days * 50::days * 60' \
+  --replace 'loans.py:loans < 5::loans < 9' \
+  --replace 'loans.py:days <= 3::days <= 2' \
+  --replace 'loans.py:days <= 0::days < -1' \
+  --probe "uv run python -c 'from loans import *; print(late_fee(3, True), late_fee(10, False)); print(can_renew(5, False, 0))'" \
+  -- uv run pytest -q
+```
+
+```text
+Killed (the tests that failed):
+loans.py:7 killed … "days * 50" → "days * 60" [me01e7217bda]: test_loans.py::test_late_fee; output line 1: "0 500" → "0 600"
+loans.py:14 killed … "loans < 5" → "loans < 9" [m8b29a3eccf2]: test_loans.py::test_a_reader_with_five_books_cannot_renew; output line 2: "False" → "True"
+loans.py:5 killed … "days <= 3" → "days <= 2" [m4204b35d6b8]: test_loans.py::test_a_member_has_three_free_days; output line 1: "0 500" → "150 500"
+loans.py:3 killed … "days <= 0" → "days < -1" [mb856cf8348a]: test_loans.py::test_nobody_pays_for_a_book_that_is_not_late; the probe prints the same
+```
+
+An edit that survives has the same before and after in the list of survivors. The line shown is the first that differs, so print one case on each line.
+
 ## Test runners
 
 | Runner | Speed |
