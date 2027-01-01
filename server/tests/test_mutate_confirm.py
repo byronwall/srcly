@@ -453,6 +453,13 @@ def test_a_short_run_goes_one_at_a_time_and_tries_nothing_beside_it(library, cap
     assert unchanged == [2, 2]  # the baseline, and the check that the control's kill stands
 
 
+def test_the_controls_run_side_by_side_when_the_mutants_after_them_will(library, capsys, monkeypatch):
+    asked = []
+    monkeypatch.setattr(command, "_worth_copies", lambda n, *a: asked.append(n))
+    res = _run(capsys, ALL[:2], cold=True, jobs=3, limit=1)
+    assert asked[0] == 2 * 2 == sum(len(f["rows"]) for f in res["functions"])  # a control and a mutant in each function
+
+
 def test_copies_are_made_when_they_pay():
     assert command._worth_copies(200, 8, 0.5, 1.5) and command._worth_copies(12, 4, 20, 2)
     assert not command._worth_copies(5, 8, 0.3, 1.5) and not command._worth_copies(200, 1, 0.5, 0.1)

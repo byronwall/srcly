@@ -2414,7 +2414,9 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
         """Whether cold runs with no warm runner go one after the other: they collide, or copies cost more than they save."""
         if not isinstance(runner, runners.Cold) or wide[0] > 1:
             return False
-        return wide[0] == 0 or not _worth_copies(life.progress.total - life.progress.done, jobs, result["baseline_s"], box.another_s)
+        # The controls come first: the copies made for them serve the mutants after them too.
+        left = sum(len(t.ms) for t in targets) - life.progress.done
+        return wide[0] == 0 or not _worth_copies(left, jobs, result["baseline_s"], box.another_s)
 
     def all_cold(part: list[tuple]) -> list[dict]:
         """
