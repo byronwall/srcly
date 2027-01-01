@@ -55,10 +55,14 @@ def newest() -> list[Path]:
 class Progress:
     """One run's finished rows and its time budget. ``asked`` is None for a run that keeps no record (``--replay``)."""
 
-    def __init__(self, asked: dict | None, budget: float | None = None, started: float | None = None, old=None, hold=None):
+    def __init__(self, asked: dict | None, budget: float | None = None, started: float | None = None, old=None, hold=None,
+                 put_off: bool = False):
         self.asked, self.budget = asked, budget
         self.hold = hold or holdout.Holdout()
         self.old = old  # the record a resumed run carries on (resume.Old)
+        self.put_off = put_off  # --no-confirm: the mutants' cold runs are left out (confirm.py)
+        if old is not None:
+            old.put_off = put_off
         self.started = started or time.time()
         self.id = old.folder.name if old else (
             time.strftime("r%Y%m%d-%H%M%S-", time.localtime(self.started)) + secrets.token_hex(2))

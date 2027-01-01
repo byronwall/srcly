@@ -37,7 +37,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Iterator
 
-from app.services.mutate import caller, callers, copies, holdout, lifecycle, progress, reaper, resume
+from app.services.mutate import caller, callers, confirm, copies, holdout, lifecycle, progress, reaper, resume
 from app.services.mutate import mutants as gen
 from app.services.mutate import runners
 from app.services.mutate import whole as whole_files
@@ -48,7 +48,7 @@ STALL = 120.0  # seconds one test may run with nothing changed, without --timeou
 BASELINE_LIMIT = 600.0  # seconds for the unmutated run
 MIN_LIMIT = 5.0
 NA_EXIT = 3
-SCHEMA = 1  # the receipt's version: a new field keeps it, a changed or removed one raises it
+SCHEMA = 2  # the receipt's version: a new field keeps it, a changed or removed one raises it
 
 
 @dataclass
@@ -495,7 +495,7 @@ def run(at: str | list[str] | None, cmd: list[str], *, tests: list[str] | None =
         receipt: str | None = None, jobs: int | None = None, changed: bool = False, base: str | None = None,
         max_functions: int | None = None, undo: str | bool | None = None, budget: float | None = None,
         whole_function: bool = False, carry_on: str | None = None, within: list[str] | None = None,
-        hold_out: float | None = None, held_out: str | None = None) -> int:
+        hold_out: float | None = None, held_out: str | None = None, no_confirm: bool = False) -> int:
     """
     One run: ``--at``'s own mutants, the caller-written ``--patch`` and ``--replace`` mutants, or both, on one file;
     or ``--replay`` one recorded mutant; or one session for several functions: every function a diff changed
@@ -505,6 +505,7 @@ def run(at: str | list[str] | None, cmd: list[str], *, tests: list[str] | None =
     puts the edits of a change back instead (``undo.py``): True for the uncommitted change or ``base``'s, else a commit.
     ``carry_on`` is a recorded run to go on with (``--resume``): what to mutate, the command and the tests are its own.
     ``hold_out`` sets a percent of the mutants aside, and ``held_out`` runs the ones a recorded run set aside (``holdout.py``).
+    ``no_confirm`` leaves the cold runs of the mutants out (``confirm.py``).
     """
     here = Path.cwd().resolve()
     asked = {"at": at, "cmd": cmd, "tests": tests, "cold": cold, "timeout": timeout, "limit": limit, "patches": patches,
@@ -536,17 +537,21 @@ def run(at: str | list[str] | None, cmd: list[str], *, tests: list[str] | None =
                 os.chdir(here)
                 if held_out:
                     asked, old = {**asked, "hold_out": None, "held": old.asked["held"]}, None  # a run of its own
+            if no_confirm and (undo or replay or asked["cold"]):
+                raise SystemExit("srcly mutate: --no-confirm leaves out the cold runs after a run in memory; give no --cold, --undo or "
+                                 "--replay with it")
             hold = holdout.Holdout(asked["hold_out"], asked["held"])
             if hold.percent is not None and (undo or replay):
                 raise SystemExit("srcly mutate: --hold-out sets srcly's own mutants aside; give no --undo or --replay with it")
             wrote = [*(old.asked.get("receipts", []) if old else []), *([receipt] if receipt else [])]
             done = life.progress = progress.Progress(None if replay else {"cwd": str(here), "asked": asked, "receipts": wrote},
-                                                     None if undo else budget, life.started, old, hold)
+                                                     None if undo else budget, life.started, old, hold, no_confirm)
             try:
                 code = _start(life, result, here, fmt=fmt, list_only=list_only, replay=replay, jobs=jobs, undo=undo,
                               budget=budget, **{k: v for k, v in asked.items() if k not in ("hold_out", "held")})
             finally:
                 done.end(result)
+                confirm.end(result)
             life.to("report")
             if done.stopped is not None:
                 raise done.stopped
@@ -1402,7 +1407,7 @@ def _run_many(result: dict, ats: list[str], changed: bool, base: str | None, max
 
 
 # Why the functions of a whole-diff run have no result. None of these says that the tests do not run the function.
-OUTCOMES = ("killed", "survived", "timeout", "crashed", "not-a-kill", "not-run")
+OUTCOMES = ("killed", "survived", "timeout", "crashed", "not-a-kill", "not-run", *confirm.PUT_OFF)
 NA_TEXT = {
     "control-survived": "{n}: the tests pass with a throw at its first line, so none fails when it throws; pass --tests with one that does",
     "control-timeout": "{n}: the control timed out, so srcly cannot tell whether the tests reach it",
@@ -1584,6 +1589,8 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
     # a mutant): its receipt is the session's plus a function's, and a one-function run's rows would land in the session.
     owner = {id(m): t for t in targets for m in [*t.ms, *(c for c in t.controls.values() if c is not None)]}
     result["notes"] = notes
+    if life.progress.put_off:
+        result["no_confirm"] = True
     clock = Clock(copy)
     kind = runners.kind_of(cmd)
     flags = runners.vitest_flags(cmd) if kind == "vitest" else []
@@ -1833,6 +1840,11 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
             return r | {"outcome": "not-a-kill", "why": broken, "failed": []}
         if disk_full(r):
             return r
+        put_off = life.progress.put_off and m.kind != "control"
+        if put_off and isinstance(runner, runners.Cold):
+            r["went_cold"] = "this run has no warm runner (its notes say why)"
+            confirm.put_off(r)
+            return r
         warm_vt = isinstance(runner, runners.WarmVitest)
         if warm_vt and (why := vt_cold.get((id(t), r["function"]))):
             r.update(outcome="", why="", secs=0.0, failed=[], went_cold=why)
@@ -1857,6 +1869,10 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
                 notes.append(f"{runner.name} stopped at {where(t, r)} ({' '.join(str(e).split())}); finished cold")
                 use(runners.Cold(ccwd, cmd, run_tests, scratch, env))
                 result["runner"] += " then cold"
+                if put_off:
+                    r["went_cold"] = "the warm worker stopped while it ran"
+                    confirm.put_off(r)
+                    return r
                 limit = max(limit, cold_limit[0] or 0)
                 outcome, why, _, secs = timed(limit)
         finally:
@@ -1902,6 +1918,26 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
                 vt_later.append((r, data, t))  # a warm survivor, timeout or non-kill is a lead: confirm it cold
         return r  # a worker that died during this mutant left a cold verdict; flush sends its earlier kills cold
 
+    def settle(later: list[tuple[dict, bytes, _Target]], run_tests: list[str]) -> None:
+        """The cold runs of what the warm runner left open; with ``--no-confirm`` the controls' only."""
+        if life.progress.put_off:
+            for r, _, _ in later:
+                if r["kind"] != "control":
+                    confirm.put_off(r)
+            later = [x for x in later if x[0]["kind"] == "control"]
+        if not later:
+            return
+        tt = time.perf_counter()
+        cold_runs(later, run_tests)
+        result["confirm_s"] = round(result.get("confirm_s", 0.0) + time.perf_counter() - tt, 2)
+        for r, _, t in later:
+            if r.get("warm") in ("survived", "crashed") and r["outcome"] != r["warm"]:
+                notes.append(f"{where(t, r)} {r['kind']}: warm {r['warm']}, cold {r['outcome']} "
+                             f"({_one_line(r['why'], 80)}); the cold verdict stands")
+        refused = collections.Counter(r["went_cold"] for r, _, _ in later if r.get("went_cold"))
+        for why, n in refused.items():
+            progress.ran_cold(notes, why, n)
+
     def flush(limit: float, run_tests: list[str]) -> None:
         """
         Back the warm Vitest kills with an unmutated warm run in the same worker process, then run every warm non-kill
@@ -1916,7 +1952,7 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
             epoch = runner.epoch if warm_vt else None
             if why:
                 notes.append(f"the warm worker's unmutated run after the mutants did not match the baseline ({why}): "
-                             f"its {_n(len(vt_kills), 'kill')} ran cold")
+                             f"its {_n(len(vt_kills), 'kill')} {'need a cold run' if life.progress.put_off else 'ran cold'}")
             for r, data, t, e in vt_kills:
                 if r.get("runner") != "warm":
                     continue
@@ -1928,17 +1964,7 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
                     continue
                 r.update(outcome="", runner=None, failed=[], warm="killed", went_cold=went)
                 vt_later.append((r, data, t))
-        tt = time.perf_counter()
-        cold_runs(vt_later, run_tests)
-        if vt_later:
-            result["confirm_s"] = round(result.get("confirm_s", 0.0) + time.perf_counter() - tt, 2)
-        for r, _, t in vt_later:
-            if r.get("warm") in ("survived", "crashed") and r["outcome"] != r["warm"]:
-                notes.append(f"{where(t, r)} {r['kind']}: warm {r['warm']}, cold {r['outcome']} "
-                             f"({_one_line(r['why'], 80)}); the cold verdict stands")
-        refused = collections.Counter(r["went_cold"] for r, _, _ in vt_later if r.get("went_cold"))
-        for why, n in refused.items():
-            progress.ran_cold(notes, why, n)
+        settle(vt_later, run_tests)
         vt_kills.clear()
         vt_later.clear()
 
@@ -2294,17 +2320,7 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
                 proven.add(fkey)
             elif r.get("kind") == "control" and r.get("went_cold"):
                 unproven[fkey] = r["went_cold"]
-        tt = time.perf_counter()
-        cold_runs(later, run_tests)
-        if later:
-            result["confirm_s"] = round(result.get("confirm_s", 0.0) + time.perf_counter() - tt, 2)
-        for r, _, t in later:
-            if r.get("warm") in ("survived", "crashed") and r["outcome"] != r["warm"]:
-                notes.append(f"{where(t, r)} {r['kind']}: warm {r['warm']}, cold {r['outcome']} "
-                             f"({_one_line(r['why'], 80)}); the cold verdict stands")
-        refused = collections.Counter(r["went_cold"] for r, _, _ in later if r.get("went_cold"))
-        for why, n in refused.items():
-            progress.ran_cold(notes, why, n)
+        settle(later, run_tests)
         for r in rows:
             r.setdefault("secs", 0.0)
         return rows
@@ -2327,7 +2343,7 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
         _judge(rows, covering, bool(merge_base))
         if _broken(result):
             for r in rows:
-                if r["kind"] != "control" and r["outcome"] == "survived":
+                if r["kind"] != "control" and r["outcome"] in ("survived", confirm.UNCONFIRMED):
                     r["finished"] = False  # it never met the tests that are left out of every run
         _rank(rows, t.by_id)
 
@@ -2641,7 +2657,11 @@ def _rank(rows: list[dict], by_id: dict) -> None:
     each, in a statement the change touches (``on_change``), then a mutant the caller wrote (a defense the change claims), then
     one in a guard that returns or raises; ties keep the plan's order.
     """
-    surv = [r for r in rows if r["kind"] != "control" and r["outcome"] == "survived"]
+    for outcome in ("survived", confirm.UNCONFIRMED):  # each in an order of its own
+        _rank_some([r for r in rows if r["kind"] != "control" and r["outcome"] == outcome], by_id)
+
+
+def _rank_some(surv: list[dict], by_id: dict) -> None:
     keys = []
     for i, r in enumerate(surv):
         m = by_id.get(r["id"])
@@ -2675,6 +2695,8 @@ def _finish(result: dict, fmt: str, na: str | None = None) -> int:
         result["na"] = na
     rows = [r for r in result.get("rows", []) if r["kind"] != "control"]
     result["counts"] = {o: sum(1 for r in rows if r["outcome"] == o) for o in OUTCOMES}
+    if lost := len(rows) - sum(result["counts"].values()):
+        raise RuntimeError(f"{_n(lost, 'mutant')} with an outcome that no count has: {sorted({r['outcome'] for r in rows} - set(OUTCOMES))}")
     if rows and not na:
         result["leads"] = sum(1 for r in rows if r["outcome"] == "survived" and r.get("lead", True))
         result["weak_kills"] = sum(1 for r in rows if r.get("strength") == "weak")
@@ -2682,7 +2704,8 @@ def _finish(result: dict, fmt: str, na: str | None = None) -> int:
         for r in rows:
             for t in r.get("tags") or []:
                 c = tags.setdefault(t, {"killed": 0, "survived": 0, "other": 0})
-                c[r["outcome"] if r["outcome"] in ("killed", "survived") else "other"] += 1
+                k = r["outcome"] if r["outcome"] in ("killed", "survived") else "no_verdict" if r["outcome"] in confirm.PUT_OFF else "other"
+                c[k] = c.get(k, 0) + 1
         if tags:
             result["tag_counts"] = tags
     return NA_EXIT if na else 0
@@ -2818,7 +2841,8 @@ def _format(res: dict) -> str:
                    + (f"; timeout {res['timeout_s']:.0f} s per mutant" if "timeout_s" in res else ""))
     if "jobs" in res and "cold_baseline_s" in res:
         out.append(f"Warm session: {res['jobs']} at once, {res['selection']} per mutant, stops at the first failure; "
-                   f"mutants {res.get('mutants_s', 0)} s in memory, cold runs {res.get('confirm_s', 0)} s "
+                   f"mutants {res.get('mutants_s', 0)} s in memory, "
+                   f"{'no cold run of a mutant (--no-confirm)' if res.get('no_confirm') else f'cold runs {res.get("confirm_s", 0)} s'} "
                    f"(cold baseline {res['cold_baseline_s']} s, timeout {res['cold_timeout_s']:.0f} s)")
     if "evidence_s" in res:
         out.append(f"Kill evidence: {res['evidence_s']} s more for weak or unclaimed kills (fresh runs past the first "
@@ -2862,12 +2886,15 @@ def _outcomes(fns: list[dict], res: dict) -> list[str]:
     line. The receipt holds every row.
     """
     c, broken = res["counts"], _broken(res)
-    out = [*resume.line(res), *holdout.lines(res),
-           f"{_n(sum(c.values()), 'mutant')}: {c['killed']} killed, {c['survived']} survived"
-           + (" (not finished)" if c["survived"] and broken else "") + f", {c['timeout']} timed out, "
-           + (f"{c['crashed']} crashed, " if c.get("crashed") else "") + f"{c['not-a-kill']} not a kill"
-           + (f", {c['not-run']} not run." if c.get("not-run") else "."), *progress.lines(res, fns)]
     rows = [(f, r) for f in fns for r in f.get("rows", []) if r["kind"] != "control"]
+    none = "confirmation" in res and all(r.get("coverage") == "none" for _, r in rows if r["outcome"] == "survived")
+    marks = ["no test reaches them"] * none + ["not finished"] * bool(broken)
+    marked = f" ({'; '.join(marks)})" if c["survived"] and marks else ""
+    out = [*resume.line(res), *holdout.lines(res),
+           f"{_n(sum(c.values()), 'mutant')}: {c['killed']} killed, {c['survived']} survived{marked}, {c['timeout']} timed out, "
+           + (f"{c['crashed']} crashed, " if c.get("crashed") else "") + f"{c['not-a-kill']} not a kill"
+           + (f", {c['not-run']} not run" if c.get("not-run") else "") + confirm.count(c) + ".",
+           *confirm.lines(res), *progress.lines(res, fns)]
     asked = [(f, r) for f, r in rows if r["outcome"] == "killed" and (r["source"] != "srcly" or res.get("replay"))]
     if asked:
         out += ["", "Killed (the tests that failed):"]
@@ -2880,34 +2907,20 @@ def _outcomes(fns: list[dict], res: dict) -> list[str]:
             elif r.get("claimed"):
                 why += " (claimed: a test the change touched checked it)"
             out.append(_lead(f["file"], r) + why)
-    groups: dict[tuple, list[dict]] = {}
-    for i, (f, r) in sorted(enumerate((f, r) for f, r in rows if r["outcome"] == "survived"),
-                            key=lambda x: (not x[1][1].get("lead", True), x[1][1].get("rank", 0), x[0])):
-        groups.setdefault((f["file"], r.get("statement") or r["line"]), []).append(r)
-    if groups:
-        low = c["survived"] - res.get("leads", c["survived"])
-        out += ["", f"Survivors in {_n(len(groups), 'statement')}: leads, not bugs. A survivor can be equivalent (no caller "
-                    "tells it apart) or move only an exact threshold."
-                    + (f" {low} low signal (a log, a message, a fallback), listed last." if low else "")]
-        if broken:
-            out.append(f"Not finished: no survivor met {_some(broken, 3)}, left out because {'it fails' if len(broken) == 1 else 'they fail'} "
-                       f"with nothing changed. Repair {'it' if len(broken) == 1 else 'them'} and run again before you write a test.")
-    for i, ((file, line), hits) in enumerate(groups.items()):
-        fn = hits[0].get("function")
-        where = f"{file}:{line}" + (f" in {re.sub(r'@[0-9]+$', '', fn)}" if fn else "")
-        if i == FULL:
-            out.append(f"{_n(len(groups) - FULL, 'more statement')}, one line each (--format json or --receipt has every mutant):")
-        if i >= FULL:
-            out.append(f"{where}: {_n(len(hits), 'survivor')}, first {hits[0]['kind']} [{hits[0]['id']}]")
-            continue
-        out.append(where)
-        for r in hits:
-            marks = [f"line {r['line']}"] if r["line"] != line else []
-            if r.get("coverage") == "none":
-                marks.append("no test runs it")
-            if r.get("tags"):
-                marks.append(f"low signal: {', '.join(r['tags'])}")
-            out.append(f"  {_edit(r)}" + (f" ({'; '.join(marks)})" if marks else ""))
+    low = {"survived": c["survived"] - res.get("leads", c["survived"]),
+           confirm.UNCONFIRMED: c[confirm.UNCONFIRMED] - res.get("confirmation", {}).get("unconfirmed_leads", 0)}
+    for outcome, noun, title in (
+        ("survived", "survivor", "Survivors in {n}: leads, not bugs. A survivor can be equivalent (no caller tells it apart) or move "
+                                 "only an exact threshold."),
+        (confirm.UNCONFIRMED, "unconfirmed mutant", confirm.TITLE),
+    ):
+        if lines := _by_statement([(f, r) for f, r in rows if r["outcome"] == outcome], noun):
+            out += ["", title.format(n=_n(lines.pop(0), "statement"))
+                    + (f" {low[outcome]} low signal (a log, a message, a fallback), listed last." if low[outcome] else "")]
+            if broken:
+                out.append(f"Not finished: no {noun} met {_some(broken, 3)}, left out because {'it fails' if len(broken) == 1 else 'they fail'} "
+                           f"with nothing changed. Repair {'it' if len(broken) == 1 else 'them'} and run again before you write a test.")
+            out += lines
     crashes: dict[tuple, list[tuple]] = {}
     for f, r in rows:
         if r["outcome"] == "crashed":
@@ -2927,6 +2940,7 @@ def _outcomes(fns: list[dict], res: dict) -> list[str]:
         ("not a kill", [(f, r) for f, r in rows if r["outcome"] == "not-a-kill"], lambda r: _one_line(r["why"], 100)),
         ("not run", [(f, r) for f, r in rows if r["outcome"] == "not-run" and r["why"] != (res.get("unfinished") or {}).get("why")],
          lambda r: _one_line(r["why"], 140)),
+        ("in need of a cold run", [(f, r) for f, r in rows if r["outcome"] == confirm.NEEDS_COLD], lambda r: _one_line(r["why"], 140)),
     ):
         by: dict[str, list[str]] = {}
         for f, r in hits:
@@ -2937,6 +2951,31 @@ def _outcomes(fns: list[dict], res: dict) -> list[str]:
                                         "at every test that runs the line (evidence_left in the receipt)",
                     "timed out": "detected, listed apart"}.get(title, reason)
             out += ["", f"{len(at)} {title.replace('kill', 'kills') if title.startswith('weak') and len(at) != 1 else title}, {said}: {_some(at, FULL)}"]
+    return out
+
+
+def _by_statement(rows: list[tuple[dict, dict]], noun: str) -> list:
+    """(function, row) pairs grouped by statement, leads first: how many statements, then the report's lines."""
+    groups: dict[tuple, list[dict]] = {}
+    for _, (f, r) in sorted(enumerate(rows), key=lambda x: (not x[1][1].get("lead", True), x[1][1].get("rank", 0), x[0])):
+        groups.setdefault((f["file"], r.get("statement") or r["line"]), []).append(r)
+    out: list = [len(groups)] if groups else []
+    for i, ((file, line), hits) in enumerate(groups.items()):
+        fn = hits[0].get("function")
+        where = f"{file}:{line}" + (f" in {re.sub(r'@[0-9]+$', '', fn)}" if fn else "")
+        if i == FULL:
+            out.append(f"{_n(len(groups) - FULL, 'more statement')}, one line each (--format json or --receipt has every mutant):")
+        if i >= FULL:
+            out.append(f"{where}: {_n(len(hits), noun)}, first {hits[0]['kind']} [{hits[0]['id']}]")
+            continue
+        out.append(where)
+        for r in hits:
+            marks = [f"line {r['line']}"] if r["line"] != line else []
+            if r.get("coverage") == "none":
+                marks.append("no test runs it")
+            if r.get("tags"):
+                marks.append(f"low signal: {', '.join(r['tags'])}")
+            out.append(f"  {_edit(r)}" + (f" ({'; '.join(marks)})" if marks else ""))
     return out
 
 

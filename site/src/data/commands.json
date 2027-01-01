@@ -1062,6 +1062,13 @@
     "takes_value": false
    },
    {
+    "name": "--no-confirm",
+    "help": "Leave out the cold runs, which give the verdict on each mutant that no test killed in memory: much faster when the tests are slow or the mutants many. Those mutants are listed as unconfirmed, or as in need of a cold run, and never as survived.",
+    "positional": false,
+    "required": false,
+    "takes_value": false
+   },
+   {
     "name": "--jobs",
     "help": "Mutants run at once by the warm pytest session, and cold runs at once (each in its own copy). Default: half the cores, at most 8.",
     "positional": false,

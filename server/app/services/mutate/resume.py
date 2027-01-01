@@ -16,7 +16,7 @@ import os
 import re
 from pathlib import Path
 
-from app.services.mutate import inputs
+from app.services.mutate import confirm, inputs
 
 EXTRA = ("file", "symbol", "session")  # a stored row's fields that a receipt's row does not have
 
@@ -29,6 +29,7 @@ class Old:
         self.receipts: set[str] = set()  # files in the checkout that srcly wrote itself (--receipt)
         self.counts: dict = {"reused": 0, "again": 0, "new": 0, "changed": []}
         self._changed: dict[int, list[str]] = {}
+        self.put_off = False  # this run leaves its cold runs out too, so a row without one is as good as it gets
 
     def _since(self, session: int, now: dict) -> list[str]:
         if session not in self._changed:
@@ -45,6 +46,9 @@ class Old:
         if why := self._since(row["session"], now):
             self.counts["again"] += 1
             self.counts["changed"] = list(dict.fromkeys([*self.counts["changed"], *why]))
+            return None
+        if row["outcome"] in confirm.PUT_OFF and not self.put_off:
+            self.counts["unconfirmed"] = self.counts.get("unconfirmed", 0) + 1
             return None
         self.counts["reused"] += 1
         plan = {k: v for k, v in fresh.items() if k not in ("outcome", "why", "secs", "failed")}
@@ -101,9 +105,9 @@ def line(res: dict) -> list[str]:
     r = res.get("resumed")
     if not r:
         return []
-    if not (r["reused"] or r["again"] or r["new"]):
+    if not (r["reused"] or r["again"] or r["new"] or r.get("unconfirmed")):
         return [f"Resumed {r['run']}: srcly did not get to the recorded results. They are still there."]
-    new = f"{r['new']} had not run."
+    new = f"{r['new']} had not run." + (f" {r['unconfirmed']} had no cold run (--no-confirm) and ran again." if r.get("unconfirmed") else "")
     if not r["again"]:
         return [f"Resumed {r['run']}: {r['reused']} result{'' if r['reused'] == 1 else 's'} reused; {new}"]
     why = r["changed"]

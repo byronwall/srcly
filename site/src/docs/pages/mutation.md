@@ -101,6 +101,8 @@ uvx srcly mutate --resume
 
 Ctrl+C prints the report for what finished. `--resume` goes on with the newest run: it keeps the finished results and runs the rest. If the code, the tests, a package or an environment variable changed since then, every mutant runs again and the report names the change.
 
+Most of a long run goes to confirming: each mutant that no test killed in memory runs once more in a new test process. `--no-confirm` leaves that out. Those mutants are listed as **unconfirmed**, or as in need of a cold run, and not as survivors. Use it to see where the gaps are, and confirm before you write a test.
+
 ## Close a survivor
 
 Each survivor has an ID in brackets. Write a test, then run that mutant again:
