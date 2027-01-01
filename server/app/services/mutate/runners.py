@@ -689,6 +689,7 @@ def vitest_failed(report: dict | None, cwd: Path) -> list[str]:
     return out
 
 
+STALL = 5.0  # the least time, in seconds, that a mutant may spend in one test of the warm session
 ROUNDS = 10  # unmutated runs srcly makes to find the tests to leave out
 PYTEST_WHY = re.compile(r"^(?:FAILED|ERROR) (.+?) - (.*)$", re.M)
 PYTEST_FAILED = re.compile(r"^(?:FAILED|ERROR) (.+?)(?: - .*)?$", re.M)
@@ -1264,6 +1265,7 @@ class WarmSession:
         self.covmaps: dict[str, dict[int, set[str]]] | None = None  # per target file (real path)
         self.coverage_why = "no baseline yet"
         self.secs: dict[str, float] = {}
+        self.longest_setup = 0.0  # in the baseline, of any test: a fixture that several tests share is in the first one's
         self.all: list[str] = []
         self.order: dict[str, int] = {}
         self.cold, self.cold_baseline, self.cold_secs = cold, None, None
@@ -1392,6 +1394,7 @@ class WarmSession:
             return "not-a-kill", "no test ran", 0
         self.ran = [Path(f) for f in answer.get("files", [])]
         self.secs = {t: s for t, s in answer.get("secs_by_test", {}).items() if t not in self.left_out}
+        self.longest_setup = answer.get("longest_setup", 0.0)
         if len(self.cold_only) > len(self.secs):
             return "not-a-kill", (f"{len(self.cold_only)} tests fail or hang when forked and pass cold, such as "
                                   f"{min(self.cold_only)}"), passed
@@ -1435,13 +1438,23 @@ class WarmSession:
             return None
         return sorted(hit, key=lambda t: self.order.get(t, 0))
 
-    def mutants(self, jobs: list[tuple], timeout: float, stop: bool = True) -> list[dict]:
+    def stall(self, tests: list[str] | None) -> float:
+        """
+        How long a mutant may stay in one of ``tests`` (every test when None) before srcly takes it for a hang and lets
+        a cold run decide: ten times the slowest of them in the baseline, with the longest setup of any test, since a
+        mutant's first test can have to build a fixture that another one built in the baseline.
+        """
+        slowest = max((self.secs.get(t, 0.0) for t in (self.all if tests is None else tests)), default=0.0)
+        return max(STALL, 10 * (slowest + self.longest_setup))
+
+    def mutants(self, jobs: list[tuple], timeout: float, stop: bool = True, stall: bool = False) -> list[dict]:
         """
         One answer per (mutated source, tests) or (mutated source, tests, file): failed/why/passed/ran/tests_run and the
         first failure's evidence, or refused, timeout or error. ``file`` is the target the source replaces (the first when left out).
-        Each child stops at its first failing test unless ``stop`` is false.
+        Each child stops at its first failing test unless ``stop`` is false, and with ``stall`` when one test hangs.
         """
         return self._ask_all([{"op": "mutant", "src": j[0], "tests": self._listed(j[1]), "stop": stop, "timeout": timeout, "floor": floor,
+                               **({"stall": self.stall(j[1])} if stall else {}),
                                **({"file": str(j[2])} if len(j) > 2 and j[2] is not None else {})}
                               for j in jobs], timeout + 60)
 

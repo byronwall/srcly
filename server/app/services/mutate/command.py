@@ -2155,7 +2155,7 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
             jobs_.append((r, data, text, tests, t))
         kills: list[tuple] = []
         tt = time.perf_counter()
-        answers = (runner.mutants([(text, tests, copy / t.rel_top) for _, _, text, tests, t in jobs_], limit)
+        answers = (runner.mutants([(text, tests, copy / t.rel_top) for _, _, text, tests, t in jobs_], limit, stall=timeout is None)
                    if jobs_ else [])
         result["mutants_s"] = round(result.get("mutants_s", 0.0) + time.perf_counter() - tt, 2)
         for (r, data, text, tests, t), a in zip(jobs_, answers):
@@ -2178,7 +2178,9 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
                 r["went_cold"] = f"the warm child failed: {_one_line(a['error'], 160)}"
                 later.append((r, data, t))
             elif a.get("timeout"):
-                r.update(warm="timeout", secs=round(limit, 3))
+                r.update(warm="timeout", secs=a.get("secs", round(limit, 3)))
+                if a.get("test"):
+                    r["hung"] = a["test"]
                 later.append((r, data, t))  # a hang after fork is not a kill until a cold run agrees
             elif a.get("failed"):
                 r.update(outcome="killed", why=runners._short(a.get("why") or a["failed"][0], 200), failed=a["failed"],
