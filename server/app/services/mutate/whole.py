@@ -14,6 +14,7 @@ import subprocess
 from pathlib import Path
 
 from app.services.mutate import mutants as gen
+from app.services.mutate.git_program import git
 
 
 def files(given: list[str], cwd: Path, top: Path) -> list[Path]:
@@ -28,7 +29,7 @@ def files(given: list[str], cwd: Path, top: Path) -> list[Path]:
         if path.is_file():
             out.append(path)
             continue
-        listed = subprocess.run(["git", "--literal-pathspecs", "ls-files", "-z", "-co", "--exclude-standard", "--", str(path)], cwd=top,
+        listed = subprocess.run([git(), "--literal-pathspecs", "ls-files", "-z", "-co", "--exclude-standard", "--", str(path)], cwd=top,
                                 capture_output=True, text=True, check=True).stdout
         out += sorted(top / f for f in listed.split("\0") if f and (top / f).is_file())
     return list(dict.fromkeys(out))

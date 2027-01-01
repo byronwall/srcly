@@ -41,6 +41,7 @@ from app.services.mutate import caller, callers, copies, holdout, lifecycle, pro
 from app.services.mutate import mutants as gen
 from app.services.mutate import runners
 from app.services.mutate import whole as whole_files
+from app.services.mutate.git_program import git
 
 LINKED = {"node_modules", ".venv", "venv"}
 STALL = 120.0  # seconds one test may run with nothing changed, without --timeout
@@ -68,7 +69,7 @@ class Row:
 
 
 def _git(cwd: Path, *args: str) -> str:
-    return subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, check=True).stdout
+    return subprocess.run([git(), *args], cwd=cwd, capture_output=True, text=True, check=True).stdout
 
 
 def git_top(cwd: Path) -> Path:
@@ -344,7 +345,7 @@ class Integrity:
 
     def read_status(self) -> dict[str, str]:
         try:
-            out = subprocess.run(["git", "status", "--porcelain", "-z"], cwd=self.top, capture_output=True, text=True,
+            out = subprocess.run([git(), "status", "--porcelain", "-z"], cwd=self.top, capture_output=True, text=True,
                                  check=True).stdout
         except (subprocess.CalledProcessError, OSError):
             return {}
@@ -732,10 +733,10 @@ def _change(top: Path, merge_base: str, rel: str) -> Change:
             if parts[i][:1] == "R" and parts[i + 2] == rel:
                 paths = [parts[i + 1], rel]
             i += 3 if two else 2
-        out = subprocess.run(["git", "--literal-pathspecs", *diff, "-U0", "--no-color", "--text", merge_base, "--", *paths],
+        out = subprocess.run([git(), "--literal-pathspecs", *diff, "-U0", "--no-color", "--text", merge_base, "--", *paths],
                              cwd=top, capture_output=True, check=True).stdout.decode("utf-8", errors="replace")
         # Only a file with a deleted line had a text to delete it from.
-        before = subprocess.run(["git", "cat-file", "blob", f"{merge_base}:{paths[0]}"], cwd=top, capture_output=True,
+        before = subprocess.run([git(), "cat-file", "blob", f"{merge_base}:{paths[0]}"], cwd=top, capture_output=True,
                                 check=True).stdout if re.search(r"^@@ -\d+(,[1-9]\d*)? ", out, re.M) else b""
     except (subprocess.CalledProcessError, OSError) as e:
         raise SystemExit(f"srcly mutate: git could not say which lines of {rel} the change touches "
