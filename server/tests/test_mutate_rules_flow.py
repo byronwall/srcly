@@ -32,6 +32,10 @@ def test_a_raise_returns(tmp_path):
                 raise ValueError("below zero")
             if x == 1:
                 raise NotImplementedError
+            try:
+                x.close()
+            except OSError:
+                raise
 
             def inner():
                 raise KeyError(x)

@@ -69,7 +69,8 @@ def _clauses_of(fn):
 
 
 def raises(fn, add: Add) -> None:
-    """``raise X`` → ``return``: the caller gets None in place of an error."""
+    """``raise X`` → ``return``: the caller gets None in place of an error. Not a bare ``raise``: a test that gets that far
+    expects the error, and the handler's other mutants show when none does."""
     for n in _clauses_of(fn):
-        if n.type == "raise_statement" and "NotImplementedError" not in text(n):
+        if n.type == "raise_statement" and n.named_children and "NotImplementedError" not in text(n):
             _replace(add, "drop-raise", n, "return")

@@ -388,7 +388,7 @@ drop-clause asks whether each clause of a condition matters by itself. It leaves
 
 none-truthy asks whether a test passes a 0 or an empty value. srcly leaves it out where it can tell that the value is never 0 or empty: a regex match, a class of the project without `__len__` or `__bool__`, a value the function uses as an object.
 
-drop-raise asks whether a test expects the error. It leaves `raise NotImplementedError`.
+drop-raise asks whether a test expects the error. It leaves `raise NotImplementedError` and a bare `raise`.
 
 srcly writes no mutant whose only effect is on what a person or a log reads, because such a survivor is noise (Google's "arid" nodes, the replay benchmark's largest noise class):
 
