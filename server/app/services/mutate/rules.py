@@ -7,6 +7,11 @@ They run after the operators in ``mutants``, which keep the IDs and the order th
 from __future__ import annotations
 
 import ast
+import collections
+import datetime
+import decimal
+import fractions
+import functools
 from pathlib import Path
 from typing import Callable, Iterator
 
@@ -16,6 +21,14 @@ text = gen._text
 TABLES = frozenset({"dictionary", "list", "tuple", "set"})
 EMPTY = frozenset({"[]", "{}", "()", '""', "''", "set()", "dict()", "list()"})
 WRAPPERS = frozenset({"frozenset", "set", "dict", "list", "tuple", "MappingProxyType", "OrderedDict"})
+CAN_BE_EMPTY = (str, bytes, bytearray, int, float, complex, bool, list, dict, tuple, set, frozenset, range, memoryview,
+                collections.deque, collections.Counter, collections.OrderedDict, collections.defaultdict,
+                datetime.timedelta, decimal.Decimal, fractions.Fraction)
+CAN_BE_EMPTY_NAMES = {t.__name__ for t in CAN_BE_EMPTY} | {"get", "pop", "Any", "Sequence", "Mapping"}
+VALUE_ATTRIBUTES = frozenset(a for t in CAN_BE_EMPTY for a in dir(t))
+NEVER_FALSY = frozenset({"Callable", "Path", "PurePath", "PosixPath", "datetime", "date", "time", "Match", "Pattern", "ModuleType",
+                         "Logger", "Lock", "Thread", "Event", "Popen", "Future", "Task", "type", "Type", "Exception", "BaseException"})
+MATCHERS = frozenset({"match", "fullmatch", "search"})
 
 Add = Callable[[str, int, int, str, int], None]
 
@@ -67,8 +80,176 @@ def add_rules(fn, root, path: Path, add: Add) -> None:
         plain(kind, start, end, f" {new}" if _joins(before, after) else new, row)
 
     nodes = list(own(fn))
+    types = _types(root, path)
+    none_truthy(fn, types, nodes, add)
     tables(fn, root, nodes, add)
     rules_flow.add_rules(fn, nodes, add)
+
+
+# --- an empty value taken for a missing one
+
+
+def none_truthy(fn, types: Types, nodes, add: Add) -> None:
+    """``x is not None`` → ``x`` and ``x is None`` → ``not x``, unless srcly can tell that ``x`` is never 0 or empty."""
+    for n in nodes:
+        if n.type != "comparison_operator" or len(n.named_children) != 2 or n.named_children[1].type != "none":
+            continue
+        op = next((c.type for c in n.children if c.type in ("is", "is not")), None)
+        x = n.named_children[0]
+        if op is None or _never_falsy(x, fn, types):
+            continue
+        new = f"not {text(x)}" if op == "is" else text(x) if _is_condition(n) else f"bool({text(x)})"
+        add("none-truthy", n.start_byte, n.end_byte, new, line(n))
+
+
+def _is_condition(n) -> bool:
+    """Only whether ``n`` is true counts there, not its value."""
+    while n.parent is not None and n.parent.type in ("boolean_operator", "not_operator", "parenthesized_expression"):
+        n = n.parent
+    p = n.parent
+    if p is None:
+        return False
+    return p.type in ("if_clause", "assert_statement") or (p.type in gen.CONDITIONS and gen._covers(gen._condition(p), n.start_byte, n.end_byte))
+
+
+def _names(annotation) -> set[str] | None:
+    """The outer type names of an annotation, without None: ``Match[str] | None`` → ``{"Match"}``. None: not read."""
+    if annotation is None:
+        return None
+    t = annotation.type
+    if t in ("type", "parenthesized_expression") and annotation.named_children:
+        return _names(annotation.named_children[0])
+    if t == "none":
+        return set()
+    if t == "identifier":
+        return {text(annotation)}
+    if t == "attribute":
+        return {text(annotation).split(".")[-1]}
+    if t in ("binary_operator", "union_type"):
+        got = [_names(c) for c in annotation.named_children]
+        return None if None in got else set().union(*got)
+    if t in ("generic_type", "subscript"):
+        head = text(annotation.named_children[0]).split(".")[-1]
+        if head in ("Optional", "Union"):
+            inner = [c for k in annotation.named_children[1:] for c in (k.named_children if k.type == "type_parameter" else [k])]
+            got = [_names(c) for c in inner]
+            return None if None in got else set().union(*got)
+        return {head}
+    if t == "string":
+        return None
+    return None
+
+
+class Types:
+    """What one file says about which values are objects, so never 0 or empty: its classes, the project's classes it
+    imports, and the types and functions whose values it uses as objects (``node.start_byte``). An object may define
+    ``__bool__`` or ``__len__`` all the same: srcly reads that for a class it can find, and takes the others as true."""
+
+    def __init__(self, root, path: Path):
+        self.root, self.path = root, path
+        self.defs = gen._defs(root, True)
+        self.used: set[str] = set()  # names of types and functions whose values this file uses as objects
+        for fn in (f for fs in self.defs.values() for f in fs):
+            uses = {text(n.child_by_field_name("object")) for n in _walk(fn) if n.type == "attribute" and _of_an_object(n)}
+            for p in _parameters(fn):
+                if _parameter_name(p) in uses:
+                    self.used |= _names(p.child_by_field_name("type")) or set()
+            for n in _walk(fn):
+                left, right = _assigned(n)
+                if right is not None and right.type == "call" and text(left) in uses:
+                    self.used.add(gen._callee_parts(right)[1])
+                elif n.type == "attribute" and n.child_by_field_name("object").type == "call" and _of_an_object(n):
+                    self.used.add(gen._callee_parts(n.child_by_field_name("object"))[1])
+
+    def type(self, annotation) -> bool:
+        names = _names(annotation)
+        return bool(names) and all(n in NEVER_FALSY or n in self.used - CAN_BE_EMPTY_NAMES or self.cls(n) for n in names)
+
+    def cls(self, name: str) -> bool:
+        found = _classes(self.root, name) or _imported(self.root, self.path, name, _classes)
+        return len(found) == 1 and self._plain(found[0])
+
+    def _plain(self, c) -> bool:
+        bases = c.child_by_field_name("superclasses")
+        for b in (bases.named_children if bases is not None else []):
+            base = text(b).split("[")[0].split(".")[-1]
+            if b.type != "keyword_argument" and base not in ("object", "ABC", "Protocol", "Generic", "Enum", "Exception", "BaseModel") and not self.cls(base):
+                return False
+        return not {"__len__", "__bool__"} & {text(f.child_by_field_name("name")) for f in _walk(c) if f.type == "function_definition"}
+
+    def call(self, call) -> bool:
+        receiver, name = gen._callee_parts(call)
+        if (name in MATCHERS and receiver) or name in self.used - CAN_BE_EMPTY_NAMES or (not receiver and self.cls(name)):
+            return True
+        found = self.defs.get(name, []) if receiver in ("", "self", "cls") else []
+        return bool(found) and all(self.type(f.child_by_field_name("return_type")) for f in found)
+
+
+@functools.lru_cache(maxsize=1)
+def _types(root, path: Path) -> Types:
+    """Once per file: a whole-file run plans every function of it."""
+    return Types(root, path)
+
+
+def _of_an_object(attribute) -> bool:
+    return text(attribute.child_by_field_name("attribute")) not in VALUE_ATTRIBUTES
+
+
+def _parameters(fn) -> list:
+    params = fn.child_by_field_name("parameters")
+    return params.named_children if params is not None else []
+
+
+def _parameter_name(p) -> str:
+    ident = p.child_by_field_name("name") or next((c for c in p.named_children if c.type == "identifier"), None)
+    return text(ident) if ident is not None else ""
+
+
+def _assigned(n) -> tuple:
+    if n.type == "assignment":
+        return n.child_by_field_name("left"), n.child_by_field_name("right")
+    if n.type == "named_expression":
+        return n.child_by_field_name("name"), n.child_by_field_name("value")
+    return None, None
+
+
+def _classes(root, name: str) -> list:
+    tops = [t.child_by_field_name("definition") if t.type == "decorated_definition" else t for t in root.named_children]
+    return [c for c in tops if c is not None and c.type == "class_definition" and text(c.child_by_field_name("name")) == name]
+
+
+def _never_falsy(x, fn, types: Types) -> bool:
+    """Whether every value of ``x`` but None is true: by its annotation, by the call it comes from, or by its use as an
+    object or a function."""
+    while x.type in ("parenthesized_expression", "named_expression", "await") and x.named_children:
+        x = x.named_children[0] if x.type != "named_expression" else x.child_by_field_name("value")
+    if x.type == "call":
+        return types.call(x)
+    if x.type not in ("identifier", "attribute"):
+        return False
+    name = text(x)
+    if any(_parameter_name(p) == name and types.type(p.child_by_field_name("type")) for p in _parameters(fn)):
+        return True
+    scope = fn
+    if name.startswith("self."):  # set in one method and used in another
+        while scope.parent is not None and scope.type != "class_definition":
+            scope = scope.parent
+    values = []
+    for n in _walk(scope):
+        if n.type == "attribute" and text(n.child_by_field_name("object")) == name and _of_an_object(n):
+            return True
+        if n.type == "call" and text(n.child_by_field_name("function")) == name:
+            return True
+        if n.type == "subscript" and text(n.child_by_field_name("value")) == name and n.child_by_field_name("subscript").type == "string":
+            return True  # a record with that key is not empty
+        left, right = _assigned(n)
+        if left is not None and text(left) == name:
+            if types.type(n.child_by_field_name("type")):
+                return True
+            values.append(right)
+    values = [k for v in values if v is not None for k in ((v.named_children[0], v.named_children[2]) if v.type == "conditional_expression" else (v,))]
+    values = [v for v in values if v.type != "none"]
+    return bool(values) and all(v.type == "call" and types.call(v) for v in values)
 
 
 # --- data in tables and strings
@@ -218,3 +399,35 @@ def _swap_chars(s, add: Add) -> None:
         new = body[:i] + body[i + 1] + body[i] + body[i + 2 :]
         if new != body:
             add("swap-chars", c[0], c[1], new, line(s))
+
+
+# --- an optional argument left out
+
+
+def _module_file(path: Path, module: str) -> Path | None:
+    """The file of ``from <module> import ...``, in this file's package or under a folder above it."""
+    dots = len(module) - len(module.lstrip("."))
+    parts = [p for p in module.strip(".").split(".") if p]
+    bases = [path.parents[dots - 1]] if dots else list(path.parents)[:6]
+    for base in bases:
+        for f in (base.joinpath(*parts).with_suffix(".py") if parts else base / "__init__.py", base.joinpath(*parts, "__init__.py")):
+            if f.is_file():
+                return f
+    return None
+
+
+def _imported(root, path: Path, name: str, find: Callable) -> list:
+    """``find(root, name)`` in the project's file that ``name`` is imported from."""
+    for top in root.named_children:
+        if top.type != "import_from_statement":
+            continue
+        for k in top.children_by_field_name("name"):
+            asked = k.child_by_field_name("alias") or k
+            if text(asked) != name:
+                continue
+            f = _module_file(path, text(top.child_by_field_name("module_name")))
+            if f is None:
+                return []
+            other = gen._parse(f, f.read_bytes(), "python")
+            return find(getattr(other, "root_node", other), text(k.child_by_field_name("name") or k))
+    return []
