@@ -646,6 +646,8 @@ srcly mutate --resume --budget 3600                # this checkout's newest run,
 
 `--resume` goes on with a recorded run from its own folder, with its functions, command and tests; only `--budget`, `--jobs`, `--timeout`, `--format` and `--receipt` can be given again. It makes a fresh copy, and the baseline and every control run again. Then it keeps every recorded result, if the tests can read exactly what they could read before, and runs the rest in the same record. The report's `Resumed` line says how many were reused and how many had not run; the receipt has the same in `resumed`, and `reused: true` on each row it kept.
 
+It also keeps the `--jobs` that the run was given, unless you give a new one.
+
 If anything the tests can read is different, no result is kept: every mutant runs again, and the `Resumed` line names what changed (`app/prices.py changed`, `the variable TZ changed`). A wrong result that is kept is worse than one that runs again, and srcly cannot prove which results a changed helper or package leaves alone. So after you change the tests, `--resume` runs the same mutants again from the start. Each of these counts:
 
 | Input | What srcly compares |

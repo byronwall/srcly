@@ -570,6 +570,8 @@ def run(at: str | list[str] | None, cmd: list[str], *, tests: list[str] | None =
                                      "--receipt with it")
                 old = resume.load(carry_on or held_out, here, held=bool(held_out))
                 life.own("record", old.close)
+                if carry_on:
+                    jobs = jobs or old.asked.get("jobs")
                 given = {"timeout": timeout} if timeout is not None else {}
                 if tests:
                     given["tests"] = [str(here / t) for t in tests]
@@ -589,7 +591,7 @@ def run(at: str | list[str] | None, cmd: list[str], *, tests: list[str] | None =
             wrote = [*(old.asked.get("receipts", []) if old else []), *([receipt] if receipt else [])]
             if old and probing:
                 wrote += probing.new_since(old)
-            done = life.progress = progress.Progress(None if replay else {"cwd": str(here), "asked": asked, "receipts": wrote}
+            done = life.progress = progress.Progress(None if replay else {"cwd": str(here), "asked": asked, "receipts": wrote, "jobs": jobs}
                                                      | ({k: old.asked.get(k) for k in ("order", "finished")} if chosen else {}),
                                                      None if undo else budget, life.started, old, hold, no_confirm, was)
             try:
