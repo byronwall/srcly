@@ -133,10 +133,10 @@ class Progress:
         self.state = inputs.state(self.hash, self.files, out, self.asked["asked"]["cmd"], tests, self.asked["asked"]["timeout"],
                                   left_out)
 
-    def run(self, todo: list[tuple], some: Callable[[list[tuple]], list[dict]], jobs: int, serial: bool) -> list[dict]:
+    def run(self, todo: list[tuple], some: Callable[[list[tuple]], list[dict]], jobs: int, serial: Callable[[], bool]) -> list[dict]:
         """
         The row of each (mutant, target) of ``todo``. ``some`` runs a part of them to their final rows.
-        ``serial``: nothing is shared between two mutants, so each is a part of its own.
+        While ``serial()``, nothing is shared between two mutants, so each is a part of its own.
         """
         rows: list[dict | None] = [None] * len(todo)
         self.total += len(todo)
@@ -152,7 +152,7 @@ class Progress:
                 if self.budget is not None and time.time() - self.started >= self.budget:
                     self.over = True
                     break
-                n = 1 if serial else self._part(jobs)
+                n = 1 if serial() else self._part(jobs)
                 part = share.next(n) if share else left[:n]
                 t0 = time.time()
                 for k, r in zip(part, some([todo[k] for k in part])):

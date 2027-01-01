@@ -255,6 +255,17 @@ A test that fails or hangs on the unchanged code would seem to catch every mutan
 
 The run is N/A only when no test is left. srcly gives up on the warm session, and runs cold, when more than three tests hang in a forked child, or when more tests fail only there than pass. When tests fail only beside other copies of themselves, none is left out: they run one at a time. A test file that does not load, and a command whose pytest does not load srcly's plugin, still make the run N/A, as does a failing baseline with Vitest, `node --test` or Bun, and `--undo` keeps its own count of failing tests.
 
+### Cold runs side by side
+
+Without a warm session (`node --test`, `bun test`, `--cold`, a setup the warm session refuses, `--confirm`), each mutant is a cold run. Up to `--jobs` of them run at once, each in its own copy of the checkout, when there are enough of them to pay for the copies. The verdicts stay the ones a run alone gives:
+
+- Before the first ones, every copy runs the unmutated tests at the same time. When one fails, the tests collide (a fixed port, a file, a database), and the mutants run one at a time. They also do when the copies together are no faster, because the tests use many cores already.
+- Mutants beside others get a longer time limit: as many times longer as the unmutated tests took beside each other. So several mutants that hang wait together, once.
+- A mutant that crashed beside others runs again alone, and that answer counts.
+- After each part with a kill or a timeout, the unmutated tests run side by side once more. When they fail now, every mutant of the part that did not survive runs again alone, and the rest of the run goes one at a time.
+
+A note says when srcly went one at a time and why. `--jobs 1` always does. The `Runner` line and `cold_jobs` in the receipt say how many ran at once.
+
 ### pytest's cache
 
 A project can have `--lf` in its `addopts`. pytest then runs only the tests that failed last, and between two mutants that is the other mutant's doing: the run would skip the one test that catches this mutant. So each cold pytest run gets an empty cache folder of its own (`cache_dir`), and every listed test runs. A command that turns pytest's cache plugin off keeps it off.

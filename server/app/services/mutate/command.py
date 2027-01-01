@@ -1786,7 +1786,6 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
         r.pop("passed_over", None)
         return True
 
-    side_by_side = isinstance(life.progress.hold, confirm.Chosen)  # --confirm: cold runs are all it has to do
     clean_crashes: list[bool] = []  # the tests also crashed with nothing changed: later crashes need no check
 
     def cause_of(r: dict, c, cap: float, write, data: bytes, orig: bytes) -> dict:
@@ -1993,6 +1992,7 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
     copies_made = itertools.count(1)
     copying = threading.Lock()
     wide = [1]  # how many cold runs at once are proven not to collide (0: they collide, run one at a time)
+    slower = [1.0]  # with no warm runner, how many times longer the unmutated tests take beside each other
     proven: set[tuple] = set()  # (target, function) whose control the warm session killed (checked): their map holds
     unproven: dict[tuple, str] = {}  # why a function's control ran cold
 
@@ -2040,6 +2040,28 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
         return ("srcly mutate: after a run that was stopped, the tests no longer pass with nothing changed"
                 f"{f' ({_one_line(last[-1], 120)})' if last else ''}, so no later mutant can be judged; stopped")
 
+    def together(width: int, run_tests: list[str]) -> str:
+        """Run the unmutated tests in ``width`` copies at once: what went wrong in one of them, or ''."""
+        got: list = [None] * width
+
+        def probe(i: int) -> None:
+            s = slots[i]
+            c = runners.Cold(s.ccwd, s.cmd, run_tests, s.scratch, s.env)
+            try:
+                got[i] = c.run(cold_limit[0])
+            except Exception as e:  # noqa: BLE001 - a probe that cannot run counts as a clash
+                got[i] = ("not-a-kill", " ".join(str(e).split()), 0)
+            finally:
+                c.close()
+
+        ths = [threading.Thread(target=probe, args=(i,), daemon=True) for i in range(width)]
+        for th in ths:
+            th.start()
+        for th in ths:
+            th.join()
+        clash = next((g for g in got if g is None or g[0] != "survived"), False)
+        return "" if clash is False else "no answer" if clash is None else f"{clash[0]}: {_one_line(clash[1], 120)}"
+
     def cold_runs(todo: list[tuple[dict, bytes, _Target]], run_tests: list[str]) -> None:
         """Each (row, mutated bytes, target) runs cold, up to ``jobs`` at once, each in its own copy; the row takes its outcome."""
         if not todo:
@@ -2047,33 +2069,24 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
         width = 1 if getattr(runner, "serial", "") or wide[0] == 0 else min(jobs, len(todo))
         for i in range(width):
             slot(i)  # made here, one after the other: the copies' git reads and links are not thread work
-        if width > wide[0] and not isinstance(runner, runners.WarmSession):
+        if width > max(wide[0], 1) and not isinstance(runner, runners.WarmSession):
             # The pytest session probed its own width. Here every copy runs the tests unmutated at once first: when
             # one fails, the tests collide side by side (a fixed port, a file, a database) and cold runs go one by one.
-            got: list = [None] * width
-
-            def probe(i: int) -> None:
-                s = slots[i]
-                c = runners.Cold(s.ccwd, s.cmd, run_tests, s.scratch, s.env)
-                try:
-                    got[i] = c.run(cold_limit[0])
-                except Exception as e:  # noqa: BLE001 - a probe that cannot run counts as a clash
-                    got[i] = ("not-a-kill", " ".join(str(e).split()), 0)
-                finally:
-                    c.close()
-
-            ths = [threading.Thread(target=probe, args=(i,), daemon=True) for i in range(width)]
-            for th in ths:
-                th.start()
-            for th in ths:
-                th.join()
-            clash = next((g for g in got if g is None or g[0] != "survived"), False)
-            if clash is not False:
-                what = "no answer" if clash is None else f"{clash[0]}: {_one_line(clash[1], 120)}"
-                notes.append(f"the tests fail when {width} copies run at once ({what}): cold runs went one at a time")
+            tt = time.perf_counter()
+            clash = together(width, run_tests)
+            secs = time.perf_counter() - tt
+            if clash:
+                notes.append(f"the tests fail when {width} copies run at once ({clash}): cold runs went one at a time")
+                wide[0], width = 0, 1
+            elif isinstance(runner, runners.Cold) and width * result["baseline_s"] < PAYS * secs:
+                notes.append(f"{width} copies at once are no faster than one after the other (the tests use many cores already): "
+                             "cold runs went one at a time")
                 wide[0], width = 0, 1
             else:
                 wide[0] = width
+                if isinstance(runner, runners.Cold):
+                    slower[0] = max(1.0, secs / max(result["baseline_s"], 0.01))
+        most = cold_limit[0] * (slower[0] if width > 1 else 1)
         work = list(todo)
         lock = threading.Lock()
         live: list[runners.Cold] = []
@@ -2119,7 +2132,7 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
                     c.focus = (target, span) if span is not None else None
                     tt = time.perf_counter()
                     try:
-                        outcome, why, _ = c.run(cold_limit[0])
+                        outcome, why, _ = c.run(most)
                     finally:
                         clock_.write(target, orig)
                     secs = time.perf_counter() - tt
@@ -2130,8 +2143,8 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
                     r.update(outcome=outcome, why=why, failed=list(c.failed) if outcome == "killed" else [], runner="cold")
                     cold_evidence(r, c)
                     if outcome == "crashed":
-                        r["crash"] = cause_of(r, c, cold_limit[0], lambda d: clock_.write(target, d), data, orig)
-                    stand_cold(r, c, cold_limit[0], lambda d: clock_.write(target, d), data, orig)
+                        r["crash"] = cause_of(r, c, most, lambda d: clock_.write(target, d), data, orig)
+                    stand_cold(r, c, most, lambda d: clock_.write(target, d), data, orig)
                     r["cold"]["outcome"] = r["outcome"]
                 except BaseException as e:  # noqa: BLE001 - raised again on the main thread
                     with lock:
@@ -2388,20 +2401,56 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
         got = first(BASELINE_LIMIT, stall)
         return *got, runner.took if runner.left_out else time.perf_counter() - t
 
+    def alone(todo: list[tuple[dict, bytes, _Target]]) -> None:
+        """Cold runs with nothing beside them, in the run's own copy."""
+        was, wide[0] = wide[0], 0
+        for r, _, _ in todo:
+            for k in ("crash", "cold", "alone", "passed_over", "evidence"):
+                r.pop(k, None)
+        cold_runs(todo, run_tests)
+        wide[0] = was
+
+    def one_by_one() -> bool:
+        """Whether cold runs with no warm runner go one after the other: they collide, or copies cost more than they save."""
+        if not isinstance(runner, runners.Cold) or wide[0] > 1:
+            return False
+        return wide[0] == 0 or not _worth_copies(life.progress.total - life.progress.done, jobs, result["baseline_s"], box.another_s)
+
     def all_cold(part: list[tuple]) -> list[dict]:
-        """Mutants that go straight to a cold run, several at once."""
+        """
+        Mutants with no warm runner. Several run at once, each in its own copy, when that pays. They then get more time,
+        as much as the unmutated tests are slower beside each other, so several that hang wait together, once. A crash
+        runs again alone, and when the unmutated tests no longer pass side by side after the part, so does everything
+        that did not survive.
+        """
         rows, todo = [], []
         for m, t in part:
             r = t.row(m)
             data = m.apply(t.plan.src)
-            if broken := gen.still_parses(t.path, t.plan.src, data):
+            if m.kind != "control" and (broken := gen.still_parses(t.path, t.plan.src, data)):
                 r.update(outcome="not-a-kill", why=broken, failed=[])
             else:
                 todo.append((r, data, t))
             rows.append(r)
-        cold_limit[0] = limit
+        cold_limit[0] = cold_limit[0] or limit
         tt = time.perf_counter()
-        cold_runs(todo, run_tests)
+        crashed = len(clean_crashes)
+        if one_by_one():
+            alone(todo)
+        else:
+            cold_runs(todo, run_tests)
+            if wide[0] > 1 and len(todo) > 1:
+                result["cold_jobs"] = wide[0]
+                del clean_crashes[crashed:]  # seen beside others
+                alone_clean.clear()
+                again = [x for x in todo if x[0]["outcome"] == "crashed"]
+                hit = [x for x in todo if x[0]["outcome"] in ("killed", "timeout", "not-a-kill")]
+                if hit and not life.progress.full and (clash := together(wide[0], run_tests)) and not runners.low_disk():
+                    notes.append(f"the unmutated tests failed beside each other after the mutants ({clash}): {_n(len(hit), 'mutant')} ran again "
+                                 "alone, and the rest one at a time")
+                    wide[0] = 0
+                    again += hit
+                alone(again)
         result["confirm_s"] = round(result.get("confirm_s", 0.0) + time.perf_counter() - tt, 2)
         return rows
 
@@ -2409,7 +2458,7 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
         """A part of the mutants, each (mutant, target), to their final rows."""
         if isinstance(runner, runners.WarmSession):
             return batch([(m, None) for m, _ in part], limit, run_tests)
-        if side_by_side and part[0][0].kind != "control":
+        if isinstance(runner, runners.Cold) and not (life.progress.put_off and part[0][0].kind != "control"):
             return all_cold(part)
         got = [mutant(m, limit, run_tests) for m, _ in part]
         flush(limit, run_tests)
@@ -2528,7 +2577,7 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
     result["tried"] = tried
     life.progress.ready([os.path.relpath(cwd / x, top) for x in result["tests"]], env, kind, result.get("left_out", []))
     if many:
-        return _run_many_in_session(targets, result, fmt, jobs, isinstance(runner, runners.Cold) and not side_by_side, some, judge, life.progress)
+        return _run_many_in_session(targets, result, fmt, jobs, one_by_one, some, judge, life.progress)
     t = targets[0]
     ms, row, controls = t.ms, t.row, t.controls
     result["control"] = control
@@ -2557,7 +2606,7 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
     for r in rows:
         life.progress.keep(t, r)
     todo = [m for m in rest if row(m)["function"] not in dead]
-    done = iter(life.progress.run([(m, t) for m in todo], some, jobs, isinstance(runner, runners.Cold) and not side_by_side))
+    done = iter(life.progress.run([(m, t) for m in todo], some, jobs, one_by_one))
     for m in rest:
         r = row(m)
         if r["function"] in dead:
@@ -2570,6 +2619,16 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
     return _finish(result, fmt)
 
 
+def _worth_copies(n: int, jobs: int, each: float, copy_s: float) -> bool:
+    """
+    Whether ``n`` cold runs of ``each`` seconds are worth running side by side. That costs a copy for each, the
+    unmutated runs before and after, and some of the speed.
+    """
+    width = min(jobs, n)
+    return width > 1 and width * copy_s + 3 * each + 1.5 * n * each / width < 0.8 * n * each
+
+
+PAYS = 1.3  # how many times faster copies side by side must be than one after the other
 ALONE = 5  # failing tests srcly tries alone before it says none of them carries the kill
 OUTCOME_TEXT = {"timeout": "timed out", "crashed": "crashed", "not-run": "did not run", "not-a-kill": "gave no result"}
 
@@ -2877,7 +2936,8 @@ def _format(res: dict) -> str:
     if "runner" in res and "copy_s" in res:
         out.append(f"Runner: {res['runner']}; copy {res['copy_s']} s, start {res['startup_s']} s, baseline {res['baseline_s']} s"
                    + (f" ({res['baseline']})" if res.get("baseline") else "")
-                   + (f"; timeout {res['timeout_s']:.0f} s per mutant" if "timeout_s" in res else ""))
+                   + (f"; timeout {res['timeout_s']:.0f} s per mutant" if "timeout_s" in res else "")
+                   + (f"; up to {res['cold_jobs']} mutants at once, each in its own copy" if "cold_jobs" in res else ""))
     if "jobs" in res and "cold_baseline_s" in res:
         out.append(f"Warm session: {res['jobs']} at once, {res['selection']} per mutant, stops at the first failure; "
                    f"mutants {res.get('mutants_s', 0)} s in memory, "

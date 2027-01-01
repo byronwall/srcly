@@ -3,6 +3,8 @@
 import json
 import subprocess
 import sys
+import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -331,3 +333,126 @@ def test_the_cache_folder_is_left_alone_when_the_plugin_is_off(library, capsys):
     (library / "pytest.ini").write_text("[pytest]\naddopts = -p no:cacheprovider --strict-config\n")
     res = _run(capsys, "library.py:fine", cmd=[sys.executable, "-m", "pytest", "-q"], cold=True, limit=1)
     assert "na" not in res and res["control"]["outcome"] == "killed"
+
+
+# --- cold runs side by side --------------------------------------------------------------------------------------------
+
+
+@pytest.fixture
+def beside(monkeypatch):
+    """Every cold run, as (how many ran then, whether the file held a mutant), and a hook that can answer for it."""
+    monkeypatch.setattr(command, "_worth_copies", lambda n, jobs, each, copy_s: min(n, jobs) > 1)
+    monkeypatch.setattr(command, "PAYS", 0)
+    lock, state = threading.Lock(), type("State", (), {"live": 0, "seen": [], "limits": [], "secs": [], "answer": staticmethod(lambda live, mutated: None)})()
+    run = runners.Cold.run
+
+    def watched(self, *a, **kw):
+        mutated = (self.cwd / "library.py").read_text() != LIBRARY
+        t = time.perf_counter()
+        with lock:
+            state.live += 1
+        try:
+            time.sleep(0.1)  # the others start
+            live = state.live
+            state.seen.append((live, mutated))
+            state.limits.append(a[0])
+            if got := state.answer(live, mutated):
+                self.ran, self.failed, self.crash = None, [], {"signal": "SIGSEGV", "exit": -11, "test": "", "output": []}
+                return got
+            return run(self, *a, **kw)
+        finally:
+            state.secs.append(time.perf_counter() - t)
+            with lock:
+                state.live -= 1
+
+    monkeypatch.setattr(runners.Cold, "run", watched)
+    return state
+
+
+FEW = 4  # mutants: each cold run takes a second on a busy machine
+
+
+def _verdicts(res) -> dict:
+    return {k: r["outcome"] for k, r in _rows(res).items()}
+
+
+@pytest.mark.parametrize("at, limit", [(ALL[:2], 2), ("library.py:fine", FEW)], ids=["several", "one"])
+def test_cold_mutants_run_side_by_side_with_the_same_verdicts(library, capsys, beside, at, limit):
+    want = _verdicts(_run(capsys, at, limit=limit))
+    beside.seen.clear()
+    res = _run(capsys, at, cold=True, jobs=3, limit=limit)
+    assert res["runner"] == "cold" and res["cold_jobs"] == 3 and _verdicts(res) == want
+    assert max(live for live, mutated in beside.seen if mutated) > 1
+    beside.seen.clear()
+    res = _run(capsys, at, cold=True, jobs=1, limit=limit)
+    assert "cold_jobs" not in res and _verdicts(res) == want and max(live for live, _ in beside.seen) == 1
+
+
+def test_a_crash_beside_others_is_tried_again_alone(library, capsys, beside):
+    want = _verdicts(_run(capsys, "library.py:fine", limit=FEW))
+    beside.answer = lambda live, mutated: ("crashed", "died", 0) if mutated and live > 1 else None
+    res = _run(capsys, "library.py:fine", cold=True, jobs=3, limit=FEW)
+    assert _verdicts(res) == want and res["cold_jobs"] == 3
+    assert not any("crash" in r for r in _rows(res).values())
+
+
+def test_mutants_that_hang_wait_together_with_more_time(library, capsys, beside):
+    def hangs(live, mutated):
+        if live > 1 and not mutated:
+            time.sleep(2 * beside.secs[0])  # the tests are slower beside each other than the baseline was, however busy the machine is
+        # The control and the run of its test alone come first, then each mutant.
+        return ("timeout", "ran past it", 0) if mutated and sum(m for _, m in beside.seen) > 2 else None
+
+    beside.answer = hangs
+    res = _run(capsys, "library.py:fine", cold=True, jobs=3, limit=3)
+    assert set(_verdicts(res).values()) == {"timeout"} and res["cold_jobs"] == 3
+    limits = [limit for (_, mutated), limit in zip(beside.seen, beside.limits) if mutated]
+    assert len(limits) == 2 + 3  # each mutant once
+    assert limits[0] == min(limits) and limits[-3] == limits[-2] == limits[-1] > limits[0]
+
+
+def test_tests_that_collide_run_one_at_a_time(library, capsys, beside):
+    want = _verdicts(_run(capsys, "library.py:fine", limit=FEW))
+    beside.seen.clear()
+    beside.answer = lambda live, mutated: ("killed", "the port is taken", 0) if live > 1 else None
+    res = _run(capsys, "library.py:fine", cold=True, jobs=3, limit=FEW)
+    assert _verdicts(res) == want and "cold_jobs" not in res
+    assert max(live for live, mutated in beside.seen if mutated) == 1
+    assert sum("the tests fail when 3 copies run at once (killed: the port is taken)" in n for n in res["notes"]) == 1
+
+
+def test_tests_that_start_to_collide_have_their_kills_run_again_alone(library, capsys, beside):
+    want = _verdicts(_run(capsys, "library.py:fine", limit=FEW))
+    beside.seen.clear()
+
+    def answer(live, mutated):
+        met = any(m and n > 1 for n, m in beside.seen[:-1])  # the unmutated runs before the mutants still pass
+        return ("killed", "the port is taken", 0) if live > 1 and (mutated or met) else None
+
+    beside.answer = answer
+    res = _run(capsys, "library.py:fine", cold=True, jobs=3, limit=FEW)
+    assert _verdicts(res) == want and "survived" in want.values()
+    assert any("ran again alone, and the rest one at a time" in n for n in res["notes"])
+
+
+def test_copies_that_are_no_faster_are_not_used(library, capsys, beside, monkeypatch):
+    monkeypatch.setattr(command, "PAYS", 1e9)
+    res = _run(capsys, "library.py:fine", cold=True, jobs=3, limit=FEW)
+    assert "cold_jobs" not in res and any("3 copies at once are no faster" in n for n in res["notes"])
+    assert max(live for live, mutated in beside.seen if mutated) == 1
+
+
+def test_a_short_run_goes_one_at_a_time_and_tries_nothing_beside_it(library, capsys, beside, monkeypatch):
+    monkeypatch.setattr(command, "_worth_copies", lambda *a: False)
+    unchanged = []
+    for jobs in (1, 3):
+        beside.seen.clear()
+        res = _run(capsys, "library.py:fine", cold=True, jobs=jobs, limit=FEW)
+        assert "cold_jobs" not in res and res["notes"] == []
+        unchanged.append(sum(not mutated for _, mutated in beside.seen))
+    assert unchanged == [2, 2]  # the baseline, and the check that the control's kill stands
+
+
+def test_copies_are_made_when_they_pay():
+    assert command._worth_copies(200, 8, 0.5, 1.5) and command._worth_copies(12, 4, 20, 2)
+    assert not command._worth_copies(5, 8, 0.3, 1.5) and not command._worth_copies(200, 1, 0.5, 0.1)
