@@ -96,7 +96,7 @@ class Lifecycle:
 
         def remove() -> None:
             runners.scratch = runners.temp = None
-            runners.floor = 0
+            runners.floor, runners.until = 0, None
             reaper_file.kill_strays(str(path), os.getpid())  # before the folder goes: it is how they are known
             reaper_file.remove(str(path))
 

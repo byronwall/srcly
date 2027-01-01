@@ -2656,6 +2656,9 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
 
     if life.probe:
         life.probe.check(slot, targets, top, cwd)  # first: a probe that proves nothing stops the run before an hour of tests
+    def not_run(t: _Target, m) -> dict:
+        return t.row(m) | {"outcome": "not-run", "why": life.progress.why, "failed": []}
+
     tried: list[dict] = []
     control = None
     for cand in cands:
@@ -2674,6 +2677,7 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
         result.pop("left_out", None)
         t0 = time.perf_counter()
         use(None)
+        runners.until = life.progress.until()
         if not cold and kind in ("vitest", "pytest"):
             try:
                 if kind == "vitest":
@@ -2690,6 +2694,8 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
                                             runners.Cold(ccwd, cmd, run_tests, scratch / "cold-baseline", env),
                                             touched={os.path.realpath(copy / t): v for t, v in touched.items()},
                                             stall=stall))
+            except runners.OverBudget:
+                pass  # the cold run below does not start, and says so
             except (runners.WarmError, OSError) as e:
                 notes.append(f"warm {kind} did not start ({' '.join(str(e).split())}); ran cold")
         if runner is None:
@@ -2697,14 +2703,24 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
         result["startup_s"] = round(time.perf_counter() - t0, 2)
 
         # Baseline: the unmutated tests must pass. A warm runner that fails it gets one cold try.
+        t0 = time.perf_counter()
         try:
             outcome, why, passed, secs = baseline()
         except runners.WarmError as e:
             outcome, why, passed, secs = "not-a-kill", " ".join(str(e).split()), 0, 0.0
-        if outcome != "survived" and runner.name != "cold":
+        except runners.OverBudget:
+            outcome = "not-run"
+        if outcome != "survived" and runner.name != "cold" and not runners.over():
             notes.append(f"{runner.name} failed the baseline ({' '.join(why.split())}); ran cold")
             use(runners.Cold(ccwd, cmd, run_tests, scratch, env))
             outcome, why, passed, secs = baseline()
+        over, runners.until = runners.over(), None
+        if outcome != "survived" and over:
+            runner.close()
+            life.progress.over_early()
+            result.update(runner=runner.name, baseline_s=round(time.perf_counter() - t0, 2), baseline="not finished")
+            control = not_run(targets[0], targets[0].ms[0]) if not many and targets[0].ms[0].kind == "control" else None
+            break
         if left := getattr(runner, "left_out", None):
             only_cold = getattr(runner, "cold_only", set())
             result["left_out"] = [{"test": t, "why": w, "runs": "cold only" if t in only_cold else "none"} for t, w in left.items()]
@@ -2769,7 +2785,8 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
         result["rows"] = [control]
         return _finish(result, fmt, na=_control_na(t.plan, tried))
     result["tried"] = tried
-    life.progress.ready([os.path.relpath(cwd / x, top) for x in result["tests"]], env, kind, result.get("left_out", []))
+    if not life.progress.early:
+        life.progress.ready([os.path.relpath(cwd / x, top) for x in result["tests"]], env, kind, result.get("left_out", []))
 
     def probed(code: int) -> int:
         if life.progress.against:
@@ -2795,7 +2812,9 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
     for fn, c in controls.items():
         if c is None:
             dead[fn] = f"{fn} has no statement for a control"
-    if isinstance(runner, runners.WarmSession):
+    if life.progress.early:
+        extra = [not_run(t, c) | {"function": fn} for fn, c in live]
+    elif isinstance(runner, runners.WarmSession):
         extra = batch([(c, fn) for fn, c in live], limit, run_tests) if live else []
     else:
         extra = [mutant(c, limit, run_tests, function=fn) for fn, c in live]

@@ -594,7 +594,7 @@ The verdicts go into that run's record, one `--confirm` or `--resume` of a run a
 
 A run of many mutants can take hours, so it keeps what it has. srcly runs the mutants a few at a time (a part is fitted to about 20 seconds) and writes each finished row, the controls too, as one JSON line to the run's record: `$SRCLY_CACHE_DIR/mutate-runs/<run id>/rows.jsonl` (default `~/.cache/srcly/mutate-runs/`), beside `run.json`, which holds what was asked. The newest 50 records stay. A run that takes over a minute says on stderr how far it is and where the rows are.
 
-- `--budget <seconds>` starts no new mutant once that many seconds have passed since the run began, the copy and the baseline included. The part that runs then still finishes. (With `--undo`, `--budget` is the time for the [wider tests](#which-of-my-edits-does-no-test-notice---undo).)
+- `--budget <seconds>` starts no new mutant once that many seconds have passed since the run began, the copy and the baseline included. The part that runs then still finishes. When the tests with nothing changed haven't passed once by then, srcly stops them: every mutant is `not run`, `why` says that it ended there, and there is no record to carry on. A longer budget or fewer `--tests` helps. A resumed run's baseline runs to its end, because it passed before. (With `--undo`, `--budget` is the time for the [wider tests](#which-of-my-edits-does-no-test-notice---undo).)
 - Ctrl+C and SIGTERM end the run at once; the part that was running is lost.
 - A disk that is almost full ends the run ([Disk space](#disk-space)).
 - A stop while the mutants run (the file changed in the checkout) and a complaint of the last checkout check come after the report, not in place of it.

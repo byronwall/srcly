@@ -176,7 +176,17 @@ scratch: Path | None = None
 # The folder for the test processes' temp folders, and the free bytes under which the run stops, set with it.
 temp: Path | None = None
 floor = 0
+# While the tests run with nothing changed: when, on the monotonic clock, the run's time budget ends them.
+until: float | None = None
 _temps = itertools.count(1)
+
+
+class OverBudget(Exception):
+    """The time budget ended the tests that ran with nothing changed."""
+
+
+def over() -> bool:
+    return until is not None and time.monotonic() >= until
 
 
 def low_disk() -> bool:
@@ -821,7 +831,7 @@ class Cold:
         while True:
             left = end - time.monotonic()
             try:
-                self.proc.wait(timeout=max(0.0, min(left, 0.25) if stall or floor else left))
+                self.proc.wait(timeout=max(0.0, min(left, 0.25) if stall or floor or until else left))
                 return ""
             except subprocess.TimeoutExpired:
                 pass
@@ -829,6 +839,8 @@ class Cold:
                 return f"ran past {timeout:.0f} s"
             if low_disk():
                 return disk_why()
+            if over():
+                return "the time budget ended"
             try:
                 st = self.now_file.stat()
             except OSError:
@@ -916,7 +928,7 @@ class Cold:
                     return "not-run", "srcly stopped", 0
                 if why := self._wait(timeout, stall):
                     self.stopped = True
-                    return "not-run" if why == disk_why() else "timeout", why, 0
+                    return "not-run" if why in (disk_why(), "the time budget ended") else "timeout", why, 0
             finally:
                 _kill(self.proc)
             log.seek(0)
@@ -1024,8 +1036,10 @@ class _Worker:
 
     def _next(self, timeout: float) -> dict | None:
         try:
-            line = self.q.get(timeout=timeout)
+            line = self.q.get(timeout=timeout if until is None else max(0.0, min(timeout, until - time.monotonic())))
         except queue.Empty:
+            if over():
+                raise OverBudget() from None
             return None
         if not line:
             if self.proc is not None:
