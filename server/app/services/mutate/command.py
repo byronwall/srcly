@@ -1677,22 +1677,26 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
         for r, data, prefix, t in kills:
             text, ran, file = texts[id(r)]
             state.append({"r": r, "data": data, "t": t, "text": text, "ran": ran, "file": file, "prefix": prefix,
-                          "pick": r["failed"][0], "answer": None, "over": []})
+                          "pick": r["failed"][0], "answer": None, "over": [], "lost": False})
 
         def alone(pairs: list[tuple[dict, str]]) -> list[dict]:
             return runner.mutants([(st["text"], [test], st["file"]) for st, test in pairs], limit) if pairs else []
 
         first = [(st, st["pick"]) for st in state if len(st["prefix"]) > 1]  # else its run was already alone
         for (st, test), a in zip(first, alone(first)):
-            if a.get("failed") != [test]:
+            if "error" in a or a.get("timeout"):
+                st["pick"], st["lost"] = None, True  # no answer is not a pass
+            elif a.get("failed") != [test]:
                 st["pick"], st["over"] = None, [test]
-        search = [(st, rest) for st in state if st["pick"] is None and (rest := st["ran"][len(st["prefix"]) :])]
+        search = [(st, rest) for st in state if st["pick"] is None and not st["lost"] and (rest := st["ran"][len(st["prefix"]) :])]
         found = runner.mutants([(st["text"], rest, st["file"]) for st, rest in search], limit, stop=False) if search else []
         tries = [(st, test) for (st, _), a in zip(search, found) for test in (a.get("failed") or [])[:ALONE]]
         for (st, test), a in zip(tries, alone(tries)):
             if st["pick"] is None:
                 if a.get("failed") == [test]:
                     st["pick"], st["answer"] = test, a
+                elif "error" in a or a.get("timeout"):
+                    st["lost"] = True
                 else:
                     st["over"].append(test)
 
@@ -1720,7 +1724,8 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
                 continue
             r.pop("evidence", None)
             r.update(outcome="", runner=None, failed=[], warm="killed",
-                     went_cold="no test that fails with the mutant fails alone with it" if st["pick"] is None else
+                     went_cold="the child that checked its failing test alone gave no answer" if st["lost"] else
+                     "no test that fails with the mutant fails alone with it" if st["pick"] is None else
                      "its failing test fails without the mutant too (it leans on other tests, or on running alone)")
             later.append((r, st["data"], st["t"]))
         if moved:

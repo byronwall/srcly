@@ -548,6 +548,18 @@ def _full(job, wrote=0):
     say({"id": job["id"], "disk": True, "wrote": wrote, "error": "the disk is almost full"})
 
 
+def _own_group():
+    """
+    In a new child: lead a process group. Its parent asks for the same at the same moment, and about one time in 200 macOS
+    then refuses one of them (EPERM) though the group is made.
+    """
+    try:
+        os.setpgid(0, 0)
+    except OSError:
+        if os.getpgrp() != os.getpid():
+            raise
+
+
 def _launch(session, job):
     global NOW
     path = os.path.join(DIR, f"{job['id']}.json")
@@ -556,7 +568,7 @@ def _launch(session, job):
     pid = os.fork()
     if pid == 0:
         try:
-            os.setpgid(0, 0)
+            _own_group()
             signal.signal(signal.SIGTERM, signal.SIG_DFL)
             null = os.open(os.devnull, os.O_RDWR)
             for fd in (0, 1, 2):
