@@ -642,7 +642,7 @@ def _headless_parser() -> argparse.ArgumentParser:
     mutate_parser.add_argument("--jobs", type=_positive_int, help="Mutants run at once by the warm pytest session, and cold runs at once (each in its own copy). Default: half the cores, at most 8.")
     mutate_parser.add_argument("--timeout", type=float, help="Seconds per mutant. Default: max(5, 10 x the unmutated run).")
     mutate_parser.add_argument("--limit", type=_positive_int, help="Run the control and the first N mutants only.")
-    mutate_parser.add_argument("--list", action="store_true", help="Print the mutants; run nothing.")
+    mutate_parser.add_argument("--list", action="store_true", help="Print the mutants; run nothing. With --format json, each has the byte offsets, line and column of the text it changes and the ID --replay takes.")
     mutate_parser.add_argument("--format", choices=("md", "json"), default="md", help="md (default) or json (every mutant).")
     mutate_parser.add_argument("--", dest="_dashdash", metavar="COMMAND", help="The test runner and its options, with no test paths or filters; srcly appends the test files.")
 

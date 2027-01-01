@@ -967,16 +967,20 @@ def _run(result: dict, at, cmd, tests, cold, timeout, limit, fmt, list_only, pat
                          m.name if cm else "", groups.get(mid)))
         _place(out, stmts[m.id] if cm else [m.stmt], change if base else None)
         if cm:
-            # Each edit's smallest change: a mutant of several hunks shows its first in line, old and new.
+            # Each edit's smallest change: a mutant of several hunks shows its first in line, old, new and span.
             out["edits"] = [dict(zip(("line", "col", "old", "new"), e.key)) for e in m.edits]
+            out["span"] = gen.span(src, m.edits[0].at, m.edits[0].at + len(m.edits[0].key[2].encode()))
+        else:
+            out["span"] = gen.span(src, m.start, m.end)
         if getattr(m, "tags", ()):
             out["tags"], out["tag_why"] = list(m.tags), m.tag_why
         return out
 
-    # Every planned mutant gets a --replay record however the run ends (#844); a list-only run saves none.
+    # Every planned mutant gets a --replay record however the run ends (#844).
     life.planned = lambda: records([row(m) for m in ms])
     if list_only:
-        # Planned only: no record, so a listing never replaces the command and tests a run recorded.
+        # Planned only: a listing never replaces the command and tests a run recorded.
+        caller.save(life.planned(), replace=False)
         result["planned"] = [{k: v for k, v in row(m).items() if k not in ("outcome", "why", "secs", "failed")}
                              for m in [*own[:1], *controls.values(), *own[1:], *cms] if m is not None]
         result["_list"] = True
@@ -1136,6 +1140,7 @@ def _own_target(path: Path, top: Path, cwd: Path, plan, limit: int | None, sessi
     def row(m) -> dict:
         out = asdict(Row(m.kind, m.line, m.old, m.new, "", "", 0.0, _sid(rel_top, src, m), None, "srcly", "", fn_name))
         _place(out, [m.stmt], change if based else None)
+        out["span"] = gen.span(src, m.start, m.end)
         if getattr(m, "tags", ()):
             out["tags"], out["tag_why"] = list(m.tags), m.tag_why
         return out
@@ -1271,9 +1276,10 @@ def _run_many(result: dict, ats: list[str], changed: bool, base: str | None, max
                        {"mutants": "function" if whole else "changed lines", "left_out": sum(s["left_out"] for s in scopes)})
     result["functions"] = [t.result for t in targets]
     result["notes"] = notes
-    # Every planned mutant gets a --replay record however the run ends (#844); a list-only run saves none.
+    # Every planned mutant gets a --replay record however the run ends (#844).
     life.planned = lambda: [r for t in targets for r in t.records([t.row(m) for m in t.ms])]
     if list_only:
+        caller.save(life.planned(), replace=False)
         for t in targets:
             t.result["planned"] = [{k: v for k, v in t.row(m).items() if k not in ("outcome", "why", "secs", "failed")}
                                    for m in t.ms]

@@ -1056,7 +1056,7 @@
    },
    {
     "name": "--list",
-    "help": "Print the mutants; run nothing.",
+    "help": "Print the mutants; run nothing. With --format json, each has the byte offsets, line and column of the text it changes and the ID --replay takes.",
     "positional": false,
     "required": false,
     "takes_value": false

@@ -1358,6 +1358,19 @@ def module_plan(path: Path, src: bytes, shown: str) -> Plan:
                 decision_points=0, nested_functions=0, mutants=[], src=src)
 
 
+def span(src: bytes, start: int, end: int) -> dict:
+    """
+    Where bytes ``start`` to ``end`` (exclusive) of ``src`` are: the offsets, and the line and column of each end as an
+    editor counts them (from 1, in characters). Two equal operators on one line differ here and in their IDs.
+    """
+    def place(at: int) -> tuple[int, int]:
+        line_start = src.rfind(b"\n", 0, at) + 1
+        return src.count(b"\n", 0, at) + 1, len(src[line_start:at].decode("utf-8", errors="replace")) + 1
+
+    (line, col), (end_line, end_col) = place(start), place(end)
+    return {"start": start, "end": end, "line": line, "col": col, "end_line": end_line, "end_col": end_col}
+
+
 def still_parses(path: Path, before: bytes, after: bytes) -> str | None:
     """None when the mutated file still parses, else why not; a file that did not parse before is not checked."""
     lang = language(path)
