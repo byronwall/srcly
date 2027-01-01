@@ -109,7 +109,7 @@ def test_a_probe_tells_survivors_that_change_the_output_from_the_rest(shop, caps
     assert {v for (line, *_), v in got.items() if line == 11} == {"not-reached"}  # no parcel count over 50
     hit = next(r["probe"] for r in survivors if (r["line"], r["new"]) == (8, ">="))
     assert hit["diff"] == ['output line 8: "100 True 100" → "100 True 90"']
-    assert res["probe"]["counts"]["proven"] == list(got.values()).count("proven")
+    assert res["probe"]["counts"]["proven"] == sum(r["probe"]["verdict"] == "proven" for r in survivors)
     assert res["probe"]["reach"] == "lines"
     assert (shop / "shop.py").read_text() == SHOP
 
