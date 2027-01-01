@@ -172,6 +172,7 @@ class _Strip(ast.NodeTransformer):
     """What runs at import: each function's body emptied; its defaults, decorators and annotations kept."""
 
     def _fn(self, node):
+        node.body = []  # first: what the body holds is dropped, so it is not visited
         self.generic_visit(node)
         node.body = [ast.Pass()]
         return node
@@ -560,7 +561,50 @@ def _own_group():
             raise
 
 
-def _launch(session, job):
+class Ends:
+    """
+    Wakes the loop as soon as a child ends, where a look every 20 ms leaves its place empty for 10 ms on average. Off
+    (the loop then only looks) when the project's own code already watches its children or its signals.
+    """
+
+    def __init__(self):
+        self.fd = self._in = None
+        was = signal.getsignal(signal.SIGCHLD)
+        if was not in (signal.SIG_DFL, signal.SIG_IGN):
+            return
+        out, self._in = os.pipe()
+        os.set_blocking(out, False)
+        os.set_blocking(self._in, False)
+        try:
+            before = signal.set_wakeup_fd(self._in, warn_on_full_buffer=False)
+        except ValueError:  # not the main thread
+            before = None
+        if before != -1:
+            if before is not None:
+                signal.set_wakeup_fd(before)
+            os.close(out)
+            os.close(self._in)
+            return
+        self.was = was
+        signal.signal(signal.SIGCHLD, lambda *_: None)
+        self.fd = out
+
+    def seen(self):
+        try:
+            os.read(self.fd, 4096)
+        except BlockingIOError:
+            pass
+
+    def off(self):
+        """In a child: the tests see the signals as the project left them."""
+        if self.fd is not None:
+            signal.set_wakeup_fd(-1)
+            signal.signal(signal.SIGCHLD, self.was)
+            os.close(self.fd)
+            os.close(self._in)
+
+
+def _launch(session, job, ends):
     global NOW
     path = os.path.join(DIR, f"{job['id']}.json")
     if _temp(job):
@@ -569,6 +613,7 @@ def _launch(session, job):
     if pid == 0:
         try:
             _own_group()
+            ends.off()
             signal.signal(signal.SIGTERM, signal.SIG_DFL)
             null = os.open(os.devnull, os.O_RDWR)
             for fd in (0, 1, 2):
@@ -649,6 +694,7 @@ def serve(session):
     signal.signal(signal.SIGTERM, _kill_children)
     pending, buf, open_in = collections.deque(), b"", True
     looked = 0.0
+    ends = Ends()
     while open_in or running:
         while pending and len(running) < JOBS:
             if _low(pending[0]):
@@ -656,11 +702,14 @@ def serve(session):
                     break  # what ends soon gives its temp folder back
                 _full(pending.popleft())
                 continue
-            _launch(session, pending.popleft())
+            _launch(session, pending.popleft(), ends)
         wait = 0.02 if running else None
-        if open_in:
-            ready, _, _ = select.select([IN], [], [], wait)
-            if ready:
+        listen = [fd for fd in (IN if open_in else None, ends.fd) if fd is not None]
+        if listen:
+            ready, _, _ = select.select(listen, [], [], wait)
+            if ends.fd in ready:
+                ends.seen()
+            if open_in and IN in ready:
                 data = os.read(IN, 1 << 20)
                 if not data:  # srcly closed the pipe: it is done, or gone
                     open_in = False
