@@ -1744,6 +1744,12 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
             notes.append(f"{_n(len(moved), 'kill')} counted on a later failing test: the first ones pass alone with the "
                          f"mutant, so they fail only after other tests ran ({_some(sorted(set(moved)))})")
 
+    def no_room(c: runners.Cold) -> bool:
+        """Whether the check after a stopped run (``Cold.sound``) could not run because the disk was full: it ends the run."""
+        if c.lost:
+            life.progress.full = life.progress.full or c.lost
+        return bool(life.progress.full)
+
     def disk_full(r: dict) -> bool:
         """Whether the disk is too full to run ``r``'s mutant: it is then not run, and no later mutant is either."""
         if not life.progress.full and runners.low_disk():
@@ -1835,6 +1841,8 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
         if isinstance(runner, runners.Cold):
             limit = max(limit, cold_limit[0] or 0)  # a warm worker that stopped had a shorter one
             if not runner.sound(limit):
+                if no_room(runner) and disk_full(r):
+                    return r
                 raise SystemExit(unsound(runner))
         clock.write(target, data)
         if isinstance(runner, runners.Cold):
@@ -2037,10 +2045,11 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
             c, clock_ = start(s)
             while True:
                 try:
-                    if c.stopped and work and not (errors or stop) and not c.sound(cold_limit[0]) and not stop:
+                    if (c.stopped and work and not (errors or stop or life.progress.full)
+                            and not c.sound(cold_limit[0]) and not stop and not no_room(c)):
                         s = swap(s)
                         c, clock_ = start(s)
-                        if not c.sound(cold_limit[0]) and not stop:
+                        if not c.sound(cold_limit[0]) and not stop and not no_room(c):
                             raise SystemExit(unsound(c))
                 except BaseException as e:  # noqa: BLE001 - raised again on the main thread
                     with lock:

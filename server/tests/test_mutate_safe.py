@@ -93,6 +93,34 @@ def test_without_a_warm_session_srcly_stops_when_the_copy_no_longer_passes(shop,
 # --- writes and deletes ----------------------------------------------------------------------------------------------
 
 
+@pytest.mark.parametrize("cold,nth", [(True, 1), (False, 1), (False, 2)], ids=["cold", "warm", "warm, in the new copy"])
+def test_a_disk_that_fills_up_during_the_check_after_a_stopped_run_ends_the_run(shop, monkeypatch, cold, nth):
+    # The check cannot run then. That says nothing about the tests, and the results so far stay.
+    quick(monkeypatch, 1.0, 1.5)
+    sound, run, asked = runners.Cold.sound, runners.Cold.run, []
+
+    def check(self, timeout):
+        if self.stopped:
+            asked.append("check")
+        return sound(self, timeout)
+
+    def full(self, timeout, **kw):
+        if asked[-1:] != ["check"]:
+            return run(self, timeout, **kw)
+        asked.append("run")
+        if asked.count("check") < nth:
+            return "not-a-kill", "1 failed", 0
+        self.stopped = True
+        return "not-run", runners.disk_why(), 0  # as ``run`` says it when the disk fills up; by now it has room again
+
+    monkeypatch.setattr(runners.Cold, "sound", check)
+    monkeypatch.setattr(runners.Cold, "run", full)
+    out = shop({"shop.py": TILL, "test_shop.py": TILL_TESTS}, ["shop.py:return 0::return 3", "shop.py:a + b::a - b", "shop.py:a + b::b"],
+               jobs=1, cold=cold)
+    assert asked.count("check") == nth
+    assert out["unfinished"]["reason"] == out["end"]["reason"] == "disk" and out["counts"]["not-run"] >= 1
+
+
 def test_a_scratch_folder_that_is_a_link_is_left_alone(tmp_path, monkeypatch):
     shop = tmp_path / "shop"
     (shop / "books").mkdir(parents=True)

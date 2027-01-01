@@ -756,6 +756,7 @@ class Cold:
         self.took = 0.0  # the last run's seconds
         self.left_out: dict[str, str] = {}  # tests ``steady`` leaves out of this and every later run -> why
         self.stopped = False  # a run here was killed or died, so it cleaned up nothing: see ``sound``
+        self.lost = ""  # why the check of ``sound`` gave no answer
 
     @property
     def runs_alone(self) -> bool:
@@ -797,9 +798,12 @@ class Cold:
         Whether the tests still pass here with nothing changed, asked only after a run that was killed or died: it may
         have left a lock file or half a database, which would fail the next mutant's tests, or hide what they see.
         """
+        self.lost = ""
         if self.stopped:
             self.focus, self.stopped = None, False
-            self.stopped = self.run(timeout)[0] != "survived" or self.ran == []
+            outcome, why, _ = self.run(timeout)
+            self.stopped = outcome != "survived" or self.ran == []
+            self.lost = why if outcome == "not-run" else ""  # the disk filled up: that says nothing about the tests
         return not self.stopped
 
     def _wait(self, timeout: float, stall: float | None) -> str:
