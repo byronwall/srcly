@@ -52,11 +52,24 @@ def _rows(result: dict) -> list[tuple[str, dict]]:
     return [(f["symbol"], r) for f in result.get("functions", [result]) for r in f.get("rows", []) if r["kind"] != "control"]
 
 
+def by_statement(rows: list[tuple[dict, dict]]) -> dict[tuple, list[tuple[dict, dict]]]:
+    """(function, row) pairs grouped by (file, statement) as the report lists them: the statement of the best lead first."""
+    groups: dict[tuple, list[tuple[dict, dict]]] = {}
+    for _, (f, r) in sorted(enumerate(rows), key=lambda x: (not x[1][1].get("lead", True), x[1][1].get("rank", 0), x[0])):
+        groups.setdefault((f["file"], r.get("statement") or r["line"]), []).append((f, r))
+    return groups
+
+
 def order(result: dict) -> list[list[str]]:
     """The mutants without a verdict, [ID, function] each, as the report lists them: for ``--confirm --top``."""
-    left = [(s, r) for s, r in _rows(result) if r["outcome"] in PUT_OFF]
-    left.sort(key=lambda x: (x[1]["outcome"] != UNCONFIRMED, not x[1].get("lead", True), x[1].get("rank", 0)))
-    return [[r["id"], s] for s, r in left]
+    rows = [(f, r) for f in result.get("functions", [result]) for r in f.get("rows", []) if r["kind"] != "control"]
+    return [[r["id"], f["symbol"]] for outcome in PUT_OFF
+            for hits in by_statement([x for x in rows if x[1]["outcome"] == outcome]).values() for f, r in hits]
+
+
+def finished(result: dict) -> bool:
+    """Whether the run got to every mutant it planned. Its record has no row for one that did not run."""
+    return not any(r["outcome"] == "not-run" for _, r in _rows(result))
 
 
 class Chosen(holdout.Holdout):
@@ -86,15 +99,22 @@ class Chosen(holdout.Holdout):
                              + (" (--needs-cold runs the ones that nothing in memory judged)" if top and not needs_cold
                                 and NEEDS_COLD in rows.values() else ""))
         self.keys = left[:top] if top else left
-        super().__init__(None, [i for i, _ in self.keys])
+        super().__init__(None, [])
+        self.only = set(self.keys)  # (ID, function): two functions may read one constant, and share its mutants
+        self.kept: set[tuple[str, str]] = set()  # whose verdict is in the run's record now
         self.ids = set(old.asked.get("held") or [])  # what the run set aside stays recorded
+
+    def key(self, mid: str, symbol: str) -> tuple[str, str]:
+        return mid, symbol
 
     def end(self, result: dict) -> None:
         """The receipt's ``confirmed``: what this session settled, and what the run still has no verdict on."""
         now = {(r["id"], s): r["outcome"] for s, r in _rows(result)}
-        settled = [k for k in self.keys if now.get(k, "not-run") != "not-run"]
+        ran = [k for k in self.keys if now.get(k, "not-run") != "not-run"]
+        settled = [k for k in ran if k in self.kept]
         left = [r["outcome"] for k, r in self.old.rows.items() if r["outcome"] in PUT_OFF and k not in settled]
         result["confirmed"] = {"run": self.run, "chosen": len(self.keys), "settled": len(settled),
+                               "unsaved": len(ran) - len(settled), "finished": bool(self.old.asked.get("finished")),
                                "gone": len(self.only - self.found), "changed": self.old.counts["changed"],
                                "left": {UNCONFIRMED: left.count(UNCONFIRMED), "needs_cold": left.count(NEEDS_COLD)}}
 
@@ -124,15 +144,19 @@ def count(c: dict) -> str:
 def lines(res: dict) -> list[str]:
     """What the report says of the mutants with no verdict, under its counts."""
     if c := res.get("confirmed"):
-        out = [f"Cold runs for {c['settled']} of {c['chosen']} chosen mutant{'' if c['chosen'] == 1 else 's'} of {c['run']}; only they are in this report."]
+        out = [f"Cold runs for {c['settled'] + c['unsaved']} of {c['chosen']} chosen mutant{'' if c['chosen'] == 1 else 's'} of {c['run']}; only they are in this report."]
+        if c["unsaved"]:
+            out.append(f"{c['unsaved']} of these results could not be saved with that run, which still has no verdict there.")
         if c["gone"]:
-            out.append(f"{c['gone']} of them {'is' if c['gone'] == 1 else 'are'} no longer in the code.")
+            out.append(f"{c['gone']} of them {'is' if c['gone'] == 1 else 'are'} no longer in the code where that run had them.")
         if c["changed"]:
             out.append(f"Since that run: {', '.join(c['changed'][:SHOW])}"
                        + (f" and {len(c['changed']) - SHOW} more" if len(c["changed"]) > SHOW else "")
                        + ". These verdicts are for the code and the tests as they are now, not as that run had them.")
         if sum(c["left"].values()):
             out.append(f"Still without a verdict there: {_left(c['left'])}. Next: srcly mutate --confirm {c['run']}")
+        elif not c["finished"]:
+            out.append(f"Every result of that run has its verdict now, but it stopped before all its mutants ran. Next: srcly mutate --resume {c['run']}")
         else:
             out.append(f"Every mutant of that run has its verdict now: srcly mutate --resume {c['run']} prints them all.")
         return out

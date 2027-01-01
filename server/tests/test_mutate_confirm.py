@@ -1,6 +1,8 @@
 """srcly mutate with the cold runs left out (--no-confirm), and given later (--confirm): what has no verdict never reads as one."""
 
 import json
+import os
+import re
 import subprocess
 import sys
 import threading
@@ -9,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from app.services.mutate import command, confirm, runners
+from app.services.mutate import command, confirm, progress, runners
 
 LIBRARY = '''\
 LIMIT = 3
@@ -229,7 +231,7 @@ def test_confirming_all_of_them_gives_the_verdicts_of_a_whole_run(library, capsy
     assert all(r["runner"] == "cold" and r["cold"] for r in rows.values())
     assert sum(res["counts"].values()) == len(rows) and "confirmation" not in res
     assert res["confirmed"] == {"run": first["run"]["id"], "chosen": len(open_), "settled": len(open_), "gone": 0,
-                                "changed": [], "left": {"unconfirmed": 0, "needs_cold": 0}}
+                                "changed": [], "unsaved": 0, "finished": True, "left": {"unconfirmed": 0, "needs_cold": 0}}
 
 
 def test_the_record_then_holds_the_whole_run(library, capsys):
@@ -644,3 +646,106 @@ def test_an_error_in_one_copy_stops_the_others_at_once(library, capsys, beside):
     with pytest.raises(RuntimeError, match="disk is gone"):
         _run(capsys, cold=True, jobs=2, timeout=30, replaces=[f"library.py:days * 2::__import__('time').sleep({n})" for n in (60, 61)])
     assert time.monotonic() - t < 20
+
+
+# --- what a confirmation runs, and what it says it did ----------------------------------------------------------
+
+def _saved(capsys, at=None, **kw) -> str:
+    return _run(capsys, at, no_confirm=True, **kw)["run"]["id"]
+
+
+def test_a_confirmation_runs_the_tests_of_that_run(library, capsys):
+    _tests(library, "\n\ndef test_fine():\n    fine(4, False)\n")
+    (library / "fees.py").write_text("def fee(n):\n    return n + 1\n")
+    (library / "test_fees.py").write_text("""from pathlib import Path
+
+from fees import fee
+
+
+def test_fee():
+    fee(1)
+    code = {}
+    exec(Path("library.py").read_text(), code)
+    assert code["fine"](4, False) == 8
+""")
+    res = _run(capsys, within=["library.py", "fees.py"], no_confirm=True)
+    mid = next(r["id"] for (fn, _), r in _rows(res).items() if fn.startswith("fine@") and (r["line"], r["old"]) == (9, "2"))
+    now = _run(capsys, cmd=[], confirm_run="last", ids=[mid])
+    assert sorted(now["tests"]) == ["test_fees.py", "test_library.py"] and set(_verdicts(now).values()) == {"killed"}
+
+
+def test_an_id_of_another_function_now_is_gone(library, capsys):
+    (library / "library.py").write_text("def retail():\n    return 1 + 2\n\n\ndef wholesale():\n    return 3 + 4\n")
+    (library / "test_library.py").write_text("import library\n\n\ndef test_prices():\n    library.retail(), library.wholesale()\n")
+    res = _run(capsys, within=["library.py"], no_confirm=True)
+    mid = next(i for fn, i in _rows(res) if fn.startswith("retail@"))
+    text = (library / "library.py").read_text()
+    (library / "library.py").write_text(text.replace("retail", "x").replace("wholesale", "retail").replace("x", "wholesale"))
+    now = _run(capsys, cmd=[], confirm_run="last", ids=[mid])
+    assert now["confirmed"]["gone"] == 1 and now["confirmed"]["settled"] == 0 and _rows(now) == {}
+
+
+def test_top_counts_a_shared_constant_once_for_each_function(library, capsys):
+    (library / "library.py").write_text("LIMIT = 3\n\n\ndef most():\n    return LIMIT\n\n\ndef least():\n    return -LIMIT\n")
+    (library / "test_library.py").write_text("import library\n\n\ndef test_limits():\n    library.most(), library.least()\n")
+    res = _run(capsys, within=["library.py"], no_confirm=True)
+    shared = {i for _, i in _rows(res) if sum(i == j for _, j in _rows(res)) == 2}
+    assert shared
+    now = _run(capsys, cmd=[], confirm_run="last", top=1, needs_cold=True)
+    assert len(_rows(now)) == now["confirmed"]["chosen"] == now["confirmed"]["settled"] == 1
+
+
+def test_top_follows_the_statements_as_the_report_groups_them(library, capsys):
+    (library / "library.py").write_text("def price():\n    return 1 + 2\n\n\ndef fee():\n    return 3\n")
+    (library / "test_library.py").write_text("import library\n\n\ndef test_prices():\n    library.price(), library.fee()\n")
+    text = _text(capsys, None, replaces=["library.py:1::4", "library.py:3::6", "library.py:2::5"], no_confirm=True)
+    listed = re.findall(r"^  .*\[(m[0-9a-f]+)\]$", text, re.M)
+    assert len(listed) == 3
+    now = _run(capsys, cmd=[], confirm_run="last", top=2)
+    assert {i for _, i in _rows(now)} == set(listed[:2])
+
+
+def test_a_verdict_that_could_not_be_saved_is_not_settled(library, capsys, monkeypatch):
+    _saved(capsys, "library.py:can_borrow")
+
+    def full(self):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(progress.Progress, "_save", full)
+    now = _run(capsys, cmd=[], confirm_run="last")
+    assert now["confirmed"]["settled"] == 0 and now["confirmed"]["unsaved"] == now["confirmed"]["chosen"] > 0
+    assert sum(now["confirmed"]["left"].values()) == now["confirmed"]["chosen"]
+
+
+def test_a_run_that_was_cut_short_has_mutants_without_a_verdict(library, capsys, monkeypatch):
+    parts = iter([FEW])
+
+    def part(self, jobs):
+        if n := next(parts, None):
+            return n
+        raise KeyboardInterrupt
+
+    with monkeypatch.context() as m:
+        m.setattr(progress.Progress, "_part", part)
+        with pytest.raises(KeyboardInterrupt):
+            command.run("library.py:fine", PYTEST, no_confirm=True)
+    capsys.readouterr()
+    text = _text(capsys, None, cmd=[], confirm_run="last")
+    assert "Every mutant" not in text and "stopped before" in text and "--resume" in text
+
+
+def test_two_confirmations_of_a_run_do_not_go_at_once(library, capsys, monkeypatch):
+    run_id = _saved(capsys, "library.py:can_borrow")
+    said, run = [], runners.Cold.run
+
+    def second(self, *a, **kw):
+        if not said:
+            said.append(subprocess.run([sys.executable, "-c", "import sys; from app.cli import main; main()", "mutate", "--confirm", run_id],
+                                       capture_output=True, text=True, timeout=60,
+                                       env=os.environ | {"PYTHONPATH": str(Path(command.__file__).parents[3])}))
+        return run(self, *a, **kw)
+
+    monkeypatch.setattr(runners.Cold, "run", second)
+    _run(capsys, cmd=[], confirm_run=run_id)
+    assert said[0].returncode != 0 and "still running" in said[0].stderr
+

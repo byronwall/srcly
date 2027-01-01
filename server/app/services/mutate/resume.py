@@ -11,6 +11,7 @@ cannot prove which results a changed helper, fixture or package leaves alone. Co
 
 from __future__ import annotations
 
+import fcntl
 import json
 import os
 import re
@@ -29,7 +30,30 @@ class Old:
         self.receipts: set[str] = set()  # files in the checkout that srcly wrote itself (--receipt)
         self.counts: dict = {"reused": 0, "again": 0, "new": 0, "changed": []}
         self._changed: dict[tuple[int, bool], list[str]] = {}
+        self._lock = None
         self.put_off = False  # this run leaves its cold runs out too, so a row without one is as good as it gets
+
+    def lock(self) -> None:
+        """One session at a time goes on with a run: two would take the same session number and mix their rows."""
+        try:
+            self._lock = open(self.folder / "lock", "w")
+        except OSError:
+            return  # nor can this session write its rows there
+        try:
+            fcntl.flock(self._lock, fcntl.LOCK_EX | fcntl.LOCK_NB)  # the system lets go of it when srcly dies
+        except BlockingIOError:
+            self.close()
+            raise SystemExit(f"srcly mutate: {self.folder.name}: another srcly mutate that goes on with that run is still running")
+        except OSError:
+            pass  # a file system without locks
+
+    def close(self) -> None:
+        if self._lock is not None:
+            self._lock.close()
+
+    def tests(self) -> set[str]:
+        """The test files of the run's sessions, Git-root-relative."""
+        return {t for s in self.states.values() for t in s["tests"]}
 
     def _since(self, session: int, now: dict, cold: bool = False) -> list[str]:
         if (session, cold) not in self._changed:
@@ -95,7 +119,10 @@ def load(name: str, here: Path, held: bool = False, no_verdict: bool = False) ->
         raise SystemExit(f"srcly mutate: {flag} {folder.name}: that run is still running (process {pid})")
     if not Path(asked["cwd"]).is_dir():
         raise SystemExit(f"srcly mutate: {flag} {folder.name}: the folder it ran from is gone: {asked['cwd']}")
-    rows: dict[tuple[str, str], dict] = {}
+    old = Old(folder, asked, {}, {})
+    if not held:
+        old.lock()  # before its rows are read
+    rows = old.rows
     for line in (folder / progress.ROWS).read_bytes().splitlines() if (folder / progress.ROWS).exists() else []:
         try:
             row = json.loads(line)
@@ -103,8 +130,8 @@ def load(name: str, here: Path, held: bool = False, no_verdict: bool = False) ->
             continue  # a line cut by a crash
         if row["kind"] != "control":
             rows[row["id"], row["symbol"]] = row  # the newest wins; two functions may read one constant, and share its mutants
-    states = {int(f.stem.split("-")[1]): s for f in folder.glob("state-*.json") if (s := _json(f))}
-    return Old(folder, asked, rows, states)
+    old.states = {int(f.stem.split("-")[1]): s for f in folder.glob("state-*.json") if (s := _json(f))}
+    return old
 
 
 def _json(file: Path) -> dict:

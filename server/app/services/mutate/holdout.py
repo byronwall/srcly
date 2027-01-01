@@ -25,8 +25,8 @@ class Holdout:
         self.ids: set[str] = set()  # set aside by this run
         self.found: set[str] = set()  # of ``only``, the ones the code still has
 
-    def split(self, mutants: list, id_of: Callable) -> tuple[list, int]:
-        """The mutants that run, the control always, and how many were set aside."""
+    def split(self, mutants: list, id_of: Callable, symbol: str) -> tuple[list, int]:
+        """Of the mutants of function ``symbol``, the ones that run, the control always, and how many were set aside."""
         kept = []
         aside = 0
         for m in mutants:
@@ -34,8 +34,8 @@ class Holdout:
             if m.kind == "control":
                 kept.append(m)
             elif self.only is not None:
-                if mid in self.only:
-                    self.found.add(mid)
+                if (key := self.key(mid, symbol)) in self.only:
+                    self.found.add(key)
                     kept.append(m)
             elif self.percent is not None and held(mid, self.percent):
                 self.ids.add(mid)
@@ -43,6 +43,9 @@ class Holdout:
             else:
                 kept.append(m)
         return kept, aside
+
+    def key(self, mid: str, symbol: str):
+        return mid
 
     def end(self, result: dict) -> None:
         if self.ids:

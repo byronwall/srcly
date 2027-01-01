@@ -194,6 +194,8 @@ class Progress:
                 line["since"] = moved  # a verdict of other tests or other code than the rest of this run's
             self._file.write(json.dumps(line) + "\n")
             self._file.flush()
+            if isinstance(self.hold, confirm.Chosen):
+                self.hold.kept.add((row["id"], target.plan.symbol))
         except OSError:
             pass
 
@@ -235,8 +237,10 @@ class Progress:
         if confirming and self.state:
             self.old.since(self.state)
         self.hold.end(result)
-        if self.asked is not None and not confirming and (left := confirm.order(result)):
-            self.asked["order"] = left
+        if self.asked is not None and not confirming:
+            self.asked["finished"] = self.cut is None and confirm.finished(result)
+            if left := confirm.order(result):
+                self.asked["order"] = left
         if self.old is not None and self.state and not confirming:
             result["resumed"] = {"run": self.id, **self.old.counts}
         if self._file is not None or (self.old is not None and self.state):

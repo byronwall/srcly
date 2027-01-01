@@ -534,6 +534,7 @@ def run(at: str | list[str] | None, cmd: list[str], *, tests: list[str] | None =
                 if ids and (top or needs_cold):
                     raise SystemExit("srcly mutate: --id names the mutants; give no --top or --needs-cold with it")
                 old = resume.load(confirm_run, here, no_verdict=True)
+                life.own("record", old.close)
                 chosen = confirm.Chosen(old, top, ids, needs_cold)
                 asked = {**asked, **old.asked["asked"], **({"timeout": timeout} if timeout is not None else {})}
                 here = Path(old.asked["cwd"])
@@ -545,6 +546,7 @@ def run(at: str | list[str] | None, cmd: list[str], *, tests: list[str] | None =
                                      f"asked; give only --budget, --jobs, --timeout, {'--tests, ' if held_out else ''}--format or "
                                      "--receipt with it")
                 old = resume.load(carry_on or held_out, here, held=bool(held_out))
+                life.own("record", old.close)
                 given = {"timeout": timeout} if timeout is not None else {}
                 if tests:
                     given["tests"] = [str(here / t) for t in tests]
@@ -561,7 +563,7 @@ def run(at: str | list[str] | None, cmd: list[str], *, tests: list[str] | None =
                 raise SystemExit("srcly mutate: --hold-out sets srcly's own mutants aside; give no --undo or --replay with it")
             wrote = [*(old.asked.get("receipts", []) if old else []), *([receipt] if receipt else [])]
             done = life.progress = progress.Progress(None if replay else {"cwd": str(here), "asked": asked, "receipts": wrote}
-                                                     | ({"order": old.asked.get("order")} if chosen else {}),
+                                                     | ({k: old.asked.get(k) for k in ("order", "finished")} if chosen else {}),
                                                      None if undo else budget, life.started, old, hold, no_confirm)
             try:
                 code = _start(life, result, here, fmt=fmt, list_only=list_only, replay=replay, jobs=jobs, undo=undo,
@@ -984,11 +986,11 @@ def _run(result: dict, at, cmd, tests, cold, timeout, limit, fmt, list_only, pat
             result["replayed_as"] = sid(hit[0])
         own = [m for m in own if m.kind == "control"] + hit
     if record is None and not (specs and not at):
-        own, aside = life.progress.hold.split(own, sid)
+        own, aside = life.progress.hold.split(own, sid, plan.symbol)
         if aside:
             result["aside"] = aside
     if isinstance(life.progress.hold, confirm.Chosen):
-        cms, _ = life.progress.hold.split(cms, lambda m: m.id)
+        cms, _ = life.progress.hold.split(cms, lambda m: m.id, plan.symbol)
     ms = own + cms
     groups = {sid(m): fn_name for m in own}
     controls: dict[str, gen.Mutant | None] = {}
@@ -1224,7 +1226,7 @@ def _own_target(path: Path, top: Path, cwd: Path, plan, limit: int | None, sessi
     if limit is not None:
         own = [m for m in own if m.kind == "control"] + [m for m in own if m.kind != "control"][:limit]
     if hold is not None:
-        own, aside = hold.split(own, lambda m: _sid(rel_top, src, m))
+        own, aside = hold.split(own, lambda m: _sid(rel_top, src, m), plan.symbol)
         if aside:
             res["aside"] = aside
     fn_name = plan.symbol if plan.start >= 0 else None
@@ -1412,6 +1414,8 @@ def _run_many(result: dict, ats: list[str], changed: bool, base: str | None, max
         rels = sorted({t.rel_top for t in targets if t in live or t.result["scope"].get("left_out")})
         imported = sorted(affected.importers(top, rels))
         inside, outside = callers.in_folder(imported, top, run_dir)
+        if isinstance(life.progress.hold, confirm.Chosen):  # fewer functions than that run had, but never fewer tests
+            inside = sorted({*inside, *(t for t in life.progress.old.tests() if (top / t).is_file())})
         if outside:
             notes.append(f"{_n(len(outside), 'test file')} that import the files are outside {_where(run_dir, top)} and "
                          f"need their own package's runner: {', '.join(os.path.relpath(top / x, cwd) for x in outside)}")
@@ -3125,9 +3129,7 @@ def _outcomes(fns: list[dict], res: dict) -> list[str]:
 
 def _by_statement(rows: list[tuple[dict, dict]], noun: str) -> list:
     """(function, row) pairs grouped by statement, leads first: how many statements, then the report's lines."""
-    groups: dict[tuple, list[dict]] = {}
-    for _, (f, r) in sorted(enumerate(rows), key=lambda x: (not x[1][1].get("lead", True), x[1][1].get("rank", 0), x[0])):
-        groups.setdefault((f["file"], r.get("statement") or r["line"]), []).append(r)
+    groups = {k: [r for _, r in hits] for k, hits in confirm.by_statement(rows).items()}
     out: list = [len(groups)] if groups else []
     for i, ((file, line), hits) in enumerate(groups.items()):
         fn = hits[0].get("function")
