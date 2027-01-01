@@ -25,7 +25,7 @@ from app.services.findings import stakes
 
 WHAT = {
     "boundary": "an import that breaks a promise in srcly.toml [boundaries]",
-    "untested-property-target": "a pure function such as a parser that no test runs",
+    "untested-property-target": "a pure JavaScript or TypeScript function, such as a parser, that no test names",
     "settled-result-ignored": "`Promise.allSettled` over writes whose failures nobody reads",
     "parent-then-children": "a row and its child rows created with no transaction",
     "solid-returned-cleanup": "a cleanup function returned from `onMount` or `createEffect`, which Solid ignores",

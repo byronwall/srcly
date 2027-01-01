@@ -86,7 +86,8 @@ def _blockers(
     partial = bool(why) and counted
     # ``files`` is None when a tool does not say what it checked. An idle rule's checker checked other rules' files only.
     if not why and not any(runs[t.id].files != [] and rule not in runs[t.id].idle for t in checkers):
-        why = [("not-applicable", f"no {name} checked a file")]
+        reads = f" (it reads {property_targets.READS})" if rule == property_targets.RULE else ""
+        why = [("not-applicable", f"no {name} checked a file{reads}")]
     if not why and rule is not None and not reporters and not owners and fam == "tsc" and _no_ts_code(rule):
         why = [("unknown", f"{rule} is not a TypeScript diagnostic code: check the spelling")]
     elif view is not None:
@@ -104,10 +105,21 @@ def _blockers(
 
 
 def _unread(unread: dict[str, str]) -> str:
-    """``could not check 2 files: a.ts (permission denied), b.ts (parse error)``."""
-    names = [f"{Path(p).name} ({why})" for p, why in sorted(unread.items())[:3]]
-    more = f" and {len(unread) - 3} more" if len(unread) > 3 else ""
-    return f"could not check {len(unread)} file{'s' if len(unread) != 1 else ''}: {', '.join(names)}{more}"
+    """
+    The files by reason, the largest group first:
+    ``could not check 5 files: 4 outside every tsconfig (a.js, b.js, c.js, …), d.ts (permission denied)``.
+    """
+    groups: dict[str, list[str]] = {}
+    for path, why in sorted(unread.items()):
+        groups.setdefault(why, []).append(Path(path).name)
+    ordered = sorted(groups.items(), key=lambda g: -len(g[1]))
+    parts = [
+        f"{names[0]} ({why})" if len(names) == 1 else f"{len(names)} {why} ({', '.join(names[:3])}{', …' if len(names) > 3 else ''})"
+        for why, names in ordered[:3]
+    ]
+    rest = sum(len(names) for _, names in ordered[3:])
+    more = f" and {rest} more" if rest else ""
+    return f"could not check {len(unread)} file{'s' if len(unread) != 1 else ''}: {', '.join(parts)}{more}"
 
 
 def _status(blocked: list[tuple[list[Blocker], bool]]) -> RuleStatus:

@@ -33,7 +33,7 @@ export const formatPrice = (cents: number) => `$${cents / 100}`;
 
 ### untested-property-target
 
-A pure function with a shape that a property test can check, with 3 or more decision points, and no test that names it. The shapes are a string parser, a pair such as encode and decode, a sort comparator, and a cleanup that gives the same answer twice. It needs Node.js 18 or newer. Only `srcly findings` runs this rule, not the app or `report`.
+A pure function with a shape that a property test can check, with 3 or more decision points, and no test that names it. The shapes are a string parser, a pair such as encode and decode, a sort comparator, and a cleanup that gives the same answer twice. It reads JavaScript and TypeScript, and needs Node.js 18 or newer. With no such file to read, its count is `N/A` and the line names these languages; that does not mean there is nothing to test. When it reads only some files, the line counts the others by reason. Only `srcly findings` runs this rule, not the app or `report`.
 
 ```ts
 // src/duration.ts

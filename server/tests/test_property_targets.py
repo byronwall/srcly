@@ -9,7 +9,7 @@ import pytest
 from app.services import scopes
 from app.services.dataflow.availability import ENGINE_DIR, Availability
 from app.services.dataflow.engine import EngineRegistry
-from app.services.findings import listing, property_targets
+from app.services.findings import listing, property_targets, rules
 from app.services.findings.model import FindingsResult
 from app.services.findings.tools import Tool, run
 
@@ -50,6 +50,8 @@ def test_without_a_typescript_engine_the_count_is_na_with_the_reason(tmp_path, f
     payload = _count(tool)
     assert payload["count"] is None and payload["rules"][0]["count"] is None
     assert reason in payload["reason"]
+    if payload["rules"][0]["status"] == "not-applicable":
+        assert payload["reason"] == "no srcly property targets checked a file (it reads JavaScript and TypeScript)"
     assert payload["rules"][0]["status"] == status
     other = Tool(id="other", tool="other", label="other", source="test", root=tmp_path, extensions=(".py",), timeout=10)
     other.rules = ("other-rule",)
@@ -58,6 +60,37 @@ def test_without_a_typescript_engine_the_count_is_na_with_the_reason(tmp_path, f
     everything = listing.build(tmp_path, FindingsResult(root=str(tmp_path), status="ok", tools=runs, findings=[]), [other, tool])
     assert everything["count"] == total
     assert registry.live_count() == 0
+
+
+def test_srcly_rules_names_the_languages_the_rule_reads(tmp_path):
+    listed = rules.run(tmp_path, names=["untested-property-target"])
+    assert "JavaScript or TypeScript" in listed
+
+
+class _Engine:
+    """An engine that read ``files`` and found nothing."""
+
+    def __init__(self, files: list[str]) -> None:
+        self.files = files
+
+    def probe(self, root: Path) -> Availability:
+        return Availability(True)
+
+    def run_once(self, root: Path, op: str) -> dict:
+        return {
+            "outcome": "ok", "generation": 1, "programHash": "h", "tsconfig": "tsconfig.json", "typescript": "5", "nullProof": True,
+            "reason": None, "targets": [], "excluded": [], "files": self.files,
+            "counts": {"files": len(self.files), "functions": 0, "targets": 0, "excluded": 0},
+        }
+
+
+def test_files_the_engine_did_not_read_are_counted_by_reason(tmp_path):
+    (tmp_path / "tsconfig.json").write_text("{}")
+    for name in ("shelf.ts", "popup.js", "panel.js", "worker.js", "badge.js"):
+        (tmp_path / name).write_text("export const x = 1;\n")
+    payload = _count(property_targets.PropertyTargetTool(tmp_path, registry=_Engine(["shelf.ts"])))
+    assert payload["count"] is None and payload["partial"]
+    assert payload["reason"] == "srcly property targets: could not check 4 files: 4 outside every tsconfig (badge.js, panel.js, popup.js, …)"
 
 
 @pytest.fixture

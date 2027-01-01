@@ -33,6 +33,8 @@ from app.services.findings.tools import Tool, ToolFailed, timeout_for
 RULE = "untested-property-target"
 MIN_POINTS = 3
 KIND = "property-targets"
+READS = "JavaScript and TypeScript"
+"""The languages the rule reads: ``srcly findings`` names them when it checked no file, so N/A is not read as "nothing to test"."""
 SUFFIXES = (".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs")
 _TEST_SKIP = {"node_modules", ".git", "dist", "build", "coverage", ".venv", "venv", "__pycache__"}
 
