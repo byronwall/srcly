@@ -38,6 +38,23 @@ import sys
 import pytest
 
 
+# System programs that read nothing of the project, by their full path. Python's own ``platform`` module starts ``uname``.
+HARMLESS = {folder + "/" + name for folder in ("/usr/bin", "/bin") for name in ("uname", "sw_vers", "nproc", "whoami")}
+
+
+def _harmless(exe, env):
+    """True when ``subprocess`` starts one of them for ``exe``: a project's own ``uname`` that comes first on PATH is not one."""
+    if os.path.dirname(exe):
+        return exe in HARMLESS
+    for folder in os.get_exec_path(env):
+        if not os.path.isabs(folder):
+            return False
+        path = os.path.join(folder, exe)
+        if os.access(path, os.X_OK):
+            return path in HARMLESS
+    return False
+
+
 def _watch(paths):
     """
     Says in the file ``paths`` what this Python is, and then each thing it reads that ``--resume`` has no hash of: a
@@ -67,7 +84,10 @@ def _watch(paths):
         busy.append(1)  # what follows opens a file itself
         try:
             if event in ("subprocess.Popen", "os.exec", "os.posix_spawn", "os.system"):
-                note("started", os.path.basename(os.fsdecode(args[0])).split()[0])
+                exe = os.fsdecode(args[0])
+                if event == "subprocess.Popen" and _harmless(exe, args[3]) or event == "os.posix_spawn" and exe in HARMLESS:
+                    return
+                note("started", os.path.basename(exe).split()[0])
             elif event == "socket.connect":
                 note("reached", str(args[1])[:200])
             elif isinstance(args[0], (str, bytes, os.PathLike)):

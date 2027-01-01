@@ -663,6 +663,8 @@ srcly also keeps no result of a run whose inputs moved under it: a package insta
 
 With pytest, srcly also watches what else the tests read while nothing is changed: a file outside the checkout, the imports and the system's folders, a database file, a connection, a program that they start. It has no hash of those, so it keeps no result of such a run, and the `Resumed` line names the first one.
 
+Four programs are an exception, because they read nothing of the project: `uname` (which Python's `platform` module starts), `sw_vers`, `nproc` and `whoami`. The tests must start the one in `/usr/bin` or `/bin` directly, not through a shell.
+
 It cannot see the clock, a flaky test, something that a test reads only with a mutant in place, or, with the other runners, any of the things above. After a change there, start a new run.
 
 ## Are the new tests good, or do they fit the list? (`--hold-out`)
