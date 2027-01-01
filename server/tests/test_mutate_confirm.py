@@ -482,3 +482,165 @@ def test_the_controls_run_side_by_side_when_the_mutants_after_them_will(library,
 def test_copies_are_made_when_they_pay():
     assert command._worth_copies(200, 8, 0.5, 1.5) and command._worth_copies(12, 4, 20, 2)
     assert not command._worth_copies(5, 8, 0.3, 1.5) and not command._worth_copies(200, 1, 0.5, 0.1)
+
+
+# --- what may not turn into a wrong verdict ---------------------------------------------------------------------
+
+def _tests(library, text):
+    (library / "test_library.py").write_text("from library import can_borrow, fine, unread\n" + text)
+
+
+@pytest.mark.parametrize("end", ["time.sleep(60)", "os.abort()"], ids=["hangs", "crashes"])
+def test_a_test_that_hangs_or_crashes_alone_did_not_pass_alone(library, capsys, end):
+    _tests(library, f"""import os, time
+seen = []
+
+
+def test_first():
+    seen.append(1)
+
+
+def test_fine():
+    if fine(4, False) != 8 and not seen:
+        {end}
+    assert fine(4, False) == 8
+""")
+    res = _run(capsys, cold=True, replaces=["library.py:days * 2::days * 3"], timeout=4)
+    row, = _rows(res).values()
+    assert row["outcome"] == "not-a-kill" and row["no_answer"] == ["test_library.py::test_fine"]
+    assert ("ran past 4 s" if "sleep" in end else "SIGABRT") in row["why"] and "not fail" not in row["why"]
+
+
+def test_another_test_that_fails_alone_still_carries_the_kill(library, capsys):
+    _tests(library, """import time
+seen = []
+
+
+def test_first():
+    seen.append(1)
+
+
+def test_fine():
+    if fine(4, False) != 8 and not seen:
+        time.sleep(60)
+    assert fine(4, False) == 8
+
+
+def test_fine_too():
+    assert fine(5, False) == 10
+""")
+    row, = _rows(_run(capsys, cold=True, replaces=["library.py:days * 2::days * 3"], timeout=4)).values()
+    assert row["outcome"] == "killed" and row["failed"] == ["test_library.py::test_fine_too"]
+    assert row["no_answer"] == ["test_library.py::test_fine"] and "passed_over" not in row
+
+
+def test_a_kill_whose_check_never_ran_is_not_one(library, capsys, monkeypatch):
+    run = runners.Cold.run
+
+    def full(self, *a, **kw):
+        if kw.get("only") and (self.cwd / "library.py").read_text() == LIBRARY:
+            return "not-run", "the disk is full", 0
+        return run(self, *a, **kw)
+
+    res = _run(capsys, cold=True, replaces=["library.py:days * 2::days * 3"])
+    assert set(_verdicts(res).values()) == {"killed"}
+    monkeypatch.setattr(runners.Cold, "run", full)
+    res = _run(capsys, cold=True, replaces=["library.py:days * 2::days * 3"])
+    assert res["control"]["outcome"] == "not-run" and res["control"]["why"] == "the disk is full"
+
+
+def test_when_tests_collide_a_survivor_runs_again_too(library, capsys, beside):
+    want = _verdicts(_run(capsys, "library.py:fine", limit=FEW))
+    assert "killed" in want.values()
+    beside.seen.clear()
+
+    def shared_cache(live, mutated):
+        if live > 1 and mutated:
+            return "survived", "1 passed", 1
+        if live > 1 and any(m and n > 1 for n, m in beside.seen):
+            return "killed", "the cache is stale", 0
+
+    beside.answer = shared_cache
+    assert _verdicts(_run(capsys, "library.py:fine", cold=True, jobs=3, limit=FEW)) == want
+
+
+def test_a_mutant_past_the_limit_beside_others_gets_its_verdict_alone(library, capsys, beside):
+    def slow(live, mutated):
+        if live > 1:
+            time.sleep(2.5)
+            return ("survived", "3 passed", 3) if mutated else None
+        return ("timeout", "ran past 2 s", 0) if mutated and sum(m for _, m in beside.seen) > 2 else None
+
+    beside.answer = slow
+    res = _run(capsys, "library.py:fine", cold=True, jobs=3, limit=3, timeout=2)
+    assert set(_verdicts(res).values()) == {"timeout"}
+
+
+def test_a_stopped_run_leaves_nothing_for_the_next_mutant_beside_others(library, capsys, beside):
+    _tests(library, """import time
+from pathlib import Path
+
+
+def test_fine():
+    assert not Path("lock").exists(), "locked"
+    Path("lock").touch()
+    if fine(4, False) != 8:
+        time.sleep(60)
+    Path("lock").unlink()
+
+
+def test_member():
+    fine(4, True)
+""")
+    res = _run(capsys, cold=True, jobs=2, timeout=5,
+               replaces=["library.py:days * 2::days * 3", "library.py:days * 2::days * 4", "library.py:days < 1::days < 2",
+                         "library.py:return days\n::return days + 1\n"])
+    assert sorted(_verdicts(res).values()) == ["survived", "survived", "timeout", "timeout"]
+    assert res["cold_jobs"] == 2 and not any("beside each other" in n for n in res["notes"])
+
+
+def test_each_write_in_a_copy_is_later_than_the_one_before(library, capsys, beside):
+    at = {}
+    beside.answer = lambda live, mutated: None
+    run = runners.Cold.run
+
+    def watched(self, *a, **kw):
+        at.setdefault(self.cwd, []).append(int((self.cwd / "library.py").stat().st_mtime))
+        return run(self, *a, **kw)
+
+    runners.Cold.run, before = watched, runners.Cold.run
+    try:
+        _run(capsys, "library.py:fine", cold=True, jobs=1, limit=6)
+    finally:
+        runners.Cold.run = before
+    times, = at.values()
+    assert times[1:] == sorted(set(times[1:]))  # each run follows a write, but the baseline
+
+
+def test_the_pytest_cache_is_empty_without_the_plugin_too(library, capsys):
+    (library / "pytest.ini").write_text("[pytest]\naddopts = --lf\n")
+    _tests(library, """
+
+def test_two():
+    assert fine(4, False) != 12
+
+
+def test_three():
+    assert fine(4, False) != 16
+""")
+    cmd = ["env", "PYTHONPATH=.", sys.executable, "-m", "pytest", "-q"]
+    res = _run(capsys, cmd=cmd, cold=True, jobs=1, replaces=["library.py:days * 2::days * 3", "library.py:days * 2::days * 4"])
+    assert set(_verdicts(res).values()) == {"killed"}
+
+
+def test_an_error_in_one_copy_stops_the_others_at_once(library, capsys, beside):
+    def breaks(live, mutated):
+        if mutated and live > 1:
+            if sum(m and n > 1 for n, m in beside.seen) == 2:
+                raise RuntimeError("the disk is gone")
+
+    beside.answer = breaks
+    t = time.monotonic()
+    with pytest.raises(RuntimeError, match="disk is gone"):
+        _run(capsys, cold=True, jobs=2, timeout=30, replaces=[f"library.py:days * 2::__import__('time').sleep({n})" for n in (60, 61)])
+    assert time.monotonic() - t < 20

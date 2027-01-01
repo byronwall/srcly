@@ -1509,6 +1509,7 @@ class _Slot:
     env: dict
     cmd: list
     scratch: Path
+    clock: Clock  # one for the copy's whole life: a second one could give a file the same second and size again
     stopped: bool = False  # a run in it was killed or died: see ``runners.Cold.sound``
 
 
@@ -1659,40 +1660,67 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
         """
         A cold kill counts on a test that also fails alone with the mutant: one that fails only after others ran in the
         same process can be their doing. The failing tests are tried in order, ``ALONE`` of them; when none fails
-        alone, the run is not a kill. A test that fails alone without the mutant too needs the tests before it: it
-        cannot be judged alone, and the baseline passed it in this order, so the kill stands.
+        alone, the run is not a kill. A test that hangs or crashes alone says neither. A test that fails alone without
+        the mutant too needs the tests before it: it cannot be judged alone, and the baseline passed it in this order,
+        so the kill stands.
         """
         if r["outcome"] == "not-run":
             r.pop("passed_over", None)
+            r.pop("no_answer", None)
         if r["outcome"] != "killed" or not r.get("failed") or not c.runs_alone:
             return
         if c.kind == "pytest" and len(r["failed"]) == 1 and c.passed == 0:
             r["alone"] = "fails"  # no other test ran
             return
-        over = []
+        over: list[str] = []
+        lost: dict[str, str] = {}  # test -> how its run alone ended with no answer
+        focus = c.focus
         for test in r["failed"][:ALONE]:
+            if lost and not c.sound(cap):
+                break  # what the lost run left behind could fail the next one
+            c.focus = focus
             write(data)
             try:
                 outcome, why, _ = c.run(cap, only=test)
             finally:
                 write(orig)
+            fails = outcome == "killed" and test in c.failed
+            evidence = c.evidence
+            if fails and test not in alone_clean:
+                c.focus = None
+                outcome, said, _ = c.run(cap, only=test)
+                if outcome == "not-run":
+                    why = said
+                else:
+                    alone_clean[test] = outcome == "survived"
             if outcome == "not-run":
                 r.update(outcome=outcome, why=why, failed=[])
                 r.pop("evidence", None)
                 return
-            if outcome == "killed" and test in c.failed:
-                evidence = c.evidence
-                if test not in alone_clean:
-                    c.focus = None
-                    alone_clean[test] = c.run(cap, only=test)[0] == "survived"
+            if fails:
+                if not alone_clean[test]:
+                    c.stopped = True  # or the kill left something behind: the tests must pass before the next mutant
                 r["alone"] = "fails" if alone_clean[test] else "needs others"
-                if over:
-                    r.update(why=why, passed_over=over, failed=[t for t in r["failed"] if t not in over])
+                if over or lost:
+                    skip = (*over, *lost)
+                    r.update(why=why, failed=[t for t in r["failed"] if t not in skip])
+                    r.update({k: v for k, v in (("passed_over", over), ("no_answer", list(lost))) if v})
                     if "evidence" in r:
-                        r["evidence"] = [*evidence, *(e for e in r["evidence"] if e["test"] not in (test, *over))]
+                        r["evidence"] = [*evidence, *(e for e in r["evidence"] if e["test"] not in (test, *skip))]
                 return
-            over.append(test)
-        not_alone(r, over, len(r["failed"]))
+            if outcome in ("timeout", "crashed"):
+                lost[test] = why
+            else:
+                over.append(test)
+        if not lost:
+            return not_alone(r, over, len(r["failed"]))
+        test, how = next(iter(lost.items()))
+        r.update(outcome="not-a-kill", failed=[], no_answer=list(lost),
+                 why=f"{test} failed with the mutant, but its run alone with the mutant gave no answer ({how}), so srcly cannot say "
+                     "whether it fails by itself")
+        if over:
+            r["passed_over"] = over
+        r.pop("evidence", None)
 
     def not_alone(r: dict, over: list[str], of: int) -> None:
         said = (f"{over[0]} failed with the mutant" if len(over) == 1 else
@@ -2008,7 +2036,7 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
             plain_copy(other, t.rel_top, t.plan.src)
         made = _Slot(other, other / run_dir.relative_to(top),
                      runners.pytest_temp(runners.copy_env(top, other) | {"SRCLY_ROOT": str(other)}, scratch),
-                     runners.copy_cmd(top, other, given_cmd), scratch / f"cold-{n}")
+                     runners.copy_cmd(top, other, given_cmd), scratch / f"cold-{n}", Clock(other))
         if "SRCLY_LEAVE_OUT" in env:
             made.env["SRCLY_LEAVE_OUT"] = env["SRCLY_LEAVE_OUT"]
         made.scratch.mkdir(exist_ok=True)
@@ -2017,7 +2045,7 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
     def slot(i: int) -> _Slot:
         """The i-th copy for cold runs: the run's own first, then copies made on demand."""
         while len(slots) <= i:
-            slots.append(another() if slots else _Slot(copy, ccwd, env, cmd, scratch / "cold-0"))
+            slots.append(another() if slots else _Slot(copy, ccwd, env, cmd, scratch / "cold-0", clock))
             slots[-1].scratch.mkdir(exist_ok=True)
         if i == 0 and getattr(runner, "stopped", False):  # the warm runs' copy is the first cold runs' too
             slots[0].stopped, runner.stopped = True, False
@@ -2030,42 +2058,75 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
             slots[slots.index(s)] = new
         if s.copy != copy:
             reaper.clear(str(s.copy))
-        notes.append("the tests no longer passed in a copy where a run was stopped, with nothing changed (it left something "
-                     "behind): a new copy took its place")
+        notes.append("the tests no longer passed in a copy with nothing changed (a run that was stopped, or a test that failed, left "
+                     "something behind): a new copy took its place")
         new.stopped = True  # it has to pass once, too
         return new
 
     def unsound(c: runners.Cold) -> str:
         last = (c.last_output or "").strip().splitlines()
-        return ("srcly mutate: after a run that was stopped, the tests no longer pass with nothing changed"
+        return ("srcly mutate: after a run that was stopped, or a test that failed, the tests no longer pass with nothing changed"
                 f"{f' ({_one_line(last[-1], 120)})' if last else ''}, so no later mutant can be judged; stopped")
 
-    def together(width: int, run_tests: list[str]) -> str:
-        """Run the unmutated tests in ``width`` copies at once: what went wrong in one of them, or ''."""
-        got: list = [None] * width
-        cs = [runners.Cold(s.ccwd, s.cmd, run_tests, s.scratch, s.env) for s in slots[:width]]
+    def fit(c: runners.Cold, s: _Slot, start, cap: float) -> tuple[runners.Cold, _Slot]:
+        """
+        The runner and its copy, once the tests pass there with nothing changed: asked only after a run that was stopped
+        or a kill that may have left something behind. A copy where they don't is replaced, and the new one must pass.
+        """
+        if c.stopped and not c.sound(cap) and not c.closed and not no_room(c):
+            s = swap(s)
+            c = start(s)
+            if not c.sound(cap) and not c.closed and not no_room(c):
+                raise SystemExit(unsound(c))
+        s.stopped = c.stopped
+        return c, s
 
-        def probe(i: int) -> None:
-            c = cs[i]
+    def together(width: int, run_tests: list[str]) -> tuple[str, float]:
+        """Run the unmutated tests in ``width`` copies at once: what went wrong in one of them, or '', and the seconds."""
+        live: list[runners.Cold] = []
+        got: list = []
+
+        def start(s: _Slot) -> runners.Cold:
+            c = runners.Cold(s.ccwd, s.cmd, run_tests, s.scratch, s.env)
+            c.stopped = s.stopped
+            live.append(c)
+            return c
+
+        def probe(i: int, c: runners.Cold, s: _Slot) -> None:
             try:
                 got[i] = c.run(cold_limit[0])
             except Exception as e:  # noqa: BLE001 - a probe that cannot run counts as a clash
                 got[i] = ("not-a-kill", " ".join(str(e).split()), 0)
-            finally:
-                c.close()
+            s.stopped = c.stopped and (got[i][0] != "survived" or c.ran == [])
 
-        ths = [threading.Thread(target=probe, args=(i,), daemon=True) for i in range(width)]
-        try:
-            for th in ths:
-                th.start()
-            for th in ths:
-                th.join()
-        except BaseException:  # Ctrl+C: kill the tests, and no thread starts another run
-            for c in cs:
-                c.close()
-            raise
-        clash = next((g for g in got if g is None or g[0] != "survived"), False)
-        return "" if clash is False else "no answer" if clash is None else f"{clash[0]}: {_one_line(clash[1], 120)}"
+        def once() -> tuple[str, float]:
+            got[:] = [None] * width
+            ths = [threading.Thread(target=probe, args=(i, start(s), s), daemon=True) for i, s in enumerate(slots[:width])]
+            t = time.perf_counter()
+            try:
+                for th in ths:
+                    th.start()
+                for th in ths:
+                    th.join()
+            except BaseException:  # Ctrl+C: kill the tests, and no thread starts another run
+                for c in live:
+                    c.close()
+                for th in ths:
+                    if th.ident is not None:
+                        th.join(timeout=30)
+                raise
+            secs = time.perf_counter() - t
+            clash = next((g for g in got if g is None or g[0] != "survived"), False)
+            return "" if clash is False else "no answer" if clash is None else f"{clash[0]}: {_one_line(clash[1], 120)}", secs
+
+        suspect = any(s.stopped for s in slots[:width])
+        clash, secs = once()
+        if clash and suspect:
+            # A run that was stopped there may have left a lock file behind, which is no clash: put those right first.
+            for s in [s for s in slots[:width] if s.stopped]:
+                fit(start(s), s, start, cold_limit[0])
+            clash, secs = once()
+        return clash, secs
 
     def cold_runs(todo: list[tuple[dict, bytes, _Target]], run_tests: list[str]) -> None:
         """Each (row, mutated bytes, target) runs cold, up to ``jobs`` at once, each in its own copy; the row takes its outcome."""
@@ -2077,9 +2138,7 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
         if width > max(wide[0], 1) and not isinstance(runner, runners.WarmSession):
             # The pytest session probed its own width. Here every copy runs the tests unmutated at once first: when
             # one fails, the tests collide side by side (a fixed port, a file, a database) and cold runs go one by one.
-            tt = time.perf_counter()
-            clash = together(width, run_tests)
-            secs = time.perf_counter() - tt
+            clash, secs = together(width, run_tests)
             if clash:
                 notes.append(f"the tests fail when {width} copies run at once ({clash}): cold runs went one at a time")
                 wide[0], width = 0, 1
@@ -2098,29 +2157,29 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
         errors: list[BaseException] = []
         stop: list[bool] = []
 
-        def start(s: _Slot) -> tuple[runners.Cold, Clock]:
+        def start(s: _Slot) -> runners.Cold:
             c = runners.Cold(s.ccwd, s.cmd, run_tests, s.scratch, s.env)
             c.touched_file, c.stopped = touched_file(s.copy, s.scratch), s.stopped
             with lock:
+                c.closed = bool(errors or stop)
                 live.append(c)
-            return c, Clock(s.copy)
+            return c
+
+        def failed(e: BaseException) -> None:
+            """Raised again on the main thread; the runs beside it are stopped, for no verdict of this part is used."""
+            with lock:
+                errors.append(e)
+            for c in list(live):
+                c.close()
 
         def worker(s: _Slot) -> None:
-            c, clock_ = start(s)
+            c = start(s)
             while True:
                 try:
-                    if (c.stopped and work and not (errors or stop or life.progress.full)
-                            and not c.sound(cold_limit[0]) and not stop and not no_room(c)):
-                        s = swap(s)
-                        c, clock_ = start(s)
-                        if not c.sound(cold_limit[0]) and not stop and not no_room(c):
-                            raise SystemExit(unsound(c))
-                except BaseException as e:  # noqa: BLE001 - raised again on the main thread
-                    with lock:
-                        errors.append(e)
-                    return
-                finally:
-                    s.stopped = c.stopped
+                    if work and not (errors or stop or life.progress.full):
+                        c, s = fit(c, s, start, most)
+                except BaseException as e:  # noqa: BLE001
+                    return failed(e)
                 with lock:
                     if not work or errors or stop:
                         return
@@ -2131,7 +2190,7 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
                 try:
                     if target.read_bytes() != orig or t.path.read_bytes() != orig:
                         raise SystemExit(f"srcly mutate: {t.rel_top} changed in a copy or the checkout during the run; stopped")
-                    clock_.write(target, data)
+                    s.clock.write(target, data)
                     m = t.by_id.get(r["id"])
                     span = fspan(t, m, data) if m is not None else None
                     c.focus = (target, span) if span is not None else None
@@ -2139,7 +2198,7 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
                     try:
                         outcome, why, _ = c.run(most)
                     finally:
-                        clock_.write(target, orig)
+                        s.clock.write(target, orig)
                     secs = time.perf_counter() - tt
                     if outcome == "survived" and c.ran == []:
                         outcome, why = "not-a-kill", "no test ran"
@@ -2147,14 +2206,14 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
                     r["secs"] = round(r.get("secs", 0.0) + secs, 3)
                     r.update(outcome=outcome, why=why, failed=list(c.failed) if outcome == "killed" else [], runner="cold")
                     cold_evidence(r, c)
-                    if outcome == "crashed":
-                        r["crash"] = cause_of(r, c, most, lambda d: clock_.write(target, d), data, orig)
-                    stand_cold(r, c, most, lambda d: clock_.write(target, d), data, orig)
+                    if outcome == "crashed" and width > 1 and isinstance(runner, runners.Cold):
+                        r["crash"] = dict(c.crash, cause="unchecked")  # it runs again alone (``all_cold``), which finds the cause
+                    elif outcome == "crashed":
+                        r["crash"] = cause_of(r, c, most, lambda d: s.clock.write(target, d), data, orig)
+                    stand_cold(r, c, most, lambda d: s.clock.write(target, d), data, orig)
                     r["cold"]["outcome"] = r["outcome"]
-                except BaseException as e:  # noqa: BLE001 - raised again on the main thread
-                    with lock:
-                        errors.append(e)
-                    return
+                except BaseException as e:  # noqa: BLE001
+                    return failed(e)
                 finally:
                     s.stopped = c.stopped
 
@@ -2410,7 +2469,7 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
         """Cold runs with nothing beside them, in the run's own copy."""
         was, wide[0] = wide[0], 0
         for r, _, _ in todo:
-            for k in ("crash", "cold", "alone", "passed_over", "evidence"):
+            for k in ("crash", "cold", "alone", "passed_over", "no_answer", "evidence"):
                 r.pop(k, None)
         cold_runs(todo, run_tests)
         wide[0] = was
@@ -2427,8 +2486,8 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
         """
         Mutants with no warm runner. Several run at once, each in its own copy, when that pays. They then get more time,
         as much as the unmutated tests are slower beside each other, so several that hang wait together, once. A crash,
-        or a kill that no test confirmed by itself, runs again alone. When the unmutated tests no longer pass side by
-        side after the part, so does everything that did not survive.
+        a kill that no test confirmed by itself, or a run that ended only in that extra time runs again alone. When the
+        unmutated tests no longer pass side by side after the part, the whole part does.
         """
         rows, todo = [], []
         for m, t in part:
@@ -2451,13 +2510,16 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
                 del clean_crashes[crashed:]  # seen beside others
                 alone_clean.clear()
                 # So may be a kill whose test did not fail alone: another run beside that check can have changed its end.
-                again = [x for x in todo if x[0]["outcome"] == "crashed" or x[0]["outcome"] == "not-a-kill" and x[0].get("passed_over")]
-                hit = [x for x in todo if x[0]["outcome"] in ("killed", "timeout", "not-a-kill") and x not in again]
-                if hit and not life.progress.full and (clash := together(wide[0], run_tests)) and not runners.low_disk():
-                    notes.append(f"the unmutated tests failed beside each other after the mutants ({clash}): {_n(len(hit), 'mutant')} ran again "
+                again = [x for x in todo if x[0]["outcome"] == "crashed" or x[0].get("no_answer")
+                         or x[0]["outcome"] == "not-a-kill" and x[0].get("passed_over")
+                         or x[0]["outcome"] != "timeout" and x[0].get("cold", {}).get("secs", 0) > cold_limit[0]]
+                # Tests that collide can also pass with a mutant they would catch alone: no verdict of the part holds then.
+                rest = [x for x in todo if x[0]["outcome"] != "not-run" and x not in again]
+                if rest and not life.progress.full and (clash := together(wide[0], run_tests)[0]) and not runners.low_disk():
+                    notes.append(f"the unmutated tests failed beside each other after the mutants ({clash}): {_n(len(rest), 'mutant')} ran again "
                                  "alone, and the rest one at a time")
                     wide[0] = 0
-                    again += hit
+                    again += rest
                 alone(again)
         result["confirm_s"] = round(result.get("confirm_s", 0.0) + time.perf_counter() - tt, 2)
         return rows

@@ -83,8 +83,26 @@ def test_a_cold_run_that_is_stopped_does_not_decide_the_next_mutant(shop, monkey
     assert got == ["timeout", "survived"], out["rows"]
 
 
-def test_without_a_warm_session_srcly_stops_when_the_copy_no_longer_passes(shop, monkeypatch):
+@pytest.mark.parametrize("jobs", [1, 3])
+def test_without_a_warm_session_a_copy_that_no_longer_passes_is_replaced_too(shop, monkeypatch, jobs):
     quick(monkeypatch, 1.0, 4.0)
+    out = shop({"shop.py": TILL, "test_shop.py": TILL_TESTS},
+               ["shop.py:return 0::return 60", "shop.py:return a + b::return a - b"], jobs=jobs, cold=True)
+    assert [r["outcome"] for r in out["rows"] if r["kind"] != "control"] == ["timeout", "survived"]
+    assert jobs > 1 or any("a new copy took its place" in n for n in out["notes"])
+
+
+def test_srcly_stops_when_a_new_copy_does_not_pass_either(shop, monkeypatch):
+    quick(monkeypatch, 1.0, 4.0)
+    sound = runners.Cold.sound
+
+    def never_again(self, timeout):
+        was = self.stopped
+        sound(self, timeout)
+        self.stopped = was
+        return not was
+
+    monkeypatch.setattr(runners.Cold, "sound", never_again)
     with pytest.raises(SystemExit, match="with nothing changed"):
         shop({"shop.py": TILL, "test_shop.py": TILL_TESTS},
              ["shop.py:return 0::return 60", "shop.py:return a + b::return a - b"], jobs=1, cold=True)

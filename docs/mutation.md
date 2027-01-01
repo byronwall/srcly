@@ -238,7 +238,7 @@ While tests run, the folder around that unused clone is closed, and srcly checks
 
 ### A run that is stopped
 
-A test process that is killed, because it ran past a limit, or that dies cleans up nothing. A lock file or half a database that it leaves in its copy could fail the tests of the next mutant, which would then count as killed. So before srcly judges another mutant in that copy with a cold run, the tests must pass there with nothing changed. When they don't, a new copy takes its place, and the tests must pass there too; a note says so. When they fail in the new copy as well, what the stopped run left is outside the copies (a shared database, a fixed port), and the run ends with the results it has. Runs that have no warm session have only one copy, so they end at once. Each check costs one run of the tests, and only after a run that was stopped.
+A test process that is killed, because it ran past a limit, or that dies cleans up nothing. A lock file or half a database that it leaves in its copy could fail the tests of the next mutant, which would then count as killed. So before srcly judges another mutant in that copy with a cold run, the tests must pass there with nothing changed. When they don't, a new copy takes its place, and the tests must pass there too; a note says so. When they fail in the new copy as well, what the stopped run left is outside the copies (a shared database, a fixed port), and the run ends with the results it has. A control that runs with no warm session has no other copy to go to, so there the run ends at once. Each check costs one run of the tests, and only after a run that was stopped or a kill by a test that [cannot be judged alone](#a-kill-holds-up-alone).
 
 ### Disk space
 
@@ -261,8 +261,11 @@ Without a warm session (`node --test`, `bun test`, `--cold`, a setup the warm se
 
 - Before the first ones, every copy runs the unmutated tests at the same time. When one fails, the tests collide (a fixed port, a file, a database), and the mutants run one at a time. They also do when the copies together are no faster, because the tests use many cores already.
 - Mutants beside others get a longer time limit: as many times longer as the unmutated tests took beside each other. So several mutants that hang wait together, once.
-- A mutant that crashed beside others runs again alone, and that answer counts. So does one that a test caught beside others when no test then failed by itself.
-- After each part with a kill or a timeout, the unmutated tests run side by side once more. When they fail now, every mutant of the part that did not survive runs again alone, and the rest of the run goes one at a time.
+- A mutant that crashed beside others runs again alone, and that answer counts. So does one that a test caught beside others when no test then failed by itself, and one that finished only in the longer time.
+- After each part, the unmutated tests run side by side once more. When they fail now, the whole part runs again alone, survivors too, and the rest of the run goes one at a time.
+- When one copy's run ends in an error, srcly stops the others.
+
+A collision that needs a mutant on both sides (two tests that share a file outside the copies, say, and clash only when one fails) passes the unmutated runs, so srcly cannot see it. Use `--jobs 1` for tests that share such a thing.
 
 A note says when srcly went one at a time and why. `--jobs 1` always does. The `Runner` line and `cold_jobs` in the receipt say how many ran at once.
 
@@ -277,7 +280,8 @@ Some tests fail only after many others ran in the same process: a mutant makes o
 - It fails alone: the kill counts (`alone: "fails"`).
 - It passes alone: the kill does not count on that test (`passed_over`). srcly tries the next failing test, five at most in a run, and the first one that fails alone carries the kill. When more failed, the reason says how many it did not try.
 - None fails alone: the mutant is not a kill, and the reason names the test. It is not a survivor either, because a test did fail.
-- It fails alone with nothing changed too: it needs the tests before it, so it cannot be judged alone. The kill counts when it passes without the mutant after the same tests (`alone: "needs others"`).
+- It hangs or crashes alone: that is no answer (`no_answer`), neither a pass nor a fail. srcly tries the next failing test. When none of them fails alone, the mutant is not a kill, and the reason says how the run alone ended.
+- It fails alone with nothing changed too: it needs the tests before it, so it cannot be judged alone. The kill counts when it passes without the mutant after the same tests (`alone: "needs others"`). In a cold run such a failure can also come from something the kill left behind, such as a lock file, so the tests must pass with nothing changed in that copy before its next mutant.
 
 In the warm pytest session these are extra forked children, and a kill by the first test that runs was alone already. A cold kill costs one more start of pytest, which runs the one test. With Bun, which runs every test file in one process, srcly reruns the failing test's file alone. Vitest and `node --test` give each test file a process of its own, so srcly reruns nothing there, and a test that leans on an earlier test of its own file still counts. The same holds for pytest when srcly's plugin does not load.
 

@@ -866,6 +866,8 @@ class Cold:
         if self.kind == "bun":
             self.junit.unlink(missing_ok=True)
             full += ["--reporter=junit", f"--reporter-outfile={self.junit}"]
+        if self.kind == "pytest" and not self.plugin:
+            self._clear_cache()
         # A temp folder of its own, emptied after the run: a killed test cleans up nothing.
         own = temp / f"c{next(_temps)}" if temp is not None else None
         if own is not None:
@@ -880,6 +882,14 @@ class Cold:
         finally:
             if own is not None:
                 clear(str(own))
+
+    def _clear_cache(self) -> None:
+        """Pytest's cache in the copy, when srcly's plugin cannot give the run one of its own: ``--lf`` reads it."""
+        root = Path(self.env.get("SRCLY_ROOT") or self.cwd)
+        for folder in (self.cwd, *self.cwd.parents):
+            if not folder.is_relative_to(root):
+                return
+            clear(str(folder / ".pytest_cache"))
 
     def _start(self, full: list[str], extra: dict[str, str], timeout: float, stall: float | None) -> tuple[str, str, int]:
         # The output goes to a file, not a pipe: a child that keeps the pipe open would hold the run until its timeout,
