@@ -731,15 +731,28 @@ class Cold:
         # The test files the last run ran, or None when srcly cannot tell (node --test, or no report).
         self.ran: list[Path] | None = None
         self.failed: list[str] = []  # the tests the last run failed
+        self.passed = 0
         self.last_report: dict | None = None  # the last Vitest report
 
-    def run(self, timeout: float) -> tuple[str, str, int]:
-        full = self.cmd + (bun_paths(self.tests) if self.kind == "bun" else self.tests) + self.plugin
+    @property
+    def runs_alone(self) -> bool:
+        """
+        Whether ``run`` can run one failing test by itself: a pytest test, and with Bun, which runs every test file in
+        one process, the test's file. Vitest and ``node --test`` already give each file a process of its own.
+        """
+        return bool(self.plugin) or (self.kind == "bun" and len(self.tests) > 1)
+
+    def run(self, timeout: float, only: str | None = None) -> tuple[str, str, int]:
+        """Run the tests, or only the failing test ``only`` (as ``failed`` names it), when the runner ``runs_alone``."""
+        tests = [only.split(" > ")[0]] if only and self.kind == "bun" else self.tests
+        full = self.cmd + (bun_paths(tests) if self.kind == "bun" else tests) + self.plugin
         self.ran, self.failed, self.evidence, self.crash = None, [], [], None
         for file in (self.ran_file, self.failed_file, self.evidence_file, self.now_file, self.done_file):
             file.unlink(missing_ok=True)
         extra = {"SRCLY_RAN": str(self.ran_file), "SRCLY_FAILED": str(self.failed_file),
                  "SRCLY_NOW": str(self.now_file), "SRCLY_DONE": str(self.done_file)}
+        if only and self.kind == "pytest":
+            extra["SRCLY_ONLY"] = only
         if self.plugin and self.focus is not None:
             extra.update(SRCLY_EVIDENCE=str(self.evidence_file), SRCLY_TARGET=str(self.focus[0]),
                          SRCLY_SPAN=f"{self.focus[1][0]}-{self.focus[1][1]}")
@@ -773,6 +786,7 @@ class Cold:
             out = log.read()
         self.last_output = out
         outcome, why, passed = self._outcome(self.proc.returncode, out)
+        self.passed = passed
         if outcome == "crashed":
             test = self.now_file.read_text() if self.now_file.exists() else ""
             self.crash = crash_of(self.proc.returncode, test, out)
@@ -1281,12 +1295,13 @@ class WarmSession:
             return None
         return sorted(hit, key=lambda t: self.order.get(t, 0))
 
-    def mutants(self, jobs: list[tuple], timeout: float) -> list[dict]:
+    def mutants(self, jobs: list[tuple], timeout: float, stop: bool = True) -> list[dict]:
         """
         One answer per (mutated source, tests) or (mutated source, tests, file): failed/why/passed/ran/tests_run and the
         first failure's evidence, or refused, timeout or error. ``file`` is the target the source replaces (the first when left out).
+        Each child stops at its first failing test unless ``stop`` is false.
         """
-        return self._ask_all([{"op": "mutant", "src": j[0], "tests": j[1], "stop": True, "timeout": timeout,
+        return self._ask_all([{"op": "mutant", "src": j[0], "tests": j[1], "stop": stop, "timeout": timeout,
                                **({"file": str(j[2])} if len(j) > 2 and j[2] is not None else {})}
                               for j in jobs], timeout + 60)
 

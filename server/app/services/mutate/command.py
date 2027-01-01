@@ -1526,6 +1526,111 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
         else:
             r.pop("evidence", None)
 
+    alone_clean: dict[str, bool] = {}  # test -> whether it passes alone, cold, with nothing changed
+
+    def stand_cold(r: dict, c, cap: float, write, data: bytes, orig: bytes) -> None:
+        """
+        A cold kill counts on a test that also fails alone with the mutant: one that fails only after others ran in the
+        same process can be their doing. The failing tests are tried in order, ``ALONE`` of them; when none fails
+        alone, the run is not a kill. A test that fails alone without the mutant too needs the tests before it: it
+        cannot be judged alone, and the baseline passed it in this order, so the kill stands.
+        """
+        if r["outcome"] != "killed" or not r.get("failed") or not c.runs_alone:
+            return
+        if c.kind == "pytest" and len(r["failed"]) == 1 and c.passed == 0:
+            r["alone"] = "fails"  # no other test ran
+            return
+        over = []
+        for test in r["failed"][:ALONE]:
+            write(data)
+            try:
+                outcome, why, _ = c.run(cap, only=test)
+            finally:
+                write(orig)
+            if outcome == "killed" and test in c.failed:
+                evidence = c.evidence
+                if test not in alone_clean:
+                    c.focus = None
+                    alone_clean[test] = c.run(cap, only=test)[0] == "survived"
+                r["alone"] = "fails" if alone_clean[test] else "needs others"
+                if over:
+                    r.update(why=why, passed_over=over, failed=[t for t in r["failed"] if t not in over])
+                    if "evidence" in r:
+                        r["evidence"] = [*evidence, *(e for e in r["evidence"] if e["test"] not in (test, *over))]
+                return
+            over.append(test)
+        not_alone(r, over)
+
+    def not_alone(r: dict, over: list[str]) -> None:
+        said = (f"{over[0]} failed with the mutant" if len(over) == 1 else
+                f"{len(over)} tests failed with the mutant, {over[0]} first")
+        r.update(outcome="not-a-kill", failed=[], passed_over=over,
+                 why=f"{said}, but only after other tests ran: alone with the mutant {'it does' if len(over) == 1 else 'they do'} not fail")
+        r.pop("evidence", None)
+
+    def stand_warm(kills: list[tuple], texts: dict, limit: float, later: list) -> None:
+        """
+        A warm kill counts on a test that fails alone with the mutant and passes alone without it, each in a fresh
+        child. A test that passes alone with the mutant is passed over: one child runs the covering tests after it to
+        the end, and the first failing one that holds up alone carries the kill. A test that fails alone without the
+        mutant too leans on the tests before it: the kill stands when those tests and it pass unmutated, in the same
+        order. Anything else runs cold. The unmutated runs come after the mutants', so a helper that a mutant left
+        running fails them too.
+        """
+        state = []
+        for r, data, prefix, t in kills:
+            text, ran, file = texts[id(r)]
+            state.append({"r": r, "data": data, "t": t, "text": text, "ran": ran, "file": file, "prefix": prefix,
+                          "pick": r["failed"][0], "answer": None, "over": []})
+
+        def alone(pairs: list[tuple[dict, str]]) -> list[dict]:
+            return runner.mutants([(st["text"], [test], st["file"]) for st, test in pairs], limit) if pairs else []
+
+        first = [(st, st["pick"]) for st in state if len(st["prefix"]) > 1]  # else its run was already alone
+        for (st, test), a in zip(first, alone(first)):
+            if a.get("failed") != [test]:
+                st["pick"], st["over"] = None, [test]
+        search = [(st, rest) for st in state if st["pick"] is None and (rest := st["ran"][len(st["prefix"]) :])]
+        found = runner.mutants([(st["text"], rest, st["file"]) for st, rest in search], limit, stop=False) if search else []
+        tries = [(st, test) for (st, _), a in zip(search, found) for test in (a.get("failed") or [])[:ALONE]]
+        for (st, test), a in zip(tries, alone(tries)):
+            if st["pick"] is None:
+                if a.get("failed") == [test]:
+                    st["pick"], st["answer"] = test, a
+                else:
+                    st["over"].append(test)
+
+        def passes(lists: list[list[str]]) -> list[bool]:
+            return [not (a.get("failed") or a.get("timeout") or "error" in a or "refused" in a)
+                    for a in runner.checks(lists, limit)] if lists else []
+
+        picks = list(dict.fromkeys(st["pick"] for st in state if st["pick"] is not None))
+        clean = dict(zip(picks, passes([[p] for p in picks])))
+        lean = [st for st in state if st["pick"] is not None and not clean[st["pick"]] and not st["over"]
+                and len(st["prefix"]) > 1]
+        backed = {id(st) for st, ok in zip(lean, passes([st["prefix"] for st in lean])) if ok}
+        moved: list[str] = []
+        for st in state:
+            r, a = st["r"], st["answer"]
+            if st["over"]:
+                r["passed_over"] = st["over"]
+            if st["pick"] is not None and (clean[st["pick"]] or id(st) in backed):
+                r["alone"] = "fails" if clean[st["pick"]] else "needs others"
+                if a is not None:
+                    moved += st["over"][:1]
+                    r.update(failed=[st["pick"]], why=runners._short(a.get("why") or st["pick"], 200))
+                    if "evidence" in a:
+                        r["evidence"] = a["evidence"]
+                continue
+            r.pop("evidence", None)
+            r.update(outcome="", runner=None, failed=[], warm="killed",
+                     went_cold="no test that fails with the mutant fails alone with it" if st["pick"] is None else
+                     "its failing test fails without the mutant too (it leans on other tests, or on running alone)")
+            later.append((r, st["data"], st["t"]))
+        if moved:
+            notes.append(f"{_n(len(moved), 'kill')} counted on a later failing test: the first ones pass alone with the "
+                         f"mutant, so they fail only after other tests ran ({_some(sorted(set(moved)))})")
+
     clean_crashes: list[bool] = []  # the tests also crashed with nothing changed: later crashes need no check
 
     def cause_of(r: dict, c, cap: float, write, data: bytes, orig: bytes) -> dict:
@@ -1631,6 +1736,7 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
             cold_evidence(r, runner)
             if outcome == "crashed":
                 r["crash"] = cause_of(r, runner, limit, lambda d: clock.write(target, d), data, orig)
+            stand_cold(r, runner, limit, lambda d: clock.write(target, d), data, orig)
             runner.focus = None
         if warm_vt and isinstance(runner, runners.WarmVitest):
             r["runner"] = "warm"
@@ -1787,6 +1893,8 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
                     cold_evidence(r, c)
                     if outcome == "crashed":
                         r["crash"] = cause_of(r, c, cold_limit[0], lambda d: clock_.write(target, d), data, orig)
+                    stand_cold(r, c, cold_limit[0], lambda d: clock_.write(target, d), data, orig)
+                    r["cold"]["outcome"] = r["outcome"]
                 except BaseException as e:  # noqa: BLE001 - raised again on the main thread
                     with lock:
                         errors.append(e)
@@ -1954,8 +2062,6 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
             else:
                 r.update(warm="survived", secs=a.get("secs", 0.0))
                 later.append((r, data, t))  # a survivor is a lead: confirm it cold
-        # A kill counts only when its failing test passes unmutated with the same tests before it, in the same order:
-        # else it leans on a test that did not run, or on running alone.
         checked = [(r, data, prefix, t) for r, data, prefix, t in kills if prefix]
         for r, data, _, t in kills:
             if not any(r is c[0] for c in checked):
@@ -1963,13 +2069,7 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
                 later.append((r, data, t))
         if checked:
             tt = time.perf_counter()
-            for (r, data, _, t), a in zip(checked, runner.checks([p for _, _, p, _ in checked], limit)):
-                if a.get("failed") or a.get("timeout") or "error" in a or "refused" in a:
-                    r.pop("evidence", None)
-                    r.update(outcome="", runner=None, failed=[], warm="killed",
-                             went_cold="its failing test fails without the mutant too (it leans on other tests, or on "
-                                       "running alone)")
-                    later.append((r, data, t))
+            stand_warm(checked, texts, limit, later)
             result["checks_s"] = round(result.get("checks_s", 0.0) + time.perf_counter() - tt, 2)
         tt = time.perf_counter()
         probed = evidence_rounds([(r, *texts[id(r)]) for r, _, _, _ in kills
@@ -2163,6 +2263,7 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
     return _finish(result, fmt)
 
 
+ALONE = 5  # failing tests srcly tries alone before it says none of them carries the kill
 OUTCOME_TEXT = {"timeout": "timed out", "crashed": "crashed", "not-a-kill": "gave no result"}
 
 

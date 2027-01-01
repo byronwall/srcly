@@ -232,3 +232,92 @@ def test_a_node_test_file_whose_process_aborts_is_a_crash(project, tmp_path):
         assert c.run(30)[0] == "crashed" and c.crash["output"]
     finally:
         c.close()
+
+
+# --- a kill holds up alone ---------------------------------------------------------------------------
+
+# With `if not (keep)`, test_add leaves an item behind that only test_count, after it, trips over.
+CART = '''\
+CART = []
+
+
+def add(item, keep=False):
+    if keep:
+        CART.append(item)
+    return item
+'''
+TEST_CART = '''\
+from cart import CART, add
+
+
+def test_add():
+    assert add("tea") == "tea"
+
+
+def test_count():
+    add("milk")
+    assert len(CART) <= 1
+'''
+TEST_KEEP = '''
+
+def test_keep():
+    add("jam", keep=True)
+    assert "jam" in CART
+'''
+
+
+def _negate(res: dict) -> dict:
+    return next(r for r in res["rows"] if r["kind"] == "negate")
+
+
+@pytest.mark.parametrize("cold", [True, False], ids=["cold", "warm"])
+def test_a_test_that_fails_only_after_another_does_not_kill(project, mutate, cold):
+    project(cart=CART, test_cart=TEST_CART)
+    r = _negate(mutate("cart.py:add", tests=["test_cart.py"], cold=cold))
+    assert r["outcome"] == "not-a-kill" and r["passed_over"] == ["test_cart.py::test_count"] and r["failed"] == []
+    assert r["why"] == ("test_cart.py::test_count failed with the mutant, but only after other tests ran: alone with the "
+                        "mutant it does not fail")
+    assert "strength" not in r
+
+
+@pytest.mark.parametrize("cold", [True, False], ids=["cold", "warm"])
+def test_the_next_failing_test_carries_the_kill(project, mutate, cold):
+    project(cart=CART, test_cart=TEST_CART + TEST_KEEP)
+    res = mutate("cart.py:add", tests=["test_cart.py"], cold=cold)
+    r = _negate(res)
+    assert (r["outcome"], r["failed"], r["alone"]) == ("killed", ["test_cart.py::test_keep"], "fails")
+    assert r["passed_over"] == ["test_cart.py::test_count"] and "test_keep" in r["why"]
+    assert r["strength"] == "strong" and r["evidence"][0]["test"] == "test_cart.py::test_keep"
+    assert cold or (r["runner"] == "warm" and any("1 kill counted on a later failing test" in n for n in res["notes"]))
+    assert res["control"]["alone"] == "fails"
+
+
+@pytest.mark.parametrize("cold", [True, False], ids=["cold", "warm"])
+def test_a_test_that_needs_the_ones_before_it_still_kills(project, mutate, cold):
+    project(cart=CART, test_cart='''\
+from cart import CART, add
+
+
+def test_fill():
+    assert add("tea", keep=True) == "tea"
+
+
+def test_filled():
+    add("milk")
+    assert CART == ["tea"]
+''')
+    r = _negate(mutate("cart.py:add", tests=["test_cart.py"], cold=cold))
+    assert (r["outcome"], r["failed"], r["alone"]) == ("killed", ["test_cart.py::test_filled"], "needs others")
+
+
+@pytest.mark.skipif(shutil.which("bun") is None, reason="needs bun")
+def test_bun_reruns_the_failing_file_alone(project, capsys):
+    root = project()
+    (root / "cart.ts").write_text("export const CART: string[] = [];\nexport function add(item: string, keep = false) {\n"
+                                  "  if (keep) CART.push(item);\n  return item;\n}\n")
+    head = 'import { expect, test } from "bun:test";\nimport { CART, add } from "./cart";\n'
+    (root / "a.test.ts").write_text(head + 'test("adds", () => { expect(add("tea")).toBe("tea"); });\n')
+    (root / "b.test.ts").write_text(head + 'test("counts", () => { add("milk"); expect(CART.length).toBeLessThan(2); });\n')
+    command.run("cart.ts:add", ["bun", "test"], fmt="json", tests=["a.test.ts", "b.test.ts"])
+    r = _negate(json.loads(capsys.readouterr().out))
+    assert r["outcome"] == "not-a-kill" and r["passed_over"] == ["b.test.ts > counts"]
