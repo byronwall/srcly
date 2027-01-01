@@ -10,6 +10,22 @@ A design note for `srcly mutate`. A survivor is confirmed by a cold run: a new p
 
 The default keeps its verdicts. `survived` keeps its one meaning.
 
+## What it gains
+
+Whole runs on srcly's own server, before and after in turn, two passes each, seven cold runs at once. Other work was running on the Mac. Every mutant got the same verdict in every mode.
+
+| One file, 6 functions, 121 mutants | First pass | Second pass |
+| --- | --- | --- |
+| Default, before | 20.0 s | 18.7 s |
+| Default, after | 19.0 s | 18.7 s |
+| `--no-confirm` | 8.4 s | 8.4 s |
+| `--confirm` of all 43 left over | 17.9 s | 17.3 s |
+
+- **The default gains nothing to speak of.** With a warm pytest session its cold runs already went side by side.
+- **The two steps together cost more than the default:** about 26 s against 19 s. `--confirm` starts again with a copy, a baseline, a control for each function and the check beside each other. The gain is the early answer, and confirming only some.
+- **`--cold` gains the most,** above all when mutants hang, because they wait together. A small project with three hanging mutants and a 4.5 s suite took 242.8 s before and 80.7 s after (one pass).
+- **The check after each part runs every test.** Running only the tests that caught a mutant took 0.7 s against 0.8 s on a 0.1 s suite, where nearly all of the check is pytest starting, and it missed a collision between two tests that caught nothing.
+
 ## Two outcomes for a mutant with no cold run
 
 - `unconfirmed`: its tests passed in memory. Not a survivor yet.
@@ -33,6 +49,6 @@ That is about 0.1 s for each cold run. It does not pay for a second way to start
 
 **Kept bytecode.** Cold runs write no bytecode and a fresh copy has none, so each run compiles the project's files again. The table gives what keeping it would save: 0.01 to 0.09 s a run. Python would have to write it during an unmutated run, which also writes into the checkout's own linked virtual environment, and bytecode of a mutated file that stays behind would make every later mutant of it survive. Not worth it at that size.
 
-**A shorter limit for a timeout's cold run.** A mutant that hangs in memory hangs cold too, until ten times the time of all the listed tests is over. Running only the test it hung in, for ten times that test's own time, is much shorter. But it changes what `timeout` means. A mutant can make a test much slower without hanging it. When the slow test takes longer than the short limit and less than the full one, the full cold run sees it pass or fail, and the short one stops it. A survivor would then read as a timeout, which counts as detected, and the lead would be gone. This follows from the two limits; we have not seen it in a run. The short limit includes pytest's start, so the test has to become several seconds slower. With the old limit the one test waits as long as the full run does, so nothing is saved.
+**A shorter limit for a timeout's cold run.** A mutant that hangs in memory hangs cold too, until ten times the time of all the listed tests is over. Running only the test it hung in, for ten times that test's own time, is much shorter. But it changes what `timeout` means. A mutant can make a test much slower without hanging it. When the slow test takes longer than the short limit and less than the full one, the full cold run sees it pass or fail, and the short one stops it. A survivor would then read as a timeout, which counts as detected, and the lead would be gone. We saw it in a run: two mutants that make a test take 14 s, one that it still passes and one that it then fails. The full cold run (limit 36 s) called them survived and killed. The short limit (9 s) called both timeouts. Mutants that take 7 s stayed under it and kept their verdicts. With the old limit the one test waits as long as the full run does, so nothing is saved.
 
 **Every listed test in a fork of the warm session**, as a cheaper confirmation. It cannot see a value computed at import, a test that reads the file or starts a process, or damage from the fork, which are the reasons for the cold run. It costs more than `--no-confirm` and its name would promise more.
