@@ -243,19 +243,46 @@ def build(kind: str, name: str, path: Path, top: Path, src: bytes,
 
 
 def from_args(patches: list[str], replaces: list[str], cwd: Path, top: Path) -> list[tuple[Path, str, str, list, str]]:
-    """``(path, kind, name, hunks, what)`` for each ``--patch`` and ``--replace``, in the order given."""
-    out = []
-    for p in patches:
-        f = (cwd / p)
-        if not f.is_file():
-            raise SystemExit(f"srcly mutate: --patch {p}: not a file")
-        what = f"--patch {p}"
-        path, hunks = parse_patch(f.read_bytes(), cwd, top, what)
-        out.append((path, "patch", os.path.basename(p), hunks, what))
-    for r in replaces:
-        path, hunks, what = parse_replace(r, cwd, top)
-        out.append((path, "replace", _short(r.partition(":")[2]), hunks, what))
-    return out
+    """
+    ``(path, kind, name, hunks, what)`` for each ``--patch`` and ``--replace``, in the order given. When some cannot be
+    made, srcly stops here, before anything runs, and names each of them: running the others first would take the
+    same baseline twice.
+    """
+    out, bad = [], []
+    for n, (kind, arg) in enumerate([("patch", p) for p in patches] + [("replace", r) for r in replaces]):
+        try:
+            out.append((n, _patch(arg, cwd, top) if kind == "patch" else _replace(arg, cwd, top)))
+        except SystemExit as e:
+            bad.append((n, str(e)))
+    if len({spec[0] for _, spec in out}) == 1:  # several files have a stop of their own
+        for n, (path, kind, name, hunks, what) in out:
+            try:
+                if path.is_relative_to(top):
+                    build(kind, name, path, top, path.read_bytes(), hunks, what)
+            except SystemExit as e:
+                # Several --replace of one file differ only in their text.
+                bad.append((n, str(e).replace(what, f'{what} "{name}"', 1) if kind == "replace" else str(e)))
+    asked = len(patches) + len(replaces)
+    if bad and asked == 1:
+        raise SystemExit(bad[0][1])
+    if bad:
+        raise SystemExit(f"srcly mutate: {len(bad)} of {asked} changes cannot be made, so nothing ran:\n"
+                         + "\n".join(f"  {why.removeprefix('srcly mutate: ')}" for _, why in sorted(bad)))
+    return [spec for _, spec in out]
+
+
+def _patch(arg: str, cwd: Path, top: Path) -> tuple[Path, str, str, list, str]:
+    f = cwd / arg
+    if not f.is_file():
+        raise SystemExit(f"srcly mutate: --patch {arg}: not a file")
+    what = f"--patch {arg}"
+    path, hunks = parse_patch(f.read_bytes(), cwd, top, what)
+    return path, "patch", os.path.basename(arg), hunks, what
+
+
+def _replace(arg: str, cwd: Path, top: Path) -> tuple[Path, str, str, list, str]:
+    path, hunks, what = parse_replace(arg, cwd, top)
+    return path, "replace", _short(arg.partition(":")[2]), hunks, what
 
 
 def _short(text: str, n: int = 40) -> str:
