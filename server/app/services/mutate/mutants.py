@@ -1188,6 +1188,8 @@ def _tags(m: Mutant, root, py: bool, defs: dict[str, list]) -> tuple[tuple[str, 
                 and _same(op.child_by_field_name("right"), lit)
                 and _text(op.child_by_field_name("operator") or op) in ("or", "||", "??")):
             tag("fallback", "the text after or: used only when the left side is empty")
+    if m.kind == "drop-clause" and re.fullmatch(r"""\s*or\s+(?:"[^"]*"|'[^']*')""", m.old):
+        tag("fallback", "the text after or: used only when the left side is empty")
     if m.kind == "string-literal" and PLACEHOLDER.search(m.old) and len(m.old.split()) <= 4 and not _compared(node):
         tag("message", f'"{m.old}" is a placeholder a person reads')
     n = node
