@@ -1110,10 +1110,17 @@ class WarmVitest:
                 raise WarmError(f"{name}a globalSetup runs once for the warm worker and once per cold run")
             if p.get("browser"):
                 raise WarmError(f"{name}browser mode")
+        WarmVitest._no_styles(setup.get("styles"))
         deps = {os.path.realpath(d) for d in setup.get("configDeps", [])}
         for t in self.targets:
             if os.path.realpath(t) in deps:
                 raise WarmError(f"the Vitest config imports {t.name}, which loads once with the config")
+
+    @staticmethod
+    def _no_styles(file: str | None) -> None:
+        if file:
+            raise WarmError(f"a test loads {Path(file.split('?')[0]).name}, which Tailwind builds from the class names in "
+                            "every source file and keeps between runs")
 
     def _ask(self, timeout: float) -> dict | None:
         answer = self.worker.ask({"files": [str(t) for t in self.targets]}, timeout)
@@ -1122,6 +1129,8 @@ class WarmVitest:
             missing = answer["report"]["missing"]
             raise WarmError(f"the warm run did not report {len(missing)} test file(s) the baseline ran, such as "
                             f"{Path(missing[0]).name}")
+        if answer is not None:
+            WarmVitest._no_styles((answer.get("report") or {}).get("styles"))
         return answer
 
     @property
