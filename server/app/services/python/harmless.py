@@ -21,7 +21,9 @@ from __future__ import annotations
 
 import ast
 import builtins
+import configparser
 import os
+import tomllib
 from pathlib import Path
 
 _BUILTINS = frozenset(
@@ -91,7 +93,7 @@ class _No(Exception):
 
 
 # Folders whose files no import of the project's tests reaches by name.
-_NOT_SOURCE = frozenset({"node_modules", "__pycache__", "site-packages"})
+_NOT_SOURCE = frozenset({"node_modules", "__pycache__"})
 _MOST_FILES = 50_000
 _PROJECT_FILES = ("pyproject.toml", "setup.py", "setup.cfg")
 
@@ -100,21 +102,37 @@ def _project(folder: Path) -> bool:
     return any((folder / name).is_file() for name in _PROJECT_FILES)
 
 
-def _repository(root: Path) -> Path:
-    """The top of the repository ``root`` is in, where a sibling package would be; ``root`` when there is none."""
+def _repositories(root: Path) -> list[Path]:
+    """
+    The repositories ``root`` is in, nearest first: a sibling package of a submodule or nested repository is in an outer
+    one. A linked worktree is a whole checkout by itself, so nothing outside it counts. Home is never one.
+    """
+    found = []
     for folder in (root, *root.parents):
+        if folder == Path.home():
+            break
         if (folder / ".git").exists():
-            return root if folder == Path.home() else folder
-    return root
+            found.append(folder)
+            mark = folder / ".git"
+            if mark.is_file() and "/worktrees/" in mark.read_text(errors="replace").replace("\\", "/"):
+                break
+    return found
 
 
-def _providers(top: Path) -> dict[str, set[Path]]:
-    """Every name some folder under ``top`` could answer an import with: a Python file, or a folder with one below it."""
+def _providers(tops: list[Path]) -> tuple[dict[str, set[Path]], list[Path]]:
+    """
+    Every name a folder under ``tops`` could answer an import with (a Python file, or a folder with one below it), and
+    the project files there.
+    """
     found: dict[str, set[Path]] = {}
+    projects: list[Path] = []
+    done: dict[Path, bool] = {}
     seen = 0
 
     def walk(folder: Path) -> bool:
         nonlocal seen
+        if folder in done:
+            return done[folder]
         has = False
         try:
             entries = list(os.scandir(folder))
@@ -132,13 +150,71 @@ def _providers(top: Path) -> dict[str, set[Path]]:
                 if not (path / "pyvenv.cfg").is_file() and (entry.is_symlink() or walk(path)):
                     found.setdefault(entry.name, set()).add(path)
                     has = True
-            elif entry.name.endswith((".py", ".pyc", ".so", ".pyd")):
+                continue
+            if entry.name in _PROJECT_FILES:
+                projects.append(path)
+            if entry.name.endswith((".py", ".pyc", ".so", ".pyd")):
                 found.setdefault(entry.name.split(".")[0], set()).add(path)
                 has = True
+        done[folder] = has
         return has
 
-    walk(top)
-    return found
+    for top in tops:
+        walk(top)
+    return found, projects
+
+
+def _beside(root: Path) -> tuple[dict[str, set[Path]], list[Path]]:
+    """
+    The same for the folder next to a scan root that is in no repository, which one step up on the path would import.
+    It is listed and no more: that folder can be a home folder.
+    """
+    found: dict[str, set[Path]] = {}
+    projects: list[Path] = []
+    if root.parent == root:
+        return found, projects
+    try:
+        entries = list(os.scandir(root.parent))
+    except OSError:
+        raise _No("srcly could not list the folder beside the scan root, to tell where imports come from") from None
+    for entry in entries:
+        path = Path(entry.path)
+        if path == root or entry.name.startswith(".") or entry.name in _NOT_SOURCE:
+            continue
+        if entry.name in _PROJECT_FILES:
+            projects.append(path)
+        if entry.is_dir() or entry.name.endswith((".py", ".pyc", ".so", ".pyd")):
+            found.setdefault(entry.name.split(".")[0], set()).add(path)
+    return found, projects
+
+
+def _renamed(project: Path) -> set[str]:
+    """The import names a project file gives to folders of another name, as ``package_dir`` does."""
+    unread = _No(f"srcly could not tell which names {project.parent.name}/{project.name} gives to folders")
+    try:
+        text = project.read_text(encoding="utf-8")
+        if not any(mark in text for mark in ("package_dir", "package-dir", "sources")):
+            return set()
+        if project.name == "pyproject.toml":
+            tool = tomllib.loads(text).get("tool", {})
+            hatch = tool.get("hatch", {}).get("build", {})
+            names = [*tool.get("setuptools", {}).get("package-dir", {})]
+            for sources in (hatch.get("sources"), hatch.get("targets", {}).get("wheel", {}).get("sources")):
+                names += sources.values() if isinstance(sources, dict) else []
+        elif project.name == "setup.cfg":
+            config = configparser.ConfigParser(interpolation=None, strict=False)
+            config.read_string(text)
+            lines = config.get("options", "package_dir", fallback="").replace(",", "\n").splitlines()
+            names = [line.partition("=")[0].strip() for line in lines]
+        else:
+            maps = [k.value for n in ast.walk(ast.parse(text)) if isinstance(n, ast.Call) for k in n.keywords if k.arg == "package_dir"]
+            if "package_dir" in text and not (maps and all(
+                    isinstance(m, ast.Dict) and all(isinstance(k, ast.Constant) for k in m.keys) for m in maps)):
+                raise unread
+            names = [k.value for m in maps for k in m.keys]
+        return {str(name).replace("/", ".").split(".")[0] for name in names} - {""}
+    except (OSError, ValueError, SyntaxError, AttributeError, TypeError, configparser.Error):
+        raise unread from None
 
 
 def _dotted(node: ast.AST) -> str:
@@ -214,7 +290,9 @@ def _typing_names(tree: ast.Module) -> frozenset[str]:
         elif isinstance(node, ast.ImportFrom) and node.module == "typing" and not node.level:
             names.update(a.asname or a.name for a in node.names if a.name == "TYPE_CHECKING")
     elsewhere = {a.asname or a.name for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) and n.module != "typing" for a in n.names}
-    return frozenset(names - _stored(tree.body) - elsewhere)
+    elsewhere |= {a.asname or a.name.split(".")[0] for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names if a.name != "typing"}
+    taken = _stored(tree.body) | elsewhere
+    return frozenset(n for n in names if n.split(".")[0] not in taken)
 
 
 class _Module:
@@ -296,7 +374,8 @@ class _Gate:
         self.checked: set[tuple[Path, str]] = set()
         self.imported: set[Path] = set()
         self.root = root
-        self.top = _repository(root)
+        self.repositories = _repositories(root)
+        self.top = self.repositories[-1] if self.repositories else root
         self._names: dict[str, set[Path]] | None = None
 
     # ---- which file an import means ------------------------------------
@@ -321,9 +400,21 @@ class _Gate:
     def answers(self, name: str, folders: list[Path]) -> None:
         """Say no unless the file srcly would read for ``import name`` is the only thing that could answer it."""
         if self._names is None:
-            self._names = _providers(self.top)
+            if self.repositories:
+                # Also the nearest repository and the root: a hidden folder may lie between them and the outermost.
+                names, projects = _providers([self.top, self.repositories[0], self.root])
+            else:
+                names, projects = _providers([self.root])
+                beside, more = _beside(self.root)
+                for found, paths in beside.items():
+                    names.setdefault(found, set()).update(paths)
+                projects += more
+            for project in projects:
+                for renamed in _renamed(project):
+                    names.setdefault(renamed, set()).add(project)
+            self._names = names
         read = next((p for folder in folders for p in (folder / name, folder / f"{name}.py") if p.exists()), None)
-        others = self._names.get(name, set()) - {read}
+        others = {p for p in self._names.get(name, set()) - {read} if not (p.parent / "__init__.py").is_file()}
         if read is None:
             # The folder the scan starts in, and the packages around it, can be imported from above it.
             own, folder = {self.root.name}, self.root
@@ -339,10 +430,13 @@ class _Gate:
         # Read from the target's own project folder, the name is not taken from another project in the repository.
         base = self.bases[0]
         own = read.parent == base and (_project(base) or base.name == "src" and _project(base.parent))
-        if any(not (p.parent / "__init__.py").is_file() and not {"build", "dist"} & set(p.relative_to(self.top).parts)
-               and not (real and p.is_dir() and not (p / "__init__.py").is_file()) and not (own and self.another_project(p))
+        if any(not self.built(p) and not (real and p.is_dir() and not (p / "__init__.py").is_file()) and not (own and self.another_project(p))
                for p in others):
             raise _No(f"more than one file or folder could answer `import {name}`")
+
+    def built(self, path: Path) -> bool:
+        """Whether ``path`` is a built copy: in the ``build`` or ``dist`` folder of a project."""
+        return any(folder.name in ("build", "dist") and _project(folder.parent) for folder in path.parents)
 
     def another_project(self, path: Path) -> bool:
         """Whether ``path`` is in a Python project that the target's folder is not part of."""
@@ -547,7 +641,7 @@ class _Gate:
                 collect(child, inner if scoped else names)
 
         collect(node, outer)
-        known = module.bound | set(dir(builtins))
+        known = module.bound | module.again | set(dir(builtins))
         if clash := sorted(inner & known):
             no(node, f"reuses the name `{clash[0]}` inside a comprehension or nested function")
         local = outer | inner

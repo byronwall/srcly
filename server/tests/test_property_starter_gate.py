@@ -186,3 +186,63 @@ def test_a_submodule_that_takes_a_names_place_in_its_package_gets_no_test_that_r
         "pkg/__init__.py": "store = 'memory'\nfrom .store import load\n\n\ndef slug(text: str) -> str:\n    store.clear()\n    return text\n",
         "pkg/store.py": "def load(key):\n    return key\n\n\ndef clear():\n    open('x', 'w')\n",
     }, "", "pkg/__init__.py")
+
+
+_PATHS = "common/paths.py"
+_APP = {_PATHS: _LIB, "app/codes.py": _USE}
+# Layouts where the sibling is not under the nearest repository, or no folder carries the import's name.
+_LAYOUTS = {
+    "no repository, the sibling beside the scan root": (_APP, "app", "codes.py"),
+    "a nested repository, the sibling in the outer one": (
+        {".git/HEAD": "", "libs/common/paths.py": _LIB, "api/.git": "gitdir: ../.git/modules/api\n", "api/codes.py": _USE}, "api", "codes.py"),
+    "package_dir in setup.cfg": ({"setup.cfg": "[options]\npackage_dir =\n    common = lib/py\n", "lib/py/paths.py": _LIB, "app/codes.py": _USE}, "", "app/codes.py"),
+    "package_dir in setup.py": ({"setup.py": "from setuptools import setup\n\nsetup(package_dir={'common': 'lib/py'})\n", "lib/py/paths.py": _LIB, "app/codes.py": _USE}, "", "app/codes.py"),
+    "package_dir built in setup.py": ({"setup.py": "from setuptools import setup\n\nsetup(package_dir=dict(common='lib'))\n", "app/codes.py": _USE}, "", "app/codes.py"),
+    "package-dir in pyproject.toml": ({"pyproject.toml": "[tool.setuptools.package-dir]\ncommon = 'src'\n", "src/paths.py": _LIB, "app/codes.py": _USE}, "", "app/codes.py"),
+    "a source folder called build": ({_PATHS: "LIMIT = 1\n", "tools/build/common/paths.py": _LIB, "codes.py": _USE}, "", "codes.py"),
+    "a site-packages folder in the repository": ({"vendor/site-packages/common/paths.py": _LIB, "app/codes.py": _USE}, "", "app/codes.py"),
+}
+
+
+@pytest.mark.parametrize("files, scan, file", _LAYOUTS.values(), ids=_LAYOUTS)
+def test_a_sibling_srcly_must_look_further_for_gets_no_test_that_runs(tmp_path, files, scan, file):
+    assert _reason(tmp_path / "repo", files, scan, file)
+
+
+_RENAMED_TYPING = {
+    "TYPE_CHECKING is another module": "from typing import TYPE_CHECKING\nimport flags as TYPE_CHECKING\n\nif TYPE_CHECKING:\n    open('x', 'w')\n",
+    "typing is another name": "import typing\nfrom flags import typing\n\nif typing.TYPE_CHECKING:\n    open('x', 'w')\n",
+}
+
+
+@pytest.mark.parametrize("source", _RENAMED_TYPING.values(), ids=_RENAMED_TYPING)
+def test_type_checking_under_a_name_taken_again_is_not_skipped(tmp_path, source):
+    files = {"codes.py": source + "\n\ndef slug(text: str) -> str:\n    return text\n", "flags.py": "X = 1\n"}
+    assert _reason(tmp_path / "repo", files, "", "codes.py")
+
+
+def test_a_comprehension_may_not_take_the_name_of_a_submodule(tmp_path):
+    assert "reuses the name `store`" in _reason(tmp_path / "repo", {
+        "pkg/__init__.py": "from .store import load\n\n\ndef slug(text: str) -> str:\n    junk = [0 for store in ()]\n    store.clear()\n    return text\n",
+        "pkg/store.py": "def load(key):\n    return key\n",
+    }, "", "pkg/__init__.py")
+
+
+_TEXT = "import json\nimport logging\n\nlog = logging.getLogger(__name__)\n\n\ndef slug(text: str) -> str:\n    return json.dumps(text.lower())\n"
+_SHOP = {".git/HEAD": "", "pyproject.toml": "", "shop/__init__.py": "", "shop/text.py": _TEXT}
+# Ordinary projects that must keep their runnable test.
+_HARMLESS = {
+    "its own json helper in a package": {**_SHOP, "shop/utils/__init__.py": "", "shop/utils/json.py": ""},
+    "its own logging module in a package": {**_SHOP, "shop/core/__init__.py": "", "shop/core/logging.py": ""},
+    "a src root in setup.cfg": {**_SHOP, "setup.cfg": "[options]\npackage_dir =\n    =src\n"},
+    "a src root in pyproject.toml": {**_SHOP, "pyproject.toml": "[tool.setuptools.package-dir]\n'' = 'src'\n"},
+    # A linked worktree is a checkout by itself: the one it is inside does not count.
+    "a worktree inside another checkout": {**{f"inner/{name}": source for name, source in _SHOP.items() if name != ".git/HEAD"},
+                                           "inner/.git": "gitdir: ../.git/worktrees/inner\n", ".git/HEAD": "", "json.py": ""},
+}
+
+
+@pytest.mark.parametrize("files", _HARMLESS.values(), ids=_HARMLESS)
+def test_an_ordinary_project_keeps_its_runnable_test(tmp_path, files):
+    scan = "inner" if "inner/.git" in files else ""
+    assert _reason(tmp_path / "repo", files, scan, "shop/text.py") == ""
