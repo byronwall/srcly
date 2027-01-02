@@ -2029,6 +2029,7 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
             stand_cold(r, runner, limit, lambda d: clock.write(target, d), data, orig)
             ended(r, runner)
             runner.focus = None
+            late([(r, data, t)])
         if warm_vt and isinstance(runner, runners.WarmVitest):
             r["runner"] = "warm"
             if outcome == "killed":
@@ -2276,8 +2277,9 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
                     span = fspan(t, m, data) if m is not None else None
                     c.focus = (target, span) if span is not None else None
                     tt = time.perf_counter()
+                    cap = most * again_by if "first_try" in r else most
                     try:
-                        outcome, why, _ = c.run(most)
+                        outcome, why, _ = c.run(cap)
                     finally:
                         s.clock.write(target, orig)
                     secs = time.perf_counter() - tt
@@ -2289,8 +2291,8 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
                     if outcome == "crashed" and width > 1 and isinstance(runner, runners.Cold):
                         r["crash"] = dict(c.crash, cause="unchecked")  # it runs again alone (``all_cold``), which finds the cause
                     elif outcome == "crashed":
-                        r["crash"] = cause_of(r, c, most, lambda d: s.clock.write(target, d), data, orig)
-                    stand_cold(r, c, most, lambda d: s.clock.write(target, d), data, orig)
+                        r["crash"] = cause_of(r, c, cap, lambda d: s.clock.write(target, d), data, orig)
+                    stand_cold(r, c, cap, lambda d: s.clock.write(target, d), data, orig)
                     r["cold"]["outcome"] = r["outcome"]
                     ended(r, c)
                     if r["outcome"] == "killed" and r["kind"] != "control":
@@ -2318,6 +2320,39 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
                 c.close()
         if errors:
             raise errors[0]
+        late(todo)
+
+    timed_out: list[tuple[dict, bytes, _Target]] = []  # mutants whose only cold run timed out: they run again after the last one
+    again_by = 1 if timeout is not None else 2  # times the limit, unless --timeout set it
+
+    def late(ran: list[tuple[dict, bytes, _Target]]) -> None:
+        """
+        Keep the mutants whose cold run timed out, for ``once_more``: the machine may have stalled. One that timed out in
+        the warm session too has two runs that agree. A control runs again now, for its end decides what runs next.
+        """
+        new = [x for x in ran if x[0]["outcome"] == "timeout" and x[0].get("warm") != "timeout" and "first_try" not in x[0]]
+        timed_out.extend(x for x in new if x[0]["kind"] != "control" and not any(x[0] is y[0] for y in timed_out))
+        if controls := [x for x in new if x[0]["kind"] == "control"]:
+            once_more(controls)
+
+    def once_more(todo: list[tuple[dict, bytes, _Target]]) -> None:
+        """
+        Each mutant that timed out runs again with twice the limit. Side by side first, so those that hang wait together,
+        once; one that ends there then runs alone, and that result counts.
+        """
+        for r, _, _ in todo:
+            r["first_try"] = r["why"]
+        cold_limit[0] = cold_limit[0] or limit
+        slot(0).stopped = True
+        left = todo
+        if len(todo) > 1 and wide[0] and not getattr(runner, "serial", "") and (wide[0] > 1 or not isinstance(runner, runners.Cold)):
+            cold_runs(todo, run_tests)
+            left = [x for x in todo if x[0]["outcome"] not in ("timeout", "not-run")]
+        if left:
+            alone(left)
+        for r, _, _ in todo:
+            if r["outcome"] == "timeout":
+                r["why"] = f"{r['first_try']}, and again when it was tried once more: {r['why']}"
 
     def evidence_rounds(items: list[tuple[dict, str, list[str], Path]], limit: float) -> int:
         """
@@ -2542,7 +2577,9 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
         t = time.perf_counter()
         first = runner.run if isinstance(runner, runners.WarmSession) else runner.steady
         got = first(BASELINE_LIMIT, stall)
-        return *got, runner.took if runner.left_out else time.perf_counter() - t
+        if again := getattr(runner, "again", ""):
+            notes.append(again)
+        return *got, runner.took if runner.left_out or again else time.perf_counter() - t
 
     def alone(todo: list[tuple[dict, bytes, _Target]]) -> None:
         """Cold runs with nothing beside them, in the run's own copy."""
@@ -2560,8 +2597,24 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
         """
         After the last mutant: the tests once more, with nothing changed, in each copy where a mutant died cold. When
         they fail, a test left something behind there that may have made the kills after it. Each of those mutants
-        runs again, in a copy where the tests pass first. The (target, row) of each.
+        runs again, in a copy where the tests pass first. Before that, the mutants that timed out run ``once_more``. The
+        (target, row) of each that ran again.
         """
+        tried = [x for x in timed_out if x[0]["outcome"] == "timeout"]
+        timed_out.clear()
+        budget = life.progress.budget
+        if tried and budget is not None and time.time() - life.progress.started >= budget:
+            seen = sum(not hidden(t, r) for r, _, t in tried)
+            if seen:
+                notes.append(f"{_n(seen, 'mutant')} timed out once and did not run again, because the time budget ended (--budget {budget:g})")
+            tried = []
+        elif tried:
+            once_more(tried)
+            seen = [r for r, _, t in tried if not hidden(t, r)]
+            ends = collections.Counter(OUTCOME_TEXT.get(r["outcome"], r["outcome"]) for r in seen)
+            if seen:
+                notes.append(f"{_n(len(seen), 'mutant')} timed out and ran again after the others"
+                             f"{', with twice the limit' if again_by > 1 else ''}: " + ", ".join(f"{n} {k}" for k, n in ends.items()))
         again = []
         for s in slots:
             if not s.kills:
@@ -2581,7 +2634,7 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
         if again and not life.progress.full:
             notes.append(f"after the mutants, the tests failed in a copy with nothing changed (a test left something behind): "
                          f"{_n(len(again), 'mutant')} that died there ran again")
-        return [(t, r) for r, _, t in again]
+        return [(t, r) for r, _, t in [*tried, *again]]
 
     def one_by_one() -> bool:
         """Whether cold runs with no warm runner go one after the other: they collide, or copies cost more than they save."""
@@ -2621,7 +2674,8 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
                 # So may be a kill whose test did not fail alone: another run beside that check can have changed its end.
                 again = [x for x in todo if x[0]["outcome"] == "crashed" or x[0].get("no_answer")
                          or x[0]["outcome"] == "not-a-kill" and x[0].get("passed_over")
-                         or x[0]["outcome"] != "timeout" and x[0].get("cold", {}).get("secs", 0) > cold_limit[0]]
+                         or x[0]["outcome"] != "timeout" and "first_try" not in x[0]
+                         and x[0].get("cold", {}).get("secs", 0) > cold_limit[0]]
                 # Tests that collide can also pass with a mutant they would catch alone: no verdict of the part holds then.
                 rest = [x for x in todo if x[0]["outcome"] != "not-run" and x not in again]
                 if rest and not life.progress.full and (clash := together(wide[0], run_tests)[0]) and not runners.low_disk():
@@ -2656,6 +2710,9 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
 
     if life.probe:
         life.probe.check(slot, targets, top, cwd)  # first: a probe that proves nothing stops the run before an hour of tests
+    def not_run(t: _Target, m) -> dict:
+        return t.row(m) | {"outcome": "not-run", "why": life.progress.why, "failed": []}
+
     tried: list[dict] = []
     control = None
     for cand in cands:
@@ -2674,6 +2731,7 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
         result.pop("left_out", None)
         t0 = time.perf_counter()
         use(None)
+        runners.until = life.progress.until()
         if not cold and kind in ("vitest", "pytest"):
             try:
                 if kind == "vitest":
@@ -2690,6 +2748,8 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
                                             runners.Cold(ccwd, cmd, run_tests, scratch / "cold-baseline", env),
                                             touched={os.path.realpath(copy / t): v for t, v in touched.items()},
                                             stall=stall))
+            except runners.OverBudget:
+                pass  # the cold run below does not start, and says so
             except (runners.WarmError, OSError) as e:
                 notes.append(f"warm {kind} did not start ({' '.join(str(e).split())}); ran cold")
         if runner is None:
@@ -2697,14 +2757,24 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
         result["startup_s"] = round(time.perf_counter() - t0, 2)
 
         # Baseline: the unmutated tests must pass. A warm runner that fails it gets one cold try.
+        t0 = time.perf_counter()
         try:
             outcome, why, passed, secs = baseline()
         except runners.WarmError as e:
             outcome, why, passed, secs = "not-a-kill", " ".join(str(e).split()), 0, 0.0
-        if outcome != "survived" and runner.name != "cold":
+        except runners.OverBudget:
+            outcome = "not-run"
+        if outcome != "survived" and runner.name != "cold" and not runners.over():
             notes.append(f"{runner.name} failed the baseline ({' '.join(why.split())}); ran cold")
             use(runners.Cold(ccwd, cmd, run_tests, scratch, env))
             outcome, why, passed, secs = baseline()
+        over, runners.until = runners.over(), None
+        if outcome != "survived" and over:
+            runner.close()
+            life.progress.over_early()
+            result.update(runner=runner.name, baseline_s=round(time.perf_counter() - t0, 2), baseline="not finished")
+            control = not_run(targets[0], targets[0].ms[0]) if not many and targets[0].ms[0].kind == "control" else None
+            break
         if left := getattr(runner, "left_out", None):
             only_cold = getattr(runner, "cold_only", set())
             result["left_out"] = [{"test": t, "why": w, "runs": "cold only" if t in only_cold else "none"} for t, w in left.items()]
@@ -2769,7 +2839,8 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
         result["rows"] = [control]
         return _finish(result, fmt, na=_control_na(t.plan, tried))
     result["tried"] = tried
-    life.progress.ready([os.path.relpath(cwd / x, top) for x in result["tests"]], env, kind, result.get("left_out", []))
+    if not life.progress.early:
+        life.progress.ready([os.path.relpath(cwd / x, top) for x in result["tests"]], env, kind, result.get("left_out", []))
 
     def probed(code: int) -> int:
         if life.progress.against:
@@ -2795,7 +2866,9 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
     for fn, c in controls.items():
         if c is None:
             dead[fn] = f"{fn} has no statement for a control"
-    if isinstance(runner, runners.WarmSession):
+    if life.progress.early:
+        extra = [not_run(t, c) | {"function": fn} for fn, c in live]
+    elif isinstance(runner, runners.WarmSession):
         extra = batch([(c, fn) for fn, c in live], limit, run_tests) if live else []
     else:
         extra = [mutant(c, limit, run_tests, function=fn) for fn, c in live]

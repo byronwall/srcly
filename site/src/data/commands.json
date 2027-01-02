@@ -977,7 +977,7 @@
    },
    {
     "name": "--budget",
-    "help": "Start no new mutant this many seconds after the run began; the time is shared between the functions, and the report says which mutants did not run. With --undo: time for the wider related tests that check each survivor (default 300; 0 runs none).",
+    "help": "Start no new mutant this many seconds after the run began, and stop the tests with nothing changed if they haven't passed once by then; the time is shared between the functions, and the report says which mutants did not run. With --undo: time for the wider related tests that check each survivor (default 300; 0 runs none).",
     "positional": false,
     "required": false,
     "takes_value": true

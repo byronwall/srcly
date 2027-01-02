@@ -75,6 +75,7 @@ class Progress:
         self.unsure = ""  # why no row of this session may be kept by a later one
         self.stopped: BaseException | None = None  # what ended the mutants early; raised again after the report
         self.over = False  # the time budget ended them
+        self.early = ""  # where it did, when no mutant had its turn yet
         self.full = ""  # the disk ended them: how little was free
         self.total = self.done = 0
         self.size: int | None = None  # how many mutants the next part holds: fitted to PART_SECS
@@ -84,6 +85,17 @@ class Progress:
     @property
     def folder(self) -> Path:
         return runs_dir() / self.id
+
+    def until(self) -> float | None:
+        """
+        When, on the monotonic clock, the budget ends the tests that run with nothing changed. None without a budget, and
+        for a run that carries on an older one: they passed there, and its rows are worth nothing until they do again.
+        """
+        return None if self.budget is None or self.old is not None else time.monotonic() + self.started + self.budget - time.time()
+
+    def over_early(self) -> None:
+        """The budget ended the baseline: every mutant and control is "not run"."""
+        self.over, self.early = True, " before the tests had passed once with nothing changed"
 
     @property
     def cut(self) -> str | None:
@@ -96,7 +108,7 @@ class Progress:
     def why(self) -> str:
         """``cut`` in words: the ``why`` of each row that did not run, and what the report says."""
         return {None: "", "interrupted": "the run was interrupted", "stopped": "the run stopped", "disk": self.full,
-                "budget": f"the time budget ended (--budget {self.budget or 0:g})"}[self.cut]
+                "budget": f"the time budget ended (--budget {self.budget or 0:g}){self.early}"}[self.cut]
 
     def copied(self, top: Path, copy: Path, env: dict) -> None:
         """The copy is made and nothing has run in it: hash what it holds. ``env`` is the tests' environment."""

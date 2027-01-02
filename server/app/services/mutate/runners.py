@@ -176,7 +176,17 @@ scratch: Path | None = None
 # The folder for the test processes' temp folders, and the free bytes under which the run stops, set with it.
 temp: Path | None = None
 floor = 0
+# While the tests run with nothing changed: when, on the monotonic clock, the run's time budget ends them.
+until: float | None = None
 _temps = itertools.count(1)
+
+
+class OverBudget(Exception):
+    """The time budget ended the tests that ran with nothing changed."""
+
+
+def over() -> bool:
+    return until is not None and time.monotonic() >= until
 
 
 def low_disk() -> bool:
@@ -698,6 +708,10 @@ def vitest_failed(report: dict | None, cwd: Path) -> list[str]:
 
 
 STALL = 5.0  # the least time, in seconds, that a mutant may spend in one test of the warm session
+SLOW = 3.0  # how many times a cold run's seconds the warm baseline may take before srcly measures again
+SLOW_BY = 10.0  # and by how many seconds more
+LATE = 10.0  # how many times a cold run's seconds the warm baseline may take before srcly gives up on it
+LATE_BY = 30.0  # and the least seconds it always gets
 ROUNDS = 10  # unmutated runs srcly makes to find the tests to leave out
 PYTEST_WHY = re.compile(r"^(?:FAILED|ERROR) (.+?) - (.*)$", re.M)
 PYTEST_FAILED = re.compile(r"^(?:FAILED|ERROR) (.+?)(?: - .*)?$", re.M)
@@ -811,6 +825,8 @@ class Cold:
         if self.stopped:
             self.focus, self.stopped = None, False
             outcome, why, _ = self.run(timeout)
+            if outcome == "timeout" and not self.closed:
+                outcome, why, _ = self.run(2 * timeout)  # the machine may have stalled: that is not something left behind
             self.stopped = outcome != "survived" or self.ran == []
             self.lost = why if outcome == "not-run" else ""  # the disk filled up: that says nothing about the tests
         return not self.stopped
@@ -821,7 +837,7 @@ class Cold:
         while True:
             left = end - time.monotonic()
             try:
-                self.proc.wait(timeout=max(0.0, min(left, 0.25) if stall or floor else left))
+                self.proc.wait(timeout=max(0.0, min(left, 0.25) if stall or floor or until else left))
                 return ""
             except subprocess.TimeoutExpired:
                 pass
@@ -829,6 +845,8 @@ class Cold:
                 return f"ran past {timeout:.0f} s"
             if low_disk():
                 return disk_why()
+            if over():
+                return "the time budget ended"
             try:
                 st = self.now_file.stat()
             except OSError:
@@ -916,7 +934,7 @@ class Cold:
                     return "not-run", "srcly stopped", 0
                 if why := self._wait(timeout, stall):
                     self.stopped = True
-                    return "not-run" if why == disk_why() else "timeout", why, 0
+                    return "not-run" if why in (disk_why(), "the time budget ended") else "timeout", why, 0
             finally:
                 _kill(self.proc)
             log.seek(0)
@@ -1024,8 +1042,10 @@ class _Worker:
 
     def _next(self, timeout: float) -> dict | None:
         try:
-            line = self.q.get(timeout=timeout)
+            line = self.q.get(timeout=timeout if until is None else max(0.0, min(timeout, until - time.monotonic())))
         except queue.Empty:
+            if over():
+                raise OverBudget() from None
             return None
         if not line:
             if self.proc is not None:
@@ -1339,6 +1359,7 @@ class WarmSession:
         self.left_out: dict[str, str] = {}  # tests that fail, hang or crash with nothing changed -> why
         self.cold_only: set[str] = set()  # those of them that pass cold
         self.took = 0.0  # the seconds of the baseline that passed
+        self.again = ""  # what srcly found when it measured a slow baseline once more
         self.ids = itertools.count(1)
         self.worker = _Worker([*interp, str(HERE / "warm_pytest.py"), str(config)], cwd, start_timeout=600,
                               env=pytest_temp(env, scratch))
@@ -1349,18 +1370,29 @@ class WarmSession:
             raise
         self.touched: set[str] = set(self.info.get("touched") or [])  # node ids of the tests the change touched
 
-    def _ask_all(self, jobs: list[dict], wait: float) -> list[dict]:
+    def _late(self, secs: float, stall: float | None) -> None:
+        """Give up on a warm baseline that runs on long after the cold one beside it passed: a test may hang here only."""
+        if self.cold_secs and self.cold_baseline and self.cold_baseline[0] == "survived" \
+                and secs > max(LATE_BY, LATE * self.cold_secs, 1.5 * (stall or 0.0)):
+            raise WarmError(f"the tests with nothing changed had not finished after {secs:.0f} s in it, and took {self.cold_secs:.1f} s cold")
+
+    def _ask_all(self, jobs: list[dict], wait: float, late: bool = False) -> list[dict]:
         """Send every job, then read their answers in any order; a worker that dies or hangs answers the rest with an error."""
         for job in jobs:
             job["id"] = next(self.ids)
         got: dict[int, dict] = {}
+        t = time.monotonic()
         try:
             if self.worker.proc is None:
                 raise WarmError("the warm session was not running")
             for job in jobs:
                 self.worker.send(job)
             while len(got) < len(jobs):
-                answer = self.worker.next_answer(wait)
+                since, answer = time.monotonic(), None
+                while answer is None and (gone := time.monotonic() - since) < wait:
+                    answer = self.worker.next_answer(min(wait - gone, 1.0) if late else wait - gone)
+                    if answer is None and late:
+                        self._late(time.monotonic() - t, jobs[0].get("stall"))
                 if answer is None:
                     self.worker.close()
                     raise WarmError(f"the warm session gave no answer in {wait:.0f} s")
@@ -1386,7 +1418,7 @@ class WarmSession:
             job = {"timeout": timeout, "leave": list(self.left_out), "stall": stall}
             probes = [{"op": "mutant", "src": None, "tests": None, "stop": True, **job} for _ in range(self.jobs - 1)]
             t = time.perf_counter()
-            answer, *others = self._ask_all([{"op": "baseline", **job}, *probes], timeout + 60)
+            answer, *others = self._ask_all([{"op": "baseline", **job}, *probes], timeout + 60, late=True)
             self.took = time.perf_counter() - t
             clash = next((a for a in [*others, answer] if bad(a)), None)
             if clash is None or "error" in answer and "crash" not in answer:
@@ -1398,7 +1430,7 @@ class WarmSession:
                 if stall and self.cold_secs and self.cold_baseline and self.cold_baseline[0] == "survived":
                     job["stall"] = min(stall, max(20.0, 5 * self.cold_secs))  # every test together took cold_secs
                 t = time.perf_counter()
-                answer = self._ask_all([{"op": "baseline", **job}], timeout + 60)[0]
+                answer = self._ask_all([{"op": "baseline", **job}], timeout + 60, late=True)[0]
                 self.took = time.perf_counter() - t
                 if not bad(answer):
                     if others:
@@ -1475,12 +1507,36 @@ class WarmSession:
                 return "not-a-kill", f"the cold baseline beside it did not pass ({outcome}: {_short(why)})", passed
             if cold_passed and cold_passed != passed + len(self.cold_only):
                 return "not-a-kill", f"the warm baseline passed {passed} tests and the cold one {cold_passed}", passed
+            if why := self._slow(stall):
+                return "not-a-kill", why, passed
         return "survived", f"{passed} passed", passed
 
     @property
     def covmap(self) -> dict[int, set[str]] | None:
         """The first target's map (one-file runs), or None with no coverage."""
         return None if self.covmaps is None else self.covmaps.get(os.path.realpath(self.targets[0]), {})
+
+    def _slow(self, stall: float | None) -> str:
+        """
+        A mutant's limit comes from the baseline's seconds, so they must be the tests' own. When the warm baseline took
+        far longer than the cold one, the tests run once more as a mutant's do: nothing beside them, no line tracing.
+        Those seconds count instead (``again``). Still that slow: why the session is no use.
+        """
+        most = max(SLOW * self.cold_secs, self.cold_secs + SLOW_BY)
+        if self.took <= most:
+            return ""
+        t = time.perf_counter()
+        a = self._ask_all([{"op": "mutant", "src": None, "tests": self._listed(None), "stop": True, "times": True,
+                            "timeout": most, "stall": stall}], most + 60)[0]
+        secs = time.perf_counter() - t
+        said = f"with nothing changed the tests took {self.took:.0f} s in the warm session and {self.cold_secs:.1f} s cold"
+        if a.get("timeout"):
+            return f"{said}, and ran past {most:.0f} s with nothing beside them"
+        if "error" in a or a.get("failed"):
+            return f"{said}, and did not pass with nothing beside them ({_short(a.get('why') or a.get('error') or '', 120)})"
+        self.again = f"{said}; alone and without line tracing they took {secs:.1f} s, which sets the limit per mutant"
+        self.took, self.secs, self.longest_setup = secs, a["secs_by_test"], a["longest_setup"]
+        return ""
 
     def select(self, span: tuple[int, int] | None, control: bool = False, file: Path | None = None) -> list[str] | None:
         """

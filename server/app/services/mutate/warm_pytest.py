@@ -34,6 +34,7 @@ import ast
 import collections
 import faulthandler
 import gc
+import importlib.util
 import json
 import os
 import pathlib
@@ -416,8 +417,7 @@ def child(session, job):
             covmap = {"tests": list(index), "files": by_file, "lines": by_file[TARGETS[0]]}
         return _answer(items) | {
             "coverage": covmap,
-            "secs_by_test": {k: round(v["s"], 4) for k, v in PROBE.rows.items()},
-            "longest_setup": round(max((v.get("setup", 0.0) for v in PROBE.rows.values()), default=0.0), 4),
+            **_times(),
             "ok_by_test": {k: len(v.get("ok", ())) for k, v in PROBE.rows.items()},
             "whys": {k: v["m"] for k, v in PROBE.rows.items() if v["o"] == "failed" and "m" in v},
             "files": sorted({str(by_id[k].path) for k, v in PROBE.rows.items() if v["ran"] and k in by_id}),
@@ -436,7 +436,12 @@ def child(session, job):
             fn.__code__ = code
     items = [it for it in session.items if it.nodeid not in leave] if job.get("tests") is None else [by_id[t] for t in job["tests"] if t in by_id]
     _run_items(session, items, job.get("stop", True))
-    return _answer(items)
+    return _answer(items) | (_times() if job.get("times") else {})
+
+
+def _times():
+    return {"secs_by_test": {k: round(v["s"], 4) for k, v in PROBE.rows.items()},
+            "longest_setup": round(max((v.get("setup", 0.0) for v in PROBE.rows.values()), default=0.0), 4)}
 
 
 def _answer(items):
@@ -744,6 +749,10 @@ class Session:
         return True
 
 
+# A process that a test starts through multiprocessing (spawn or a fork server) first loads its parent's main module, by
+# name or by path. That is this file, and loading it collects every test again. Under `python -m pytest` the main
+# module is pytest's own, which multiprocessing leaves alone: this session says the same.
+sys.modules["__main__"].__spec__ = importlib.util.find_spec("pytest.__main__")
 code = pytest.main(CONFIG["args"], plugins=[Session(), PROBE])
 _stop_watching()
 if not said:
