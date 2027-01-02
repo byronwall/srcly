@@ -188,8 +188,8 @@ class Bench:
         t0 = time.perf_counter()
         outcome, why, passed = r.run(limit)
         secs = time.perf_counter() - t0
-        if outcome == "timeout":
-            return Tests(outcome, why, 0, 0, {}, secs)
+        if outcome == "timeout" or r.cut:  # not every test ran, so the failures it saw are no full list
+            return Tests("timeout", r.cut or why, 0, 0, {}, secs)
         return Tests(outcome, why, passed, *read_failures(r, outcome, why), secs)
 
 

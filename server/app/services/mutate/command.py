@@ -1713,7 +1713,7 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
         same process can be their doing. The failing tests are tried in order, ``ALONE`` of them; when none fails
         alone, the run is not a kill. A test that hangs or crashes alone says neither. A test that fails alone without
         the mutant too needs the tests before it: it cannot be judged alone, and the baseline passed it in this order,
-        so the kill stands.
+        so the kill stands. A run that went past its limit after a test had failed is a timeout unless one fails alone.
         """
         if r["outcome"] == "not-run":
             r.pop("passed_over", None)
@@ -1725,14 +1725,14 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
             return
         over: list[str] = []
         lost: dict[str, str] = {}  # test -> how its run alone ended with no answer
-        focus = c.focus
+        focus, cut = c.focus, c.cut
         for test in r["failed"][:ALONE]:
-            if lost and not c.sound(cap):
+            if (lost or cut) and not c.sound(cap):
                 if c.lost:
                     r.update(outcome="not-run", why=c.lost, failed=[])
                     r.pop("evidence", None)
                     return
-                break  # what the lost run left behind could fail the next one
+                break  # what the stopped run left behind could fail the next one
             c.focus = focus
             write(data)
             try:
@@ -1767,6 +1767,10 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
                 lost[test] = why
             else:
                 over.append(test)
+        if cut:
+            r.update(outcome="timeout", why=cut, failed=[])
+            r.pop("evidence", None)
+            return
         if not lost:
             return not_alone(r, over, len(r["failed"]))
         test, how = next(iter(lost.items()))
@@ -2284,7 +2288,7 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
                         s.clock.write(target, orig)
                     secs = time.perf_counter() - tt
                     outcome, why = answered(c, outcome, why)
-                    r["cold"] = {"outcome": outcome, "why": why, "secs": round(secs, 3)}
+                    r["cold"] = {"outcome": outcome, "why": why, "secs": round(secs, 3)} | ({"cut": c.cut} if c.cut else {})
                     r["secs"] = round(r.get("secs", 0.0) + secs, 3)
                     r.update(outcome=outcome, why=why, failed=list(c.failed) if outcome == "killed" else [], runner="cold")
                     cold_evidence(r, c)
@@ -2674,7 +2678,7 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
                 # So may be a kill whose test did not fail alone: another run beside that check can have changed its end.
                 again = [x for x in todo if x[0]["outcome"] == "crashed" or x[0].get("no_answer")
                          or x[0]["outcome"] == "not-a-kill" and x[0].get("passed_over")
-                         or x[0]["outcome"] != "timeout" and "first_try" not in x[0]
+                         or x[0]["outcome"] != "timeout" and "first_try" not in x[0] and "cut" not in x[0].get("cold", {})
                          and x[0].get("cold", {}).get("secs", 0) > cold_limit[0]]
                 # Tests that collide can also pass with a mutant they would catch alone: no verdict of the part holds then.
                 rest = [x for x in todo if x[0]["outcome"] != "not-run" and x not in again]

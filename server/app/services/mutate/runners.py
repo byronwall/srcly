@@ -780,6 +780,7 @@ class Cold:
         self.left_out: dict[str, str] = {}  # tests ``steady`` leaves out of this and every later run -> why
         self.stopped = False  # a run here was killed or died, so it cleaned up nothing: see ``sound``
         self.lost = ""  # why the check of ``sound`` gave no answer
+        self.cut = ""  # why the last run was stopped, when a test had failed by then
 
     @property
     def runs_alone(self) -> bool:
@@ -825,7 +826,7 @@ class Cold:
         if self.stopped:
             self.focus, self.stopped = None, False
             outcome, why, _ = self.run(timeout)
-            if outcome == "timeout" and not self.closed:
+            if (outcome == "timeout" or self.cut) and not self.closed:
                 outcome, why, _ = self.run(2 * timeout)  # the machine may have stalled: that is not something left behind
             self.stopped = outcome != "survived" or self.ran == []
             self.lost = why if outcome == "not-run" else ""  # the disk filled up: that says nothing about the tests
@@ -873,7 +874,7 @@ class Cold:
             return "not-run", "srcly stopped", 0
         tests = [only.split(" > ")[0]] if only and self.kind == "bun" else self.tests
         full = self.cmd + (bun_paths(tests) if self.kind == "bun" else tests) + self.plugin
-        self.ran, self.failed, self.evidence, self.crash, self.stuck, self.last_output = None, [], [], None, "", ""
+        self.ran, self.failed, self.evidence, self.crash, self.stuck, self.last_output, self.cut = None, [], [], None, "", "", ""
         for file in (self.ran_file, self.failed_file, self.evidence_file, self.now_file, self.done_file):
             file.unlink(missing_ok=True)
         extra = {"SRCLY_RAN": str(self.ran_file), "SRCLY_FAILED": str(self.failed_file),
@@ -932,11 +933,14 @@ class Cold:
             try:
                 if self.closed:  # since this run began
                     return "not-run", "srcly stopped", 0
-                if why := self._wait(timeout, stall):
-                    self.stopped = True
-                    return "not-run" if why in (disk_why(), "the time budget ended") else "timeout", why, 0
+                why = self._wait(timeout, stall)
             finally:
                 _kill(self.proc)
+            if why:
+                self.stopped = True
+                if why in (disk_why(), "the time budget ended"):
+                    return "not-run", why, 0
+                return ("timeout", why, 0) if stall else self._stopped(why)
             log.seek(0)
             out = log.read()
         self.last_output = out
@@ -949,6 +953,15 @@ class Cold:
             if self.kind == "pytest" or self.crash["signal"]:
                 why = crash_text(self.crash)
         return outcome, why, passed
+
+    def _stopped(self, why: str) -> tuple[str, str, int]:
+        """A run past its limit: a test that had failed by then, which only srcly's pytest plugin tells, is still a result."""
+        failed = pytest_failed(self.failed_file, "") if self.plugin else []
+        if not failed:
+            return "timeout", why, 0
+        self.cut, self.failed, self.ran = why, failed, pytest_ran(self.ran_file)
+        self.evidence = read_evidence(self.evidence_file) if self.focus is not None else []
+        return "killed", f"FAILED {failed[0]} (the tests then {why})", 0
 
     def _outcome(self, code: int, out: str) -> tuple[str, str, int]:
         if self.kind == "vitest":

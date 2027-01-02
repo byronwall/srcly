@@ -486,7 +486,7 @@ A package script runs as its own command (see above), so srcly can read Vitest's
 | --- | --- |
 | killed | A test failed. The report names every test that failed (`failed` in the receipt): pytest's node ids (failures and errors), Vitest's `<file> > <describe> > <test>`, node --test's test names. A Vitest run that fails with every test passing (an unhandled rejection) is killed too. |
 | survived | Every listed test passed. With the warm pytest session: no test ran the mutant's lines in the baseline (`coverage: none`, not run), or the warm child's covering tests passed and the cold run of every listed test agreed. |
-| timeout | The run passed max(5 s, 10 × the baseline), or `--timeout`. srcly kills the whole process group and its descendants. A mutant that timed out cold, and not in the warm session too, runs [once more](#a-timeout-runs-once-more) before it counts. It counts as detected but is listed apart. |
+| timeout | The run passed max(5 s, 10 × the baseline), or `--timeout`. srcly kills the whole process group and its descendants. A mutant that timed out cold, and not in the warm session too, runs [once more](#a-timeout-runs-once-more) before it counts. With pytest, when a test had already failed by then, the mutant is [killed](#a-test-that-failed-before-the-time-ran-out). It counts as detected but is listed apart. |
 | crashed | The test process died from a signal (a segmentation fault, an abort) or ended with no result (`os._exit`, a runner that wrote no report), and no test had failed by then. It says nothing about the mutant until someone looks: see [Crashes](#crashes). |
 | not run | The run [ended early](#a-run-that-ends-early), or this mutant filled the disk. It is never counted with the survivors. |
 | unconfirmed | Only with [`--no-confirm`](#leave-the-cold-runs-out---no-confirm): the tests that reach the mutant passed in memory, and no cold run said whether it survives. |
@@ -547,6 +547,12 @@ A note says when srcly went one at a time and why. `--jobs 1` always does. The `
 ### pytest's cache
 
 A project can have `--lf` in its `addopts`. pytest then runs only the tests that failed last, and between two mutants that is the other mutant's doing: the run would skip the one test that catches this mutant. So each cold pytest run gets an empty cache folder of its own (`cache_dir`), and every listed test runs. A command that turns pytest's cache plugin off keeps it off.
+
+### A test that failed before the time ran out
+
+One test can fail because of a mutant, and a later one hang. A cold pytest run that goes past its limit keeps the failure it saw by then, and srcly checks it like the one in any other cold kill: the test has to fail [by itself](#a-kill-holds-up-alone) with the mutant, too. First the tests have to pass with nothing changed, because a run that was stopped cleans up nothing. The mutant is then killed, `why` names the test and says that the tests then ran past the limit, and nothing runs once more. When the failure does not hold by itself, the mutant is a timeout.
+
+Only srcly's pytest plugin tells which tests had failed. With Vitest, Bun and `node --test`, and when the plugin is off, a run past its limit stays a timeout. `--undo` compares whole lists of failures, so there such a run is a timeout too.
 
 ### A timeout runs once more
 
