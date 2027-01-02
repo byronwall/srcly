@@ -54,9 +54,16 @@ def collect_edges(
     return edges, symbols
 
 
-def build_dependency_graph(root: Path, use_cache: bool = True) -> DepGraph:
+LANGUAGES = {"py": frozenset({".py"}), "ts": frozenset(TS_EXTENSIONS)}  # no import goes from one to the other
+
+
+def build_dependency_graph(root: Path, use_cache: bool = True, language: Optional[str] = None) -> DepGraph:
+    """The graph of the whole folder, or with ``language`` (``py`` or ``ts``) of that one's files: never cached here."""
     root = root.resolve()
     files = walk_source_files(root, TS_EXTENSIONS | {".py"})
+    if language:  # by the real file's suffix: a link `x.ts` can lead to a Python file
+        files = [f for f in files if f.suffix in LANGUAGES[language]]
+    use_cache = use_cache and not language
     if use_cache:
         sig = source_signature(files)
         with _lock:

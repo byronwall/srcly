@@ -314,6 +314,8 @@ srcly owns the test list: the files `--tests` names, or else the first of these 
 2. the test files that import a file of the function's callers (the references `srcly refs` lists), one hop up;
 3. the same for the callers' callers, two hops up.
 
+To find them, srcly reads the imports of every file in the repository that is in the language of the files you mutate, Python or TypeScript and JavaScript. It keeps them until a file changes, so the first run after an edit starts a little later than the next one.
+
 A list whose control survives never calls the function, so its tests can kill no mutant: the next list holds only its own new tests. The report names each list it tried (`Tried ...`), the list it chose (`Tests (N, from callers (2 hops))`) and the callers at that hop. The callers come from the symbol index of the run folder (about 11–16 s on explorEDA, built only when list 1 is empty or fails). Tests outside the run folder need their own package's runner: srcly leaves them out and names them in a note. The `Tests` line names the files that really ran a test in the baseline: runner config (a Vitest `include`, pytest `addopts = -k ...`) or a skip (`pytest.mark.skip`, `describe.skip`) can leave a listed file with no test that ran, and Vitest's path filter can run an unlisted one; a note names each (#718). srcly reads them from Vitest's report and from a small pytest plugin (`-p srcly_ran`, loaded from `PYTHONPATH`; not checked when an `env PYTHONPATH=` word or `python -I` hides it, or for `node --test`). On explorEDA, `logDomain` and `countNonpositive` get their tests two hops up and `splitColon` one hop up, with no `--tests`.
 
 The command after `--` names the runner and its options only.

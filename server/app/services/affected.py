@@ -161,13 +161,17 @@ def importers(root: Path, files: Iterable[str]) -> Dict[str, List[Dict[str, Any]
     Python tests come from the import graph. A TypeScript test's own import and mock specifiers
     are resolved too: the graph names the file that defines a name, not the barrel the test
     imported, and it does not see ``vi.mock``/``jest.mock``.
+
+    No import goes from Python to TypeScript or back, so files of one language need only that one's graph.
     """
     from app.services.capabilities.links import imports
+    from app.services.deps.graph import LANGUAGES
     from app.services.deps.typescript_deps import TsModuleResolver
 
     root = root.resolve()
     wanted = set(files)
-    graph = imports(root)
+    suffixes = {Path(f).suffix for f in wanted}
+    graph = imports(root, next((name for name, those in LANGUAGES.items() if suffixes and suffixes <= those), None))
     out: Dict[str, List[Dict[str, Any]]] = {}
 
     def add(test: str, reason: Dict[str, Any]) -> None:
