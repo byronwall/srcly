@@ -218,17 +218,24 @@ def pythons(paths_file: Path) -> list[dict]:
 
 
 def unknown(said: list[dict], out: Outside) -> str:
-    """What the tests read that no hash stands for, in words, or ''."""
+    """
+    What the tests read that no hash stands for, in words, or '': every program, since each needs a look of its own, and
+    the first connection and the first file.
+    """
+    started = list(dict.fromkeys(x["started"] for x in said if "started" in x))
+    why = []
+    if started:
+        one = len(started) == 1
+        why.append(f"the tests start {'a program' if one else 'programs'} ({', '.join(started)}), and srcly cannot tell what "
+                   f"{'it reads' if one else 'they read'}")
+    why += [f"the tests connect to something ({x['reached']})" for x in said if "reached" in x][:1]
     for x in said:
-        if "started" in x:
-            return f"the tests start a program ({x['started']}), and srcly cannot tell what it reads"
-        if "reached" in x:
-            return f"the tests connect to something ({x['reached']})"
         if "read" in x:
             real = os.path.realpath(x["read"])
             if not any(p in out.roots for p in (real, *_parents(real))):
-                return f"the tests read {x['read']}, which srcly does not compare"
-    return ""
+                why.append(f"the tests read {x['read']}, which srcly does not compare")
+                break
+    return "; ".join(why)
 
 
 def outside(top: Path, copy: Path, links: list[str], said: list[dict], since: float, h: Hasher) -> Outside:

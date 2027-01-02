@@ -327,7 +327,7 @@ srcly runs four runners, because it must read the command to know which tests ru
 | Runner | Forms srcly reads |
 | --- | --- |
 | Vitest | `vitest`, `vitest run` |
-| pytest | `pytest`, `python -m pytest` |
+| pytest | `pytest`, `python -m pytest` (Python's own `-W`, `-X`, `-B`, `-b`, `-u`, `-q` and `-s` may come first and hold in every run; not `-O`, which removes the asserts, nor `-X pycache_prefix`, whose cached bytecode could stand in for a mutant) |
 | node:test | `node --test` (node's own flags may come first, such as `--experimental-strip-types`) |
 | Bun | `bun test` (Bun's own flags may come first, such as `--smol`; not `--cwd`, which would run the tests in another folder) |
 
@@ -646,6 +646,8 @@ srcly mutate --resume --budget 3600                # this checkout's newest run,
 
 `--resume` goes on with a recorded run from its own folder, with its functions, command and tests; only `--budget`, `--jobs`, `--timeout`, `--format` and `--receipt` can be given again. It makes a fresh copy, and the baseline and every control run again. Then it keeps every recorded result, if the tests can read exactly what they could read before, and runs the rest in the same record. The report's `Resumed` line says how many were reused and how many had not run; the receipt has the same in `resumed`, and `reused: true` on each row it kept.
 
+It also keeps the `--jobs` that the run was given, unless you give a new one.
+
 If anything the tests can read is different, no result is kept: every mutant runs again, and the `Resumed` line names what changed (`app/prices.py changed`, `the variable TZ changed`). A wrong result that is kept is worse than one that runs again, and srcly cannot prove which results a changed helper or package leaves alone. So after you change the tests, `--resume` runs the same mutants again from the start. Each of these counts:
 
 | Input | What srcly compares |
@@ -661,7 +663,16 @@ The record holds hashes only, made with a random key in srcly's cache folder (`m
 
 srcly also keeps no result of a run whose inputs moved under it: a package installed while it started, or a file edited between its copy and a later copy for parallel runs. Python results need the pytest plugin that srcly loads; when it did not load (`python -I`), srcly cannot tell which packages the tests import and keeps nothing.
 
-With pytest, srcly also watches what else the tests read while nothing is changed: a file outside the checkout, the imports and the system's folders, a database file, a connection, a program that they start. It has no hash of those, so it keeps no result of such a run, and the `Resumed` line names the first one.
+With pytest, srcly also watches what else the tests read while nothing is changed: a file outside the checkout, the imports and the system's folders, a database file, a connection, a program that they start. It has no hash of those, so it keeps no result of such a run, and the `Resumed` line names every program, the first connection and the first file.
+
+Some system programs are an exception, because they read nothing of the project. The tests must start the system's own one directly, not through a shell:
+
+| Program | With |
+| --- | --- |
+| `uname`, `sw_vers`, `nproc`, `whoami` | any arguments |
+| `file` (`platform.platform()` on a Mac) | only `-b` and the Python that runs the tests |
+| `ifconfig`, `ip` (`uuid.getnode()`) | only none, `-a` or `-av`; only `link` |
+| `ldconfig` (`ctypes.util.find_library()` on Linux) | only `-p` |
 
 It cannot see the clock, a flaky test, something that a test reads only with a mutant in place, or, with the other runners, any of the things above. After a change there, start a new run.
 

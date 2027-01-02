@@ -337,18 +337,12 @@ UV_VALUE_FLAGS = {"--python", "-p", "--with", "--with-editable", "--with-require
                   "--project", "--env-file", "--index", "--default-index"}
 
 
-def runner_of(cmd: list[str]) -> tuple[str, int] | None:
-    """
-    The runner srcly can read, and the index of its word: ``vitest``, ``pytest`` (or ``python -m pytest``),
-    ``node --test`` or ``bun test`` (the index of ``test``), alone or after ``env A=b``, ``corepack``, ``pnpm [exec]``,
-    ``npm exec [--]``, ``npx``, ``bunx`` or ``uv run``. None for any other command: srcly cannot tell which tests it
-    runs. ``bun --cwd`` is not read, as ``uv run --directory`` is not: the tests would run in another folder.
-    """
-    names = [Path(c).name for c in cmd]
+def _runner_start(cmd: list[str]) -> int:
+    """The index of the runner's own program, after ``env``, a package manager or ``uv run``; past the end when srcly reads none."""
     i = env_words(cmd)
-    if names[i : i + 1] == ["corepack"]:
+    if i < len(cmd) and Path(cmd[i]).name == "corepack":
         i += 1
-    tool = names[i] if i < len(cmd) else ""
+    tool = Path(cmd[i]).name if i < len(cmd) else ""
     if tool == "pnpm":
         i += 1 + (cmd[i + 1 : i + 2] == ["exec"])
     elif tool == "npm" and cmd[i + 1 : i + 2] == ["exec"]:
@@ -357,17 +351,59 @@ def runner_of(cmd: list[str]) -> tuple[str, int] | None:
         i += 1 + (tool == "uv")
         while i < len(cmd) and cmd[i].startswith("-"):
             if cmd[i].split("=", 1)[0] == "--directory":
-                return None
+                return len(cmd)
             i += 1 + (tool == "uv" and cmd[i] in UV_VALUE_FLAGS)
+    return i
+
+
+def _python_pytest(cmd: list[str], i: int) -> tuple[int, str] | None:
+    """The index of pytest and the first Python option srcly cannot run, if any."""
+    if i >= len(cmd) or not Path(cmd[i]).name.startswith("python"):
+        return None
+    i += 1
+    refused = ""
+    while i < len(cmd) and cmd[i].startswith("-"):
+        word = cmd[i]
+        if word == "-m":
+            return (i + 1, refused) if cmd[i + 1 : i + 2] == ["pytest"] else None
+        if word in ("-", "--") or word.startswith(("-c", "-m")):
+            return None  # Python runs something other than pytest
+        if word.startswith(("-W", "-X")):
+            if word in ("-W", "-X"):
+                i += 1
+            value = word[2:] or (cmd[i] if i < len(cmd) else "")
+            if word.startswith("-X") and value.startswith("pycache_prefix"):
+                refused = refused or "-X pycache_prefix"
+        elif word not in ("-B", "-b", "-bb", "-u", "-q", "-s"):
+            refused = refused or word
+            i += word == "--check-hash-based-pycs"
+        i += 1
+    return None
+
+
+def pytest_python_option(cmd: list[str]) -> str:
+    """The option of Python that keeps srcly from running this pytest command, or ''. ``-O``, say, removes the asserts."""
+    found = _python_pytest(cmd, _runner_start(cmd))
+    return found[1] if found else ""
+
+
+def runner_of(cmd: list[str]) -> tuple[str, int] | None:
+    """
+    The runner srcly can read and the index of its word: ``vitest``, ``pytest`` (or ``python [options] -m pytest``),
+    ``node --test`` or ``bun test`` (the index of ``test``), alone or after ``env A=b``, ``corepack``, ``pnpm [exec]``,
+    ``npm exec [--]``, ``npx``, ``bunx`` or ``uv run``. None for any other command: srcly cannot tell which tests it
+    runs. ``bun --cwd`` is not read, as ``uv run --directory`` is not: the tests would run in another folder.
+    """
+    i = _runner_start(cmd)
     if i >= len(cmd):
         return None
-    name = names[i]
+    name = Path(cmd[i]).name
     if name == "vitest":
         return "vitest", i
     if name in ("pytest", "py.test"):
         return "pytest", i
-    if name.startswith("python") and cmd[i + 1 : i + 3] == ["-m", "pytest"]:
-        return "pytest", i + 2
+    if (python := _python_pytest(cmd, i)) and not python[1]:
+        return "pytest", python[0]
     if name == "bun":
         j = i + 1
         while j < len(cmd) and cmd[j].startswith("-"):  # Bun's own flags (--smol, --bun) come before `test`
@@ -438,7 +474,7 @@ def ran_plugin(cmd: list[str]) -> list[str]:
     found = runner_of(cmd)
     if found is None or found[0] != "pytest" or any(k == "PYTHONPATH" for k, _ in env_pairs(cmd)):
         return []
-    if any(re.fullmatch(r"-[A-Za-z]*[IE][A-Za-z]*", w) for w in cmd[env_words(cmd) : found[1]]):
+    if any(re.fullmatch(r"-[A-Za-z]*[IE][A-Za-z]*", w) for w in cmd[env_words(cmd) : _runner_start(cmd)]):
         return []
     return ["-p", "srcly_ran"]
 
@@ -1277,22 +1313,20 @@ class WarmVitest:
 
 def pytest_parts(cmd: list[str], cwd: Path) -> tuple[list[str], list[str]] | None:
     """The interpreter command and pytest's own arguments: ``uv run pytest -q`` → (uv run python, -q)."""
-    for i, (a, b) in enumerate(zip(cmd, cmd[1:])):
-        if a == "-m" and b == "pytest":
-            return cmd[:i], cmd[i + 2 :]
-    for i, word in enumerate(cmd):
-        if Path(word).name in ("pytest", "py.test"):
-            if i:
-                return cmd[:i] + ["python"], cmd[i + 1 :]
-            exe = shutil.which(word, path=f"{cwd}{os.pathsep}{os.environ.get('PATH', '')}")
-            if exe is None:
-                return None
-            with open(exe, "rb") as f:
-                head = f.readline().decode(errors="replace")
-            if not head.startswith("#!"):
-                return None
-            return head[2:].split(), cmd[i + 1 :]
-    return None
+    found = runner_of(cmd)
+    if found is None or found[0] != "pytest":
+        return None
+    _, i = found
+    if i > _runner_start(cmd):
+        return cmd[: i - 1], cmd[i + 1 :]
+    if i:
+        return cmd[:i] + ["python"], cmd[i + 1 :]
+    exe = shutil.which(cmd[0], path=f"{cwd}{os.pathsep}{os.environ.get('PATH', '')}")
+    if exe is None:
+        return None
+    with open(exe, "rb") as f:
+        head = f.readline().decode(errors="replace")
+    return (head[2:].split(), cmd[1:]) if head.startswith("#!") else None
 
 
 def pytest_temp(env: dict[str, str], scratch: Path) -> dict[str, str]:

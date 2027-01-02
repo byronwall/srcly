@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import ast
 import collections
+import contextlib
 import functools
 import hashlib
 import itertools
@@ -569,6 +570,8 @@ def run(at: str | list[str] | None, cmd: list[str], *, tests: list[str] | None =
                                      "--receipt with it")
                 old = resume.load(carry_on or held_out, here, held=bool(held_out))
                 life.own("record", old.close)
+                if carry_on:
+                    jobs = jobs or old.asked.get("jobs")
                 given = {"timeout": timeout} if timeout is not None else {}
                 if tests:
                     given["tests"] = [str(here / t) for t in tests]
@@ -588,7 +591,7 @@ def run(at: str | list[str] | None, cmd: list[str], *, tests: list[str] | None =
             wrote = [*(old.asked.get("receipts", []) if old else []), *([receipt] if receipt else [])]
             if old and probing:
                 wrote += probing.new_since(old)
-            done = life.progress = progress.Progress(None if replay else {"cwd": str(here), "asked": asked, "receipts": wrote}
+            done = life.progress = progress.Progress(None if replay else {"cwd": str(here), "asked": asked, "receipts": wrote, "jobs": jobs}
                                                      | ({k: old.asked.get(k) for k in ("order", "finished")} if chosen else {}),
                                                      None if undo else budget, life.started, old, hold, no_confirm, was)
             try:
@@ -1175,10 +1178,12 @@ def _prepare_command(cmd: list[str], cwd: Path, top: Path, paths: list[Path], re
     # srcly owns the test list: one place picks the tests, and the report names them. So srcly runs only
     # runners whose words it reads, and refuses a command that picks tests itself.
     if runners.runner_of(cmd) is None:
+        opt = runners.pytest_python_option(cmd)
+        why = f" srcly cannot run pytest with Python's {opt}. Leave it out." if opt else ""
         raise SystemExit(
             f"srcly mutate: srcly runs Vitest, pytest, node --test or bun test, so that it knows which tests run; it cannot read "
             f"{' '.join(given)}{script}. Name the runner after --, such as -- pnpm vitest run, -- uv run pytest, "
-            "-- node --test or -- bun test. Another runner needs support in srcly first (docs/mutation.md).")
+            f"-- node --test or -- bun test. Another runner needs support in srcly first (docs/mutation.md).{why}")
     undo = [f"{k}={v}" for k, v in runners.env_pairs(cmd) if k in runners.NO_INSTALL and v != runners.NO_INSTALL[k]]
     if undo:
         # The copy links the checkout's venvs and packages: a sync or install would write the checkout through them (#823).
@@ -1468,6 +1473,12 @@ def _run_many(result: dict, ats: list[str], changed: bool, base: str | None, max
         cand = Candidate("refs", inside, [])
     _run_in_copy(top, cwd, run_dir, live, cmd, iter([cand]), cold, timeout, result, notes, fmt, life, jobs, many=True)
     return _finish_many(result, targets, na=result.get("na"))
+
+
+def _ended(th: threading.Thread) -> None:
+    """Wait for a worker. One that Ctrl+C met while it started cannot be waited for, and finds no work when it does start."""
+    with contextlib.suppress(RuntimeError):
+        th.join(timeout=30)
 
 
 # Why the functions of a whole-diff run have no result. None of these says that the tests do not run the function.
@@ -2225,8 +2236,7 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
                 for c in live:
                     c.close()
                 for th in ths:
-                    if th.ident is not None:
-                        th.join(timeout=30)
+                    _ended(th)
                 raise
             secs = time.perf_counter() - t
             clash = next((g for g in got if g is None or g[0] != "survived"), False)
@@ -2348,7 +2358,7 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
             for c in list(live):
                 c.close()  # kill the tests; each thread restores its file as its run returns
             for th in threads:
-                th.join(timeout=30)
+                _ended(th)
             for c in list(live):
                 c.close()
         if errors:
