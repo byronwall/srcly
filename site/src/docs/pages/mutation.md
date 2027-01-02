@@ -4,17 +4,128 @@
 
 It is the only srcly command that runs your tests, and it runs only when you ask. No scan or report starts it. srcly works in a scratch copy, so your files do not change.
 
+## From survivors to tests
+
+A library's `loans.py` has two functions, and two tests that pass:
+
+```python
+def late_fee(days, member):
+    """What a late book costs, in cents."""
+    if days <= 0:
+        return 0
+    if member and days <= 3:
+        return 0
+    return min(days * 50, 1000)
+
+
+def can_renew(loans, reserved, owed):
+    """A reader may keep a book for longer."""
+    if reserved:
+        return False
+    return loans < 5 and owed == 0
+```
+
+### 1. Run the file, with a probe
+
+A probe is a small script of yours that calls the code on many inputs and prints one case on each line. It has no expected values, so it takes a minute to write:
+
+```python
+# probe.py
+from loans import can_renew, late_fee
+
+for days in range(-1, 25):
+    for member in (True, False):
+        print(f"late_fee({days}, {member}) = {late_fee(days, member)}")
+for loans in range(8):
+    for reserved in (True, False):
+        for owed in (0, 50):
+            print(f"can_renew({loans}, {reserved}, {owed}) = {can_renew(loans, reserved, owed)}")
+```
+
+```bash
+uvx srcly mutate --in loans.py --probe 'uv run python probe.py' -- uv run pytest -q
+```
+
+```text
+24 mutants: 12 killed, 12 survived, 0 timed out, 0 not a kill.
+
+Where the tests are weakest:
+  function            mutants run  survived  proven  no test runs the line
+  loans.py:late_fee            16         9       8                      3
+  loans.py:can_renew            8         3       3                      2
+
+Probe (uv run python probe.py): of 12 survivors, 11 proven to change the output, 1 with the same output (still leads). 56 runs in 0.7 s.
+Self-check: the probe noticed 8 of 8 changes that the tests catch, each on a line it runs.
+
+Survivors in 7 statements: leads, not bugs. …
+loans.py:3 in late_fee
+  drop-guard "days <= 0" → "False" [mdae90bee73c] (no test runs it; PROVEN: output line 2: "late_fee(-1, False) = 0" → "late_fee(-1, False) = -50")
+  off-by-one "<=" → "<" [m8e5bf13d54a] (same output, still a lead)
+loans.py:14 in can_renew
+  swap-constant "5" → "6" [m3b8a1486f01] (PROVEN: output line 75: "can_renew(5, False, 0) = False" → "can_renew(5, False, 0) = True")
+…
+This run is r20270101-123400-a28c. After new tests, srcly mutate --against r20270101-123400-a28c says what they catch.
+```
+
+Read it from the top. The table says where to start: `late_fee`. **PROVEN** means that the change gives a real caller another answer, and the line shows which: without the first guard, a book returned a day early costs −50 cents, and no test fails. "Same output" means that the probe saw no difference. That is still a lead, not proof. The self-check says how far to trust it: the probe noticed all 8 of the changes that the tests catch.
+
+### 2. Decide, and write down what you decided
+
+At 0 days late, `<` and `<=` both give 0, so no test can tell them apart. Say so once, and later reports list it last, with your reason, until `late_fee` changes:
+
+```bash
+uvx srcly mutate --judge m8e5bf13d54a harmless --why "0 days late costs 0 either way"
+```
+
+### 3. Write tests for the proven ones
+
+The report's line has the input and the right answer, so each proven survivor is almost a test. Name the behavior, not the mutant, and check the value at the limit and next to it. One test often catches several. Here are two of the five that this file needed:
+
+```python
+def test_a_reader_with_five_books_cannot_renew():
+    assert [can_renew(loans, False, 0) for loans in (4, 5)] == [True, False]
+
+
+def test_nobody_pays_for_a_book_that_is_not_late():
+    assert [late_fee(days, False) for days in (-1, 0, 1)] == [0, 0, 50]
+```
+
+Is the clean output itself wrong? Then you have found a bug. Fix the code before you write a test that keeps it.
+
+### 4. Compare
+
+```bash
+uvx srcly mutate --against r20270101-123400-a28c
+```
+
+```text
+Against r20270101-123400-a28c (2027-01-01 12:34):
+  Since then: test_loans.py changed.
+  11 newly caught (11 had been proven by a probe)
+  1 still survives
+  0 no longer caught
+  12 caught both times
+
+1 survivor judged harmless or noise before:
+  loans.py:3 off-by-one "<=" → "<" [m8e5bf13d54a] (judged harmless on 2027-01-01: 0 days late costs 0 either way)
+```
+
+All 11 proven survivors are caught now. The one that is left is the one you judged. srcly gives counts and no score, because a survivor can be harmless.
+
 ## Pick the command for your question
 
 | Question | Command |
 | --- | --- |
+| Do tests check this file, and where are they weakest? | `srcly mutate --in <file>` |
 | Do tests check this function? | `srcly mutate --at <file>:<symbol>` |
 | Do tests check what my branch changed? | `srcly mutate --changed --base main` |
 | Which of my edits does no test need? | `srcly mutate --undo` |
 | Does a test catch this exact mistake? | `srcly mutate --replace` or `--patch` |
+| Does this survivor change anything real? | add `--probe '<command>'` |
 | Does my new test catch that survivor? | `srcly mutate --replay <id>` |
+| What do all my new tests catch? | `srcly mutate --against <run>` |
 
-Every form except `--replay` ends with `--` and your test runner. Run the command from the folder where you run that package's tests.
+Every form except `--replay`, `--against`, `--resume` and `--held-out` ends with `--` and your test runner. Run the command from the folder where you run that package's tests.
 
 ## Check one function
 
@@ -118,7 +229,7 @@ uvx srcly mutate --replay mcbb7069ef12 --tests tests/test_cart.py
 
 `--replay` uses the recorded folder and command. The survivor is closed when the outcome is killed.
 
-To see whether your new tests are good or only fit the list, start with `--hold-out 20`: srcly sets a fifth of the mutants aside and tells you only how many. When the listed survivors are closed, `uvx srcly mutate --held-out` runs the others.
+To see whether your new tests are good or only fit the list, start with `--hold-out 20`: srcly sets a fifth of the mutants aside and tells you only how many. `--against` then also says how many of those the new tests catch, and still not which ones. `uvx srcly mutate --held-out` lists them.
 
 ## Write your own mutant
 
@@ -130,6 +241,30 @@ uvx srcly mutate --patch mistake.diff -- uv run pytest -q
 ```
 
 `--replace` takes `<file>:<old>::<new>`, and the old text must occur once in the file. `--patch` takes a unified diff of one file. Repeat either flag for more mutants. All of them must be in one file.
+
+### See what each edit changes
+
+Give a [probe](#1-run-the-file-with-a-probe) with the edits, and the report shows what each one does to a real call, before and after, whether a test catches it or not. One `python -c` is enough:
+
+```bash
+uvx srcly mutate \
+  --replace 'loans.py:days * 50::days * 60' \
+  --replace 'loans.py:loans < 5::loans < 9' \
+  --replace 'loans.py:days <= 3::days <= 2' \
+  --replace 'loans.py:days <= 0::days < -1' \
+  --probe "uv run python -c 'from loans import *; print(late_fee(3, True), late_fee(10, False)); print(can_renew(5, False, 0))'" \
+  -- uv run pytest -q
+```
+
+```text
+Killed (the tests that failed):
+loans.py:7 killed … "days * 50" → "days * 60" [me01e7217bda]: test_loans.py::test_late_fee; output line 1: "0 500" → "0 600"
+loans.py:14 killed … "loans < 5" → "loans < 9" [m8b29a3eccf2]: test_loans.py::test_a_reader_with_five_books_cannot_renew; output line 2: "False" → "True"
+loans.py:5 killed … "days <= 3" → "days <= 2" [m4204b35d6b8]: test_loans.py::test_a_member_has_three_free_days; output line 1: "0 500" → "150 500"
+loans.py:3 killed … "days <= 0" → "days < -1" [mb856cf8348a]: test_loans.py::test_nobody_pays_for_a_book_that_is_not_late; the probe prints the same
+```
+
+An edit that survives has the same before and after in the list of survivors. The line shown is the first that differs, so print one case on each line.
 
 ## Test runners
 
@@ -148,6 +283,10 @@ A package script such as `pnpm test` works when it is one plain command. srcly r
 
 | Option | Effect |
 | --- | --- |
+| `--probe '<command>'` | Show which survivors change what the code prints. The command must print the same each time, and it runs for real, so give it no database and no network write. |
+| `--probe-limit N` | Probe only the N most useful survivors. |
+| `--judge <id> <verdict> --why "<text>"` | Remember a decision: `matters`, `harmless` or `noise`. `forget` takes it back. |
+| `--share` | Keep the judgments in `.srcly/judgments.jsonl`, to commit with the code. |
 | `--tests <files>` | Run these test files. |
 | `--limit N` | Run only the first N mutants. |
 | `--jobs N` | Run N mutants at once. The default is half the cores, at most 8. |

@@ -53,9 +53,14 @@ def _rows(result: dict) -> list[tuple[str, dict]]:
 
 
 def by_statement(rows: list[tuple[dict, dict]]) -> dict[tuple, list[tuple[dict, dict]]]:
-    """(function, row) pairs grouped by (file, statement) as the report lists them: the statement of the best lead first."""
+    """
+    (function, row) pairs grouped by (file, statement) as the report lists them: the statement of the best lead first,
+    what a person said matters before the others, what they judged away after them, and among leads what a probe proved.
+    """
+    from app.services.mutate import judgments, probe  # they import this module through ``progress``
+
     groups: dict[tuple, list[tuple[dict, dict]]] = {}
-    for _, (f, r) in sorted(enumerate(rows), key=lambda x: (not x[1][1].get("lead", True), x[1][1].get("rank", 0), x[0])):
+    for _, (f, r) in sorted(enumerate(rows), key=lambda x: (judgments.sunk(x[1][1]), judgments.order(x[1][1]), not x[1][1].get("lead", True), probe.order(x[1][1]), x[1][1].get("rank", 0), x[0])):
         groups.setdefault((f["file"], r.get("statement") or r["line"]), []).append((f, r))
     return groups
 
@@ -103,6 +108,7 @@ class Chosen(holdout.Holdout):
         self.only = set(self.keys)  # (ID, function): two functions may read one constant, and share its mutants
         self.kept: set[tuple[str, str]] = set()  # whose verdict is in the run's record now
         self.ids = set(old.asked.get("held") or [])  # what the run set aside stays recorded
+        self.digests = set(old.asked.get("held_digests") or [])
 
     def key(self, mid: str, symbol: str) -> tuple[str, str]:
         return mid, symbol

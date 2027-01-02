@@ -1,6 +1,118 @@
 # srcly mutate
 
-`srcly mutate` changes a function's branches, one at a time, and runs that function's tests on each change. It takes one function, several, the functions a diff changed, or [every function of a file or folder](#a-whole-file-or-folder---in). A change that no test notices (a survivor) is behavior that no test checks. It is the one command in which srcly runs a test command.
+`srcly mutate` makes one small change to your code at a time (a mutant) and runs the tests on each. A change that no test notices (a survivor) is behavior that no test checks. srcly works in a scratch copy, so your files do not change. It is the one command in which srcly runs a test command.
+
+## From survivors to tests
+
+A library's `loans.py` has two functions, and two tests that pass:
+
+```python
+def late_fee(days, member):
+    """What a late book costs, in cents."""
+    if days <= 0:
+        return 0
+    if member and days <= 3:
+        return 0
+    return min(days * 50, 1000)
+
+
+def can_renew(loans, reserved, owed):
+    """A reader may keep a book for longer."""
+    if reserved:
+        return False
+    return loans < 5 and owed == 0
+```
+
+### 1. Run the file, with a probe
+
+A probe is a small script of yours that calls the code on many inputs and prints one case on each line. It has no expected values, so it takes a minute to write:
+
+```python
+# probe.py
+from loans import can_renew, late_fee
+
+for days in range(-1, 25):
+    for member in (True, False):
+        print(f"late_fee({days}, {member}) = {late_fee(days, member)}")
+for loans in range(8):
+    for reserved in (True, False):
+        for owed in (0, 50):
+            print(f"can_renew({loans}, {reserved}, {owed}) = {can_renew(loans, reserved, owed)}")
+```
+
+```bash
+srcly mutate --in loans.py --probe 'uv run python probe.py' -- uv run pytest -q
+```
+
+```text
+24 mutants: 12 killed, 12 survived, 0 timed out, 0 not a kill.
+
+Where the tests are weakest:
+  function            mutants run  survived  proven  no test runs the line
+  loans.py:late_fee            16         9       8                      3
+  loans.py:can_renew            8         3       3                      2
+
+Probe (uv run python probe.py): of 12 survivors, 11 proven to change the output, 1 with the same output (still leads). 56 runs in 0.7 s.
+Self-check: the probe noticed 8 of 8 changes that the tests catch, each on a line it runs.
+
+Survivors in 7 statements: leads, not bugs. …
+loans.py:3 in late_fee
+  drop-guard "days <= 0" → "False" [mdae90bee73c] (no test runs it; PROVEN: output line 2: "late_fee(-1, False) = 0" → "late_fee(-1, False) = -50")
+  off-by-one "<=" → "<" [m8e5bf13d54a] (same output, still a lead)
+loans.py:14 in can_renew
+  swap-constant "5" → "6" [m3b8a1486f01] (PROVEN: output line 75: "can_renew(5, False, 0) = False" → "can_renew(5, False, 0) = True")
+…
+This run is r20270101-123400-a28c. After new tests, srcly mutate --against r20270101-123400-a28c says what they catch.
+```
+
+Read it from the top. The table says where to start: `late_fee`. **PROVEN** means that the change gives a real caller another answer, and the line shows which: without the first guard, a book returned a day early costs −50 cents, and no test fails. "Same output" means that the probe saw no difference. That is still a lead, not proof. The self-check says how far to trust it: the probe noticed all 8 of the changes that the tests catch.
+
+### 2. Decide, and write down what you decided
+
+At 0 days late, `<` and `<=` both give 0, so no test can tell them apart. Say so once, and later reports list it last, with your reason, until `late_fee` changes:
+
+```bash
+srcly mutate --judge m8e5bf13d54a harmless --why "0 days late costs 0 either way"
+```
+
+### 3. Write tests for the proven ones
+
+The report's line has the input and the right answer, so each proven survivor is almost a test. Name the behavior, not the mutant, and check the value at the limit and next to it. One test often catches several. Here are two of the five that this file needed:
+
+```python
+def test_a_reader_with_five_books_cannot_renew():
+    assert [can_renew(loans, False, 0) for loans in (4, 5)] == [True, False]
+
+
+def test_nobody_pays_for_a_book_that_is_not_late():
+    assert [late_fee(days, False) for days in (-1, 0, 1)] == [0, 0, 50]
+```
+
+Is the clean output itself wrong? Then you have found a bug. Fix the code before you write a test that keeps it.
+
+### 4. Compare
+
+```bash
+srcly mutate --against r20270101-123400-a28c
+```
+
+```text
+Against r20270101-123400-a28c (2027-01-01 12:34):
+  Since then: test_loans.py changed.
+  11 newly caught (11 had been proven by a probe)
+  1 still survives
+  0 no longer caught
+  12 caught both times
+
+1 survivor judged harmless or noise before:
+  loans.py:3 off-by-one "<=" → "<" [m8e5bf13d54a] (judged harmless on 2027-01-01: 0 days late costs 0 either way)
+```
+
+For a file that is too big for one sitting, add [`--budget`](#a-whole-file-or-folder---in) and go on later with [`--resume`](#carry-on-with---resume). To learn whether the new tests are good or only fit the list, start with [`--hold-out 20`](#are-the-new-tests-good-or-do-they-fit-the-list---hold-out). The sections on [the table](#where-the-tests-are-weakest), [`--probe`](#does-a-survivor-change-anything---probe), [`--judge`](#remember-what-you-decided---judge) and [`--against`](#did-the-new-tests-help---against) have the rules.
+
+## What to mutate
+
+One function, several, the functions a diff changed, or [every function of a file or folder](#a-whole-file-or-folder---in):
 
 ```bash
 cd app && srcly mutate --at src/lib/collections/query.ts:compareKeys -- pnpm vitest run
@@ -53,6 +165,124 @@ With a base (`--base`, or the one `--changed` finds for the branch), srcly plans
 ## The report
 
 The report counts the killed mutants and groups the survivors by statement, leads first ([ranking](#kill-strength-low-signal-survivors-and-ranking)). It prints the first 15 statements in full, then one line for each other statement, so every statement with a survivor is named. A mutant you wrote, or replayed, has its own line when it is killed, with the tests that failed. Weak kills, timeouts and runs that are not a kill have one line per reason. `--format json` and `--receipt` hold every mutant.
+
+## Where the tests are weakest
+
+A run over several functions (`--in`, `--changed`, several `--at`) starts its list of survivors with a table, so you know which function to write tests for first:
+
+```text
+Where the tests are weakest:
+  function          mutants run  survived  proven  no test runs the line
+  cart.py:price              22         9       6                      0
+  cart.py:shipping           14         8       1                      5
+  and 6 functions with no survivor
+Kinds of change that survived: swap-constant 7 (of 15 run), off-by-one 4 (of 6 run), drop-guard 2 (of 5 run).
+```
+
+The functions with the most [proven](#does-a-survivor-change-anything---probe) survivors come first, then those with the most survivors. Survivors [judged](#remember-what-you-decided---judge) harmless or noise have a column of their own and do not move a function up. After [`--no-confirm`](#leave-the-cold-runs-out---no-confirm), "no verdict yet" counts the mutants that no cold run has judged: they are not survivors, and a function that has one is not "with no survivor". "No test runs the line" is known only in the warm pytest session, and "not known" elsewhere. The kinds are the operators of [Mutants](#mutants): many off-by-one survivors say that no test tries the exact limits. A constant that two functions read counts once there.
+
+These are counts, with no share and no score: a function with more code has more mutants. A function that is N/A is not in the table. Read its line above it, since "no test fails when it throws" is the weakest of all. The receipt has the whole table in `weakest` (`functions`, `without_survivor`, `kinds`).
+
+## Does a survivor change anything? (`--probe`)
+
+```bash
+cd server && srcly mutate --in app/services/cart.py --probe 'uv run python probe.py' -- uv run pytest -q
+srcly mutate --resume --probe 'uv run python probe.py' --probe-limit 50      # the newest run's results, now with a probe
+```
+
+A survivor says that no test noticed a change. It does not say that the change matters. `--probe` takes a command of yours that runs the code on many inputs and prints what comes out, in a fixed order:
+
+```python
+from shop import price
+
+for total in (1, 99, 100, 101, 500):
+    for member in (False, True):
+        print(total, member, price(total, member))
+```
+
+srcly runs it on clean code and then once for each survivor, and compares standard output, byte for byte, and the exit code. The report lists the proven survivors first, each with the first line that differs:
+
+```text
+Probe (uv run python probe.py): of 9 survivors, 5 proven to change the output, 2 with the same output (still leads), 2 not reached by the probe. 35 runs in 1.4 s.
+Self-check: the probe noticed 6 of 8 changes that the tests catch, each on a line it runs.
+```
+
+| Verdict | Rule |
+| --- | --- |
+| proven | The output or the exit code differs, twice the same way, and the clean probe still prints the clean output afterwards. The change does something: a test can catch it. |
+| crashed | The probe died from a signal or an exception that nobody caught, twice. |
+| same | The output and the exit code are the same. It is still a lead: the probe may not try the input that shows the change. srcly never says that a change is equivalent. When only standard error differs, the report says so. |
+| not reached | The clean probe never runs the line, never enters the guard's body, or never loads the file, so the mutant did not run. Give the probe an input that gets there. |
+| timeout | It ran past ten times the clean probe (5 seconds at least), and again when it ran alone. |
+| unstable | Two runs with the change disagree, or the clean probe no longer printed the clean output after it. It proves nothing. |
+| not probed | `--probe-limit`, `--probe-only`, the time budget or an interrupt left it out. The report says which. |
+
+- **The probe proves itself first.** Before any test runs, the clean probe runs twice. srcly stops when it fails, prints nothing, or prints two different things (a time, a random value, the order of a set). Each copy of the checkout also runs it clean before its first survivor, after every ten, and after its last. When that output changes, every verdict since the last good clean run is taken back.
+- **It is tried on changes that the tests catch.** srcly runs the probe on up to eight mutants that the tests kill, each on a line the probe runs and, on pytest, caught by a test's own assertion. They come from the survivors' functions first, and their IDs decide the rest, so the choice is stable. "The probe noticed 5 of 8" says how far to trust the same output. When it notices none, the report warns that the probe cannot tell good code from bad. When there is no such mutant, it says that the self-check was not done. The receipt has them in `probe.self_check`.
+- **The command** starts as your tests do: `uv run python probe.py` beside `uv run pytest`. It runs with no shell, from the copy's version of the current folder, in a fresh process each time, several at once (`--jobs`). Put pipes and redirects in a script. The probe imports the changed code from the copy. A script that Git ignores is not in the copy, so srcly copies the files that the command names there, and the report says so. A file that the script itself opens is not copied when Git ignores it. A script outside the repository runs from where it is.
+- **It runs for real.** srcly changes the code under your probe, so give it no side effect outside the checkout: no database, no network write, no e-mail.
+- **Which survivors.** `--probe-limit N` probes the N most useful ones: leads before low-signal ones, and one survivor of each statement before the second of any. `--probe-only <id> ...` names them. Survivors that the probe never reaches do not count for the limit.
+- **After [`--no-confirm`](#leave-the-cold-runs-out---no-confirm)** srcly probes the unconfirmed mutants too. One that is proven changes the output, but it stays under "Passed in memory, not confirmed": a full run of the tests may still catch it.
+- **Which lines the probe runs.** For Python, srcly notes the lines that the clean probe runs, in child Python processes too. When the probe starts another program, those lines are not certain, so srcly calls none unreached. Then, and for other languages, a throw at the function's first line decides: when the probe prints the same with it, the function's survivors are "not reached". A mutant you wrote always runs.
+- **Its results** are on each survivor's row in the receipt (`probe`: `verdict`, `why`, `diff`, `stderr`, `secs`), with the run's own `probe` (`command`, `counts`, `reach`, `copied`, `runs`, `secs`, `notes`), and in `probes.jsonl` in the run's record. A resumed run never reuses them, because a probe can read anything. `--resume` with a new probe script keeps every recorded test result.
+
+How it can still mislead: a proven difference can be trivial (a word in a message, the last digit of a float), so read the line that the report shows. A probe that prints too little proves nothing about what it does not print.
+
+## Remember what you decided (`--judge`)
+
+```bash
+srcly mutate --judge m7b53b2305f5 harmless --why "a full basket never costs that"
+srcly mutate --judge m18bb7b3e56b matters --why "members would pay the wrong price"
+srcly mutate --judge m7b53b2305f5 forget                              # take it back
+srcly mutate --share                                                  # keep them in the repository from now on
+```
+
+Somebody reads a survivor and decides. `--judge` keeps the decision, so the next reader of a report doesn't start over. It takes an ID from a report or from `--list`, one of three verdicts and a reason, and runs nothing. Repeat `--judge` to give several survivors the same reason.
+
+| Verdict | Use it when | In later reports |
+| --- | --- | --- |
+| matters | A test should catch this. | First, with the reason. |
+| harmless | The change can't do damage, or does nothing. | At the end, in a list of their own. |
+| noise | Nobody would write a test for it (a log line, a label). | At the end, in the same list. |
+
+- **It hides nothing.** A judged survivor is still a survivor: it is counted and listed. A survivor that you judged harmless and that a [probe](#does-a-survivor-change-anything---probe) proves shows both, because one of the two needs another look.
+- **It belongs to the code.** srcly stores a hash of the function's text with each judgment. The judgment follows the function when it moves in its file. When any character of the function changes, its judgments are dropped, and the report says how many and where. Undo the edit and they hold again. For a change outside a function (a module constant), the text is that one statement.
+- **Where they are.** In your cache (`$SRCLY_CACHE_DIR/judgments/`, else `~/.cache/srcly/judgments/`), one file per repository, so all of its worktrees share them. `--share` makes `.srcly/judgments.jsonl` in the repository, with the judgments of your cache in it, and from then on `--judge` writes there. Commit that file to share it. The reasons in it are then as public as the repository.
+- **The newest one counts.** Each judgment is one line, added at the end. A merge that keeps both sides is right, and a line that isn't a judgment (a conflict marker) is skipped.
+- **In the receipt**, a survivor's row has `judgment` (`verdict`, `why`, `when`), the run has `judgments` (`shown`, and `dropped` by function), and each row has `code` (`text`, the hash, and `at`, the byte offset in that text).
+
+## Did the new tests help? (`--against`)
+
+```bash
+srcly mutate --in src/cart.py -- uv run pytest -q      # the report ends with this run's ID, such as r20270101-101500-3f2a
+# write tests
+srcly mutate --against r20270101-101500-3f2a
+```
+
+`--against <run>` runs the mutants of an earlier run again, with the tests as they are now, and puts the two side by side:
+
+```text
+Against r20270101-101500-3f2a (2027-01-01 10:15):
+  Since then: test_cart.py changed.
+  9 newly caught (4 had been proven by a probe; 1 weakly: no test checked the result)
+  5 still survive (1 had been proven by a probe)
+  1 no longer caught:
+    cart.py:41 swap-eq "==" → "!=" [m3f2a9c01b7d]
+  62 caught both times
+  8 not comparable: 8, the code changed since (cart.py:shipping)
+  Held out then, and not listed here either: 20 ran, 14 caught, 6 survived. When the listed ones are caught now and these are not, the new tests fit the list.
+```
+
+These are counts, with no score. The rest of the report is this run's own, so the survivors that are left are listed as always.
+
+- **It is a run of its own**, with the earlier one's functions, command and options, so that record stays as it was and the next round can compare with either. Without an ID it takes this checkout's newest run. Give only `--tests`, `--budget`, `--jobs`, `--timeout`, `--no-confirm`, `--probe`, `--format` or `--receipt` with it. An ID from another worktree of the repository works: the mutants then run in the worktree you are in.
+- **New test files.** srcly finds them as in any run. When the earlier run named its tests with `--tests`, name the new file too.
+- **"Since then"** names every file, package or setting that the tests can read and that differs, as [`--resume`](#carry-on-with---resume) does. When something besides a test is in that line, the tests may not be the reason for a difference. When the tests read something that srcly has no hash of (a program they start, a connection, a file somewhere else), a second line says so.
+- **Pairs.** A mutant is paired by the change it makes and the text of its function, so a function that moved in its file still compares. "Not comparable" has the reason: the function's code changed, it is gone, renamed or N/A now, or one of the two runs had no clear result (it did not run, gave no result because tests skipped, say, or crashed for a reason srcly could not pin on the change). None of these counts as better or worse. A mutant that the earlier run did not get to has a line of its own.
+- **No verdict.** With [`--no-confirm`](#leave-the-cold-runs-out---no-confirm), a mutant that only passed in memory is not one that the tests missed, so it is never newly caught, still surviving or no longer caught. Those of this run have a line with the command that finishes them and compares again (`--resume`). Those of the earlier run have a line that says how many are caught now. So confirm a run before you write tests: a cold run that `--confirm` made after any change that the tests could read speaks for the new tests, and `--against` does not take it as a "before".
+- **Caught** is killed, timed out, or crashed because of the change. The line says how many of the newly caught had no failing test, and how many are [weak kills](#kill-strength-low-signal-survivors-and-ranking).
+- **Held-out mutants** run too. They have no "before" and stay unnamed, in the report, the receipt and the record, so the next round can use them again.
+- **In the receipt**, `against` has these counts, `lost` (the mutants no longer caught), `inputs`, `inputs_unknown` and `held_out`; each paired row has `before`, its earlier outcome.
 
 ## Which of my edits does no test notice? (`--undo`)
 
@@ -173,6 +403,32 @@ A reviewer (break-it, the review gate's skill) writes the mutants a branch opera
 - Repeat either flag for more mutants. When some of them cannot be made (the text is not in the file, or is there more than once), srcly stops before anything runs and lists each of them with its reason. Every mutant in one run changes one file; with `--at`, that file is `--at`'s, and the run has both srcly's mutants and yours.
 - The control is a throw at the first statement of the named function around each mutant (an anonymous callback gives way to the named function around it). srcly places a mutant by its smallest change, read in the mutated file: a line added at the end of a body is in that function, a line added above `def` is not, and a change to the `def` line itself is. The first one picks the test list, as `--at`'s does. Each other function gets its own control with that list: when its control survives, no test fails when that function throws, and its mutants are not a kill, without a run. A control that times out leaves that unknown, and srcly says so. A mutant outside any function has no control, and the report says so.
 - A mutant that does not compile (Python) or parse (TypeScript, JavaScript) is not a kill, and does not run: it can only fail every test.
+
+### See what each edit changes
+
+Give a [probe](#does-a-survivor-change-anything---probe) with the edits, and the report shows what each one does to a real call, before and after, whether a test catches it or not. One `python -c` is enough:
+
+```bash
+srcly mutate \
+  --replace 'loans.py:days * 50::days * 60' \
+  --replace 'loans.py:loans < 5::loans < 9' \
+  --replace 'loans.py:days <= 3::days <= 2' \
+  --replace 'loans.py:days <= 0::days < -1' \
+  --probe "uv run python -c 'from loans import *; print(late_fee(3, True), late_fee(10, False)); print(can_renew(5, False, 0))'" \
+  -- uv run pytest -q
+```
+
+```text
+Killed (the tests that failed):
+loans.py:7 killed … "days * 50" → "days * 60" [me01e7217bda]: test_loans.py::test_late_fee; output line 1: "0 500" → "0 600"
+loans.py:14 killed … "loans < 5" → "loans < 9" [m8b29a3eccf2]: test_loans.py::test_a_reader_with_five_books_cannot_renew; output line 2: "False" → "True"
+loans.py:5 killed … "days <= 3" → "days <= 2" [m4204b35d6b8]: test_loans.py::test_a_member_has_three_free_days; output line 1: "0 500" → "150 500"
+loans.py:3 killed … "days <= 0" → "days < -1" [mb856cf8348a]: test_loans.py::test_nobody_pays_for_a_book_that_is_not_late; the probe prints the same
+```
+
+An edit that survives has the same before and after in the list of survivors. The line shown is the first that differs, so print one case on each line.
+
+In the receipt, each edit's row has `probe`, and the run's `probe.edits` counts the verdicts of the ones that are no survivors. An edit that hangs, crashes or makes tests skip has its before and after too. `--probe-limit` takes the survivors first.
 
 ## Mutant IDs and --replay
 
@@ -377,15 +633,15 @@ It cannot see the clock, a flaky test, something that a test reads only with a m
 
 ```bash
 srcly mutate --in src/cart.py --hold-out 20 -- uv run pytest -q   # write tests from this report
-srcly mutate --resume                                             # the listed mutants, with the new tests
-srcly mutate --held-out                                           # the ones that were set aside
+srcly mutate --against                                            # the listed ones before and after, and counts for the held-out ones
+srcly mutate --held-out                                           # the held-out ones, by name
 ```
 
 Tests written from a list of survivors can match that list and nothing else. `--hold-out <percent>` sets a sample of srcly's own mutants aside. They do not run, and the report, `--list` and the receipt give only how many they are (`held_out`; per function, `aside`). `--held-out <run>` runs only those, with that run's functions and command, as a run of its own. Without an ID it takes this checkout's newest run that held some out. When the first run named its tests with `--tests`, name the new test files too.
 
-Then compare the two reports. When the listed survivors are killed now and the held-out ones still survive, the new tests fit the list. srcly prints the counts of each run and no rate.
+When the listed survivors are killed now and the held-out ones still survive, the new tests fit the list. [`--against`](#did-the-new-tests-help---against) shows both in one report and keeps the held-out ones unnamed; `--held-out` lists them. srcly prints counts and no rate.
 
-The sample follows from each mutant's ID, so the same code gives the same sample on any machine, and 20 percent holds all that 10 percent does. A mutant that moves to another line has a new ID: after an edit to the mutated file, the held-out run says how many are no longer in the code. The run's record keeps the IDs of the held-out mutants only, but the operators are public and the code is there: this keeps a person or an agent from writing tests to the list by accident, not from looking on purpose.
+The sample follows from each mutant's ID, so the same code gives the same sample on any machine, and 20 percent holds all that 10 percent does. A mutant that moves to another line has a new ID: after an edit to the mutated file, the held-out run says how many are no longer in the code. The run's record keeps the IDs of the held-out mutants only, and a hash of each that a moved line does not change (`--against` finds them by it), but the operators are public and the code is there: this keeps a person or an agent from writing tests to the list by accident, not from looking on purpose.
 
 ## Kill strength, low-signal survivors and ranking
 

@@ -639,6 +639,7 @@ def _headless_parser() -> argparse.ArgumentParser:
     mutate_parser.add_argument("--resume", nargs="?", const="last", metavar="RUN", help="Go on with a run that stopped, by the ID it printed (without one: this checkout's newest run), with its functions, command and tests. Its results are kept only when everything the tests can read is the same (files, packages, environment); else all of it runs again and the report names the change.")
     mutate_parser.add_argument("--hold-out", type=float, metavar="PERCENT", help="Set this percent of the mutants aside: they do not run, and the report gives only their number. The sample follows from the mutants' IDs, so it stays the same. Write tests from the report, then see with --held-out whether they catch what they were not written for.")
     mutate_parser.add_argument("--held-out", nargs="?", const="last", metavar="RUN", help="Run only the mutants that a run with --hold-out set aside, by its ID (without one: this checkout's newest such run), with its functions and command. Name new test files with --tests when that run did.")
+    mutate_parser.add_argument("--against", nargs="?", const="last", metavar="RUN", help="Before and after: run the mutants of an earlier run again, by the ID its report ends with (without one: this checkout's newest run), with the tests as they are now, and count the newly caught, the ones that still survive, the ones no longer caught and the ones that cannot be compared. The earlier record stays as it is. Name new test files with --tests when that run named its own.")
     mutate_parser.add_argument("--receipt", metavar="FILE", help="Also write the JSON receipt (every field --format json prints) to FILE.")
     mutate_parser.add_argument("--tests", nargs="+", help="Test files to run. Default: the test files that import the file (srcly refs), else those of its callers one and then two hops up, until the control mutant dies. srcly picks the tests: the command must not.")
     mutate_parser.add_argument("--base", metavar="REF", help="The change's base (a branch or commit; srcly diffs from its merge base): srcly's own mutants run only on statements the change touches (--whole-function runs them all), and a kill by a test the change touched is claimed. With --changed, the diff whose functions run (to HEAD and the working tree); default: this branch against its base.")
@@ -651,6 +652,12 @@ def _headless_parser() -> argparse.ArgumentParser:
     mutate_parser.add_argument("--jobs", type=_positive_int, help="Mutants run at once by the warm pytest session, and cold runs at once (each in its own copy). Default: half the cores, at most 8.")
     mutate_parser.add_argument("--timeout", type=float, help="Seconds per mutant. Default: max(5, 10 x the unmutated run).")
     mutate_parser.add_argument("--limit", type=_positive_int, help="Run the control and the first N mutants only.")
+    mutate_parser.add_argument("--probe", metavar="COMMAND", help="Show which survivors change what the code does: a command of yours, in quotes, that runs the code on many inputs and prints the results (--probe 'uv run python probe.py'). srcly runs it on clean code, where it must print the same each time, then once per survivor in a copy of the checkout, and compares standard output and the exit code. An edit of yours (--patch, --replace) shows its output before and after when a test catches it too. It runs for real: give it no side effects outside the checkout.")
+    mutate_parser.add_argument("--probe-limit", type=_positive_int, metavar="N", help="With --probe: only the N survivors that are most useful to probe (leads first, one per statement before a second).")
+    mutate_parser.add_argument("--probe-only", nargs="+", metavar="ID", help="With --probe: only the survivors with these IDs.")
+    mutate_parser.add_argument("--judge", nargs=2, action="append", metavar=("ID", "VERDICT"), help="Remember what you decided about a survivor: matters, harmless or noise (forget takes it back), with --why. Runs nothing. Later reports show it, and list harmless and noise last, until the function's code changes. Repeat it for more survivors with the same reason.")
+    mutate_parser.add_argument("--why", metavar="TEXT", help="With --judge: the reason, for the next reader.")
+    mutate_parser.add_argument("--share", action="store_true", help="Keep this repository's judgments in .srcly/judgments.jsonl, which you can commit, and not in your own cache. Alone or with --judge.")
     mutate_parser.add_argument("--list", action="store_true", help="Print the mutants; run nothing. With --format json, each has the byte offsets, line and column of the text it changes and the ID --replay takes.")
     mutate_parser.add_argument("--format", choices=("md", "json"), default="md", help="md (default) or json (every mutant).")
     mutate_parser.add_argument("--", dest="_dashdash", metavar="COMMAND", help="The test runner and its options, with no test paths or filters; srcly appends the test files.")
@@ -934,7 +941,12 @@ def _dispatch(args) -> None:
         return
     if args.command == "mutate":
         from app.services.mutate import command as mutate
+        from app.services.mutate import judgments, probe
 
+        if args.judge or args.share:
+            raise SystemExit(judgments.record(args.judge or [], args.why, args.share, Path.cwd().resolve()))
+        if args.why:
+            raise SystemExit("srcly mutate: --why goes with --judge")
         raise SystemExit(mutate.run(
             args.at, args.command_words, tests=args.tests, cold=args.cold, timeout=args.timeout,
             limit=args.limit, fmt=args.format, list_only=args.list, patches=args.patch, replaces=args.replace,
@@ -942,6 +954,7 @@ def _dispatch(args) -> None:
             max_functions=args.max_functions, undo=args.undo, budget=args.budget, whole_function=args.whole_function,
             carry_on=args.resume, within=args.within, hold_out=args.hold_out, held_out=args.held_out,
             no_confirm=args.no_confirm, confirm_run=args.confirm, top=args.top, ids=args.ids, needs_cold=args.needs_cold,
+            probing=probe.asked(args.probe, args.probe_limit, args.probe_only), compare=args.against,
         ))
     if args.command == "refs":
         from app.services.symbols import refs

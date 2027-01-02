@@ -319,10 +319,10 @@ def save(records: list[dict], replace: bool = True) -> None:
         pass
 
 
-def load(mid: str, cwd: Path) -> dict:
+def load(mid: str, cwd: Path, flag: str = "--replay") -> dict:
     """The record of ``mid``: the one for the checkout ``cwd`` is in, else the only one; several elsewhere stop."""
     if not re.fullmatch(r"m[0-9a-f]{11}", mid):
-        raise SystemExit(f"srcly mutate: --replay {mid}: a mutant ID is m and 11 hex digits, such as m3f2a9c01b7d")
+        raise SystemExit(f"srcly mutate: {flag} {mid}: a mutant ID is m and 11 hex digits, such as m3f2a9c01b7d")
     recs = []
     for f in sorted((cache_dir() / mid).glob("*.json")):
         try:
@@ -330,10 +330,10 @@ def load(mid: str, cwd: Path) -> dict:
         except (OSError, ValueError):
             continue
     if not recs:
-        raise SystemExit(f"srcly mutate: --replay {mid}: no record of that mutant in {cache_dir()}; a run or a --list "
+        raise SystemExit(f"srcly mutate: {flag} {mid}: no record of that mutant in {cache_dir()}; a run or a --list "
                          "records each mutant it planned, so run srcly mutate with --at, --patch or --replace first")
     here = [r for r in recs if cwd == Path(r["top"]) or cwd.is_relative_to(r["top"])]
     if len(here) == 1 or len(recs) == 1:
         return (here or recs)[0]
-    raise SystemExit(f"srcly mutate: --replay {mid}: that mutant ran in {len(recs)} checkouts "
-                     f"({', '.join(r['top'] for r in recs)}); run --replay from inside the one you mean")
+    raise SystemExit(f"srcly mutate: {flag} {mid}: that mutant ran in {len(recs)} checkouts "
+                     f"({', '.join(r['top'] for r in recs)}); run {flag} from inside the one you mean")

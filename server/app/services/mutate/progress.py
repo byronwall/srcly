@@ -28,7 +28,7 @@ import time
 from pathlib import Path
 from typing import Callable
 
-from app.services.mutate import caller, confirm, holdout, inputs
+from app.services.mutate import caller, confirm, holdout, inputs, judgments
 
 KEEP = 50  # run records; a mutant's own --replay record is not one of them
 PART_SECS = 20.0  # what one part of the mutants should take: what an interrupt can lose, and a budget overrun
@@ -56,9 +56,10 @@ class Progress:
     """One run's finished rows and its time budget. ``asked`` is None for a run that keeps no record (``--replay``)."""
 
     def __init__(self, asked: dict | None, budget: float | None = None, started: float | None = None, old=None, hold=None,
-                 put_off: bool = False):
+                 put_off: bool = False, against=None):
         self.asked, self.budget = asked, budget
         self.hold = hold or holdout.Holdout()
+        self.against = against  # the earlier run it is compared with (against.Against)
         self.old = old  # the record a resumed run carries on (resume.Old)
         self.put_off = put_off  # --no-confirm: the mutants' cold runs are left out (confirm.py)
         if old is not None:
@@ -130,7 +131,7 @@ class Progress:
             out.unsure = "srcly could not read which packages the tests' Python imports"
         out.unsure = self.unsure or out.unsure or inputs.unknown(said, out)
         if self.old is not None:
-            self.old.receipts = {os.path.relpath(r, self.top) for r in self.asked["receipts"]}
+            self.old.receipts = {os.path.relpath(r, self.top) for r in self.asked["receipts"]} | {judgments.SHARED}
         self.state = inputs.state(self.hash, self.files, out, self.asked["asked"]["cmd"], tests, self.asked["asked"]["timeout"],
                                   left_out)
 
@@ -190,7 +191,7 @@ class Progress:
         Write one finished row. A disk that cannot take it never ends the run: the report still has the row. A mutant
         that did not run is not finished, nor is a crash whose cause srcly had no room to look for.
         """
-        if self.asked is None or row["outcome"] == "not-run" or (row.get("crash") or {}).get("cause") == "unchecked":
+        if self.asked is None or (self.against and self.against.hides(target, row)) or row["outcome"] == "not-run" or (row.get("crash") or {}).get("cause") == "unchecked":
             return
         try:
             if self._file is None:
@@ -220,7 +221,9 @@ class Progress:
         (self.folder / f"state-{self.session}.json").write_text(json.dumps(self.state))
 
     def _about(self, **more) -> None:
-        text = json.dumps({"id": self.id, "started": self.started, "top": str(self.top), "held": sorted(self.hold.ids),
+        text = json.dumps({"id": self.id, "started": self.started, "top": str(self.top),
+                           "held": sorted(self.hold.ids | (self.against.unnamed if self.against else set())),
+                           "held_digests": sorted(self.hold.digests | (self.against.digests if self.against else set())),
                            **self.asked, **more}, indent=1)
         (self.folder / "run.json").write_text(text)
 
@@ -247,6 +250,8 @@ class Progress:
             self.asked["finished"] = self.cut is None and confirm.finished(result)
             if left := confirm.order(result):
                 self.asked["order"] = left
+        if self.against:
+            self.against.end(result)
         if self.old is not None and self.state and not confirming:
             result["resumed"] = {"run": self.id, **self.old.counts}
         if self._file is not None or (self.old is not None and self.state):
