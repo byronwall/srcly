@@ -689,6 +689,7 @@ def vitest_failed(report: dict | None, cwd: Path) -> list[str]:
     return out
 
 
+STALL = 5.0  # the least time, in seconds, that a mutant may spend in one test of the warm session
 ROUNDS = 10  # unmutated runs srcly makes to find the tests to leave out
 PYTEST_WHY = re.compile(r"^(?:FAILED|ERROR) (.+?) - (.*)$", re.M)
 PYTEST_FAILED = re.compile(r"^(?:FAILED|ERROR) (.+?)(?: - .*)?$", re.M)
@@ -754,6 +755,8 @@ class Cold:
         self.stuck = ""  # the test that ran past the stall limit in the last run
         self.took = 0.0  # the last run's seconds
         self.left_out: dict[str, str] = {}  # tests ``steady`` leaves out of this and every later run -> why
+        self.stopped = False  # a run here was killed or died, so it cleaned up nothing: see ``sound``
+        self.lost = ""  # why the check of ``sound`` gave no answer
 
     @property
     def runs_alone(self) -> bool:
@@ -773,6 +776,8 @@ class Cold:
         self.left_out = json.loads(file.read_text()) if "SRCLY_LEAVE_OUT" in self.env else {}
         for _ in range(ROUNDS):
             got = self.run(timeout, stall=stall)
+            if got[0] == "survived":
+                self.stopped = False  # what a run before it left behind fails nothing
             if got[0] == "survived" or self.kind != "pytest" or not self.plugin:
                 break
             whys = {k: m for k, m in PYTEST_WHY.findall(ANSI.sub("", self.last_output or ""))}
@@ -787,6 +792,19 @@ class Cold:
             file.write_text(json.dumps(self.left_out))
             self.env["SRCLY_LEAVE_OUT"] = str(file)
         return got
+
+    def sound(self, timeout: float) -> bool:
+        """
+        Whether the tests still pass here with nothing changed, asked only after a run that was killed or died: it may
+        have left a lock file or half a database, which would fail the next mutant's tests, or hide what they see.
+        """
+        self.lost = ""
+        if self.stopped:
+            self.focus, self.stopped = None, False
+            outcome, why, _ = self.run(timeout)
+            self.stopped = outcome != "survived" or self.ran == []
+            self.lost = why if outcome == "not-run" else ""  # the disk filled up: that says nothing about the tests
+        return not self.stopped
 
     def _wait(self, timeout: float, stall: float | None) -> str:
         """Wait for the process: '' when it ended, else why it must be killed."""
@@ -872,6 +890,7 @@ class Cold:
                 return "not-a-kill", f"the command did not start: {e}", 0
             try:
                 if why := self._wait(timeout, stall):
+                    self.stopped = True
                     return "not-run" if why == disk_why() else "timeout", why, 0
             finally:
                 _kill(self.proc)
@@ -881,6 +900,7 @@ class Cold:
         outcome, why, passed = self._outcome(self.proc.returncode, out)
         self.passed = passed
         if outcome == "crashed":
+            self.stopped = True
             test = self.now_file.read_text() if self.now_file.exists() else ""
             self.crash = crash_of(self.proc.returncode, test, out)
             if self.kind == "pytest" or self.crash["signal"]:
@@ -1079,6 +1099,7 @@ class WarmVitest:
         # The command's leading `env A=b` words run the worker as they run the cold command (#744).
         argv = [*cmd[: env_words(cmd)], node, str(HERE / "warm_vitest.mjs"), *tests]
         self.worker = _Worker(argv, cwd, start_timeout=600, env=env)
+        self.stopped = False  # the worker was killed or died, so it cleaned up nothing in the copy: see ``Cold.sound``
         try:
             self.first = self.worker.start()
             self._refuse(self.first.get("setup") or {})
@@ -1109,10 +1130,17 @@ class WarmVitest:
                 raise WarmError(f"{name}a globalSetup runs once for the warm worker and once per cold run")
             if p.get("browser"):
                 raise WarmError(f"{name}browser mode")
+        WarmVitest._no_styles(setup.get("styles"))
         deps = {os.path.realpath(d) for d in setup.get("configDeps", [])}
         for t in self.targets:
             if os.path.realpath(t) in deps:
                 raise WarmError(f"the Vitest config imports {t.name}, which loads once with the config")
+
+    @staticmethod
+    def _no_styles(file: str | None) -> None:
+        if file:
+            raise WarmError(f"a test loads {Path(file.split('?')[0]).name}, which Tailwind builds from the class names in "
+                            "every source file and keeps between runs")
 
     def _ask(self, timeout: float) -> dict | None:
         answer = self.worker.ask({"files": [str(t) for t in self.targets]}, timeout)
@@ -1121,6 +1149,8 @@ class WarmVitest:
             missing = answer["report"]["missing"]
             raise WarmError(f"the warm run did not report {len(missing)} test file(s) the baseline ran, such as "
                             f"{Path(missing[0]).name}")
+        if answer is not None:
+            WarmVitest._no_styles((answer.get("report") or {}).get("styles"))
         return answer
 
     @property
@@ -1136,6 +1166,7 @@ class WarmVitest:
         self.ran, self.failed = None, []
         answer = self._ask(timeout)
         if answer is None:
+            self.stopped = True
             return "timeout", f"ran past {timeout:.0f} s", 0
         report = answer.get("report")
         self.ran, self.failed = vitest_ran(report), vitest_failed(report, self.cwd)
@@ -1264,6 +1295,7 @@ class WarmSession:
         self.covmaps: dict[str, dict[int, set[str]]] | None = None  # per target file (real path)
         self.coverage_why = "no baseline yet"
         self.secs: dict[str, float] = {}
+        self.longest_setup = 0.0  # in the baseline, of any test: a fixture that several tests share is in the first one's
         self.all: list[str] = []
         self.order: dict[str, int] = {}
         self.cold, self.cold_baseline, self.cold_secs = cold, None, None
@@ -1277,6 +1309,7 @@ class WarmSession:
             self._cold_thread = threading.Thread(target=baseline, daemon=True)
             self._cold_thread.start()
         self.serial = ""  # why the tests must run one at a time, when they must
+        self.stopped = False  # a child was killed or died, so it cleaned up nothing in the copy: see ``Cold.sound``
         self.left_out: dict[str, str] = {}  # tests that fail, hang or crash with nothing changed -> why
         self.cold_only: set[str] = set()  # those of them that pass cold
         self.took = 0.0  # the seconds of the baseline that passed
@@ -1308,8 +1341,11 @@ class WarmSession:
                 got[answer.get("id")] = answer
         except (WarmError, OSError, ValueError) as e:
             self.worker.close()
+            self.stopped = True
             why = " ".join(str(e).split())
             return [got.get(j["id"]) or {"error": why} for j in jobs]
+        if any(a.get("timeout") or "error" in a or "crash" in a for a in (got[j["id"]] for j in jobs)):
+            self.stopped = True
         # No sweep here: the unmutated checks of these kills must see what the mutants' jobs saw (a helper one left
         # running fails both, and the mutant then runs cold). Cold runs and the run's end stop such a helper.
         return [got[j["id"]] for j in jobs]
@@ -1392,6 +1428,7 @@ class WarmSession:
             return "not-a-kill", "no test ran", 0
         self.ran = [Path(f) for f in answer.get("files", [])]
         self.secs = {t: s for t, s in answer.get("secs_by_test", {}).items() if t not in self.left_out}
+        self.longest_setup = answer.get("longest_setup", 0.0)
         if len(self.cold_only) > len(self.secs):
             return "not-a-kill", (f"{len(self.cold_only)} tests fail or hang when forked and pass cold, such as "
                                   f"{min(self.cold_only)}"), passed
@@ -1435,13 +1472,23 @@ class WarmSession:
             return None
         return sorted(hit, key=lambda t: self.order.get(t, 0))
 
-    def mutants(self, jobs: list[tuple], timeout: float, stop: bool = True) -> list[dict]:
+    def stall(self, tests: list[str] | None) -> float:
+        """
+        How long a mutant may stay in one of ``tests`` (every test when None) before srcly takes it for a hang and lets
+        a cold run decide: ten times the slowest of them in the baseline, with the longest setup of any test, since a
+        mutant's first test can have to build a fixture that another one built in the baseline.
+        """
+        slowest = max((self.secs.get(t, 0.0) for t in (self.all if tests is None else tests)), default=0.0)
+        return max(STALL, 10 * (slowest + self.longest_setup))
+
+    def mutants(self, jobs: list[tuple], timeout: float, stop: bool = True, stall: bool = False) -> list[dict]:
         """
         One answer per (mutated source, tests) or (mutated source, tests, file): failed/why/passed/ran/tests_run and the
         first failure's evidence, or refused, timeout or error. ``file`` is the target the source replaces (the first when left out).
-        Each child stops at its first failing test unless ``stop`` is false.
+        Each child stops at its first failing test unless ``stop`` is false, and with ``stall`` when one test hangs.
         """
         return self._ask_all([{"op": "mutant", "src": j[0], "tests": self._listed(j[1]), "stop": stop, "timeout": timeout, "floor": floor,
+                               **({"stall": self.stall(j[1])} if stall else {}),
                                **({"file": str(j[2])} if len(j) > 2 and j[2] is not None else {})}
                               for j in jobs], timeout + 60)
 

@@ -11,7 +11,7 @@ with the job's ``id``, in the order the jobs finish:
   a forked child: a row per test (outcome and
   seconds), the test files that ran, and which tests ran each line of each target file (coverage.py, when the
   interpreter has it; no data file is written).
-- ``{"id", "op": "mutant", "file", "src", "tests", "stop", "timeout"}`` forks a child that swaps the code object of
+- ``{"id", "op": "mutant", "file", "src", "tests", "stop", "timeout", "stall"}`` forks a child that swaps the code object of
   each function the mutated source of ``file`` (a target; the first when left out) changes, runs the listed node ids in that order (every test when null) and stops at
   the first failure when ``stop``. The file on disk is never read or written. It answers ``{"refused": why}``
   instead when the swap would not give the mutant's behaviour: module-level or class-level code differs, a changed
@@ -24,7 +24,7 @@ A child that dies before it answers comes back as ``{"error", "crash": {"exit", 
 (negative for a signal), the test that was running and the last lines of Python's fault handler.
 
 At most ``jobs`` children run at once, each in its own process group, killed at its timeout (``{"timeout": true,
-"test"}``, with the test that was running), or when one test runs longer than ``stall`` seconds (``"stalled": true``).
+"test", "secs"}``, with the test that was running), or when one test runs longer than ``stall`` seconds (``"stalled": true``).
 Each child has a temp folder of its own (``TMPDIR`` and pytest's ``tmp_path``) in the config's ``temp``, removed when it
 ends. A job with a ``floor`` does not start, or is killed, while the disk has fewer free bytes: ``{"disk": true}``.
 Prints ``{ready}`` or ``{error}`` once, after collection. This file imports nothing from srcly.
@@ -172,6 +172,7 @@ class _Strip(ast.NodeTransformer):
     """What runs at import: each function's body emptied; its defaults, decorators and annotations kept."""
 
     def _fn(self, node):
+        node.body = []  # first: what the body holds is dropped, so it is not visited
         self.generic_visit(node)
         node.body = [ast.Pass()]
         return node
@@ -298,6 +299,8 @@ class Probe:
     def pytest_runtest_logreport(self, report):
         r = self.rows.setdefault(report.nodeid, {"o": "passed", "s": 0.0, "ran": False})
         r["s"] += report.duration
+        if report.when == "setup":
+            r["setup"] = report.duration
         if report.when == "call" and (not report.skipped or hasattr(report, "wasxfail")):
             r["ran"] = True
         # What pytest's own summary counts as passed, xpassed or xfailed: an expected failure can also come from the
@@ -414,6 +417,7 @@ def child(session, job):
         return _answer(items) | {
             "coverage": covmap,
             "secs_by_test": {k: round(v["s"], 4) for k, v in PROBE.rows.items()},
+            "longest_setup": round(max((v.get("setup", 0.0) for v in PROBE.rows.values()), default=0.0), 4),
             "ok_by_test": {k: len(v.get("ok", ())) for k, v in PROBE.rows.items()},
             "whys": {k: v["m"] for k, v in PROBE.rows.items() if v["o"] == "failed" and "m" in v},
             "files": sorted({str(by_id[k].path) for k, v in PROBE.rows.items() if v["ran"] and k in by_id}),
@@ -479,6 +483,11 @@ def _family(pids):
 
 
 def _kill(pids):
+    for pid in pids:  # held still first: a helper started after the look at its family would be missed
+        try:
+            os.killpg(pid, signal.SIGSTOP)
+        except OSError:
+            pass
     extra = _family(pids)
     for pid in pids:
         try:
@@ -545,6 +554,18 @@ def _full(job, wrote=0):
     say({"id": job["id"], "disk": True, "wrote": wrote, "error": "the disk is almost full"})
 
 
+def _own_group():
+    """
+    In a new child: lead a process group. Its parent asks for the same at the same moment, and about one time in 200 macOS
+    then refuses one of them (EPERM) though the group is made.
+    """
+    try:
+        os.setpgid(0, 0)
+    except OSError:
+        if os.getpgrp() != os.getpid():
+            raise
+
+
 def _launch(session, job):
     global NOW
     path = os.path.join(DIR, f"{job['id']}.json")
@@ -553,7 +574,7 @@ def _launch(session, job):
     pid = os.fork()
     if pid == 0:
         try:
-            os.setpgid(0, 0)
+            _own_group()
             signal.signal(signal.SIGTERM, signal.SIG_DFL)
             null = os.open(os.devnull, os.O_RDWR)
             for fd in (0, 1, 2):
@@ -580,7 +601,8 @@ def _launch(session, job):
         os.setpgid(pid, pid)  # also here: the timeout may fire before the child ran setpgid
     except OSError:
         pass
-    running[pid] = (job, time.monotonic() + float(job.get("timeout") or 600))
+    job["_began"] = time.monotonic()
+    running[pid] = (job, job["_began"] + float(job.get("timeout") or 600))
 
 
 def _end_group(pid):
@@ -690,7 +712,7 @@ def serve(session):
                 running.pop(pid)
                 test = _take(f"{job['id']}.now")
                 _forget(job)
-                say({"id": job["id"], "timeout": True, "stalled": stalled, "test": test})
+                say({"id": job["id"], "timeout": True, "stalled": stalled, "test": test, "secs": round(now - job["_began"], 3)})
 
 
 class Session:

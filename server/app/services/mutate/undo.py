@@ -28,6 +28,7 @@ from pathlib import Path
 from app.services.mutate import caller, callers, edits, runners
 from app.services.mutate import command as mutate
 from app.services.mutate import mutants as gen
+from app.services.mutate.git_program import git
 
 BUDGET = 300.0  # seconds for the wider tests
 SHOWN = 2  # edits of one place that the report shows in full; the rest are listed by line
@@ -48,7 +49,7 @@ STATUS = ("protected", "survived", "load", "timeout", "unclear")
 
 
 def _git(top: Path, *args: str) -> bytes:
-    p = subprocess.run(["git", "-c", "core.quotepath=off", *args], cwd=top, capture_output=True)
+    p = subprocess.run([git(), "--no-optional-locks", "-c", "core.quotepath=off", *args], cwd=top, capture_output=True)
     if p.returncode:
         raise SystemExit(f"srcly mutate: --undo: git {args[0]}: {p.stderr.decode(errors='replace').strip()[:300]}")
     return p.stdout
@@ -152,7 +153,7 @@ class Bench:
 
     def __init__(self, box: mutate.Box, files: list[edits.CodeFile], top: Path, run_dir: Path):
         self.box, self.files, self.top, self.run_dir = box, files, top, run_dir
-        self.clock = mutate.Clock()
+        self.clock = mutate.Clock(self.box.copy)
         self.runner: runners.Cold | None = None
 
     def close(self) -> None:

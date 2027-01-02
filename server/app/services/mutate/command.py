@@ -28,7 +28,6 @@ import itertools
 import json
 import os
 import re
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -38,10 +37,11 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Iterator
 
-from app.services.mutate import caller, callers, holdout, lifecycle, progress, resume
+from app.services.mutate import caller, callers, copies, holdout, lifecycle, progress, reaper, resume
 from app.services.mutate import mutants as gen
 from app.services.mutate import runners
 from app.services.mutate import whole as whole_files
+from app.services.mutate.git_program import git
 
 LINKED = {"node_modules", ".venv", "venv"}
 STALL = 120.0  # seconds one test may run with nothing changed, without --timeout
@@ -69,7 +69,7 @@ class Row:
 
 
 def _git(cwd: Path, *args: str) -> str:
-    return subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, check=True).stdout
+    return subprocess.run([git(), *args], cwd=cwd, capture_output=True, text=True, check=True).stdout
 
 
 def git_top(cwd: Path) -> Path:
@@ -158,7 +158,7 @@ def _copy_checkout(top: Path, dest: Path, workspace_in_copy: bool) -> list[Path]
             links.append((src, out))  # last, once the copy holds the venvs a link may name
         elif src.is_file():
             if parent(out):
-                shutil.copy(src, out)
+                copies.copy_file(src, out)
         elif src.is_dir():  # a submodule
             if parent(out):
                 os.symlink(src, out)
@@ -182,7 +182,7 @@ def _copy_checkout(top: Path, dest: Path, workspace_in_copy: bool) -> list[Path]
         elif src.is_file() and not src.is_symlink() and src.stat().st_size < 1_000_000:
             # Small ignored files a test may read, such as `.env.test`.
             if parent(out):
-                shutil.copy(src, out)
+                copies.copy_file(src, out)
     # A link that names the checkout by its absolute path names the copy, as an environment path does (#771).
     to_copy = runners.to_copy(top, dest)
     for src, out in links:
@@ -345,7 +345,7 @@ class Integrity:
 
     def read_status(self) -> dict[str, str]:
         try:
-            out = subprocess.run(["git", "status", "--porcelain", "-z"], cwd=self.top, capture_output=True, text=True,
+            out = subprocess.run([git(), "--no-optional-locks", "status", "--porcelain", "-z"], cwd=self.top, capture_output=True, text=True,
                                  check=True).stdout
         except (subprocess.CalledProcessError, OSError):
             return {}
@@ -422,13 +422,25 @@ def _some(items: list[str], n: int = 5) -> str:
     return ", ".join(items[:n]) + (f" and {len(items) - n} more" if len(items) > n else "")
 
 
-class Clock:
-    """Each write gets a later mtime, so no cache keyed on (mtime, size) can mistake a mutant for another."""
+def plain_copy(copy: Path, rel: str, src: bytes) -> None:
+    """Stop unless ``rel`` in ``copy`` is a file of its own, inside it, with the checkout's bytes: srcly writes mutants there."""
+    target = copy / rel
+    if target.is_symlink() or not target.resolve().is_relative_to(copy.resolve()) or target.read_bytes() != src:
+        raise SystemExit(f"srcly mutate: the copy of {rel} is not a plain copy of the checkout's file")
 
-    def __init__(self) -> None:
-        self.last = 0
+
+class Clock:
+    """
+    Writes files of the copy ``root``. Each write gets a later mtime, so no cache keyed on (mtime, size) can mistake a
+    mutant for another. A test may have put a link to the checkout's file in its place: srcly never writes through one.
+    """
+
+    def __init__(self, root: Path) -> None:
+        self.last, self.root = 0, Path(os.path.realpath(root))
 
     def write(self, path: Path, data: bytes) -> None:
+        if path.is_symlink() or not Path(os.path.realpath(path)).is_relative_to(self.root):
+            raise SystemExit(f"srcly mutate: the tests replaced {path.name} in srcly's copy with a link, which srcly does not write through; stopped")
         path.write_bytes(data)
         self.last = max(time.time_ns(), self.last + 1_000_000_000)
         os.utime(path, ns=(self.last, self.last))
@@ -733,10 +745,10 @@ def _change(top: Path, merge_base: str, rel: str) -> Change:
             if parts[i][:1] == "R" and parts[i + 2] == rel:
                 paths = [parts[i + 1], rel]
             i += 3 if two else 2
-        out = subprocess.run(["git", "--literal-pathspecs", *diff, "-U0", "--no-color", "--text", merge_base, "--", *paths],
+        out = subprocess.run([git(), "--no-optional-locks", "--literal-pathspecs", *diff, "-U0", "--no-color", "--text", merge_base, "--", *paths],
                              cwd=top, capture_output=True, check=True).stdout.decode("utf-8", errors="replace")
         # Only a file with a deleted line had a text to delete it from.
-        before = subprocess.run(["git", "cat-file", "blob", f"{merge_base}:{paths[0]}"], cwd=top, capture_output=True,
+        before = subprocess.run([git(), "cat-file", "blob", f"{merge_base}:{paths[0]}"], cwd=top, capture_output=True,
                                 check=True).stdout if re.search(r"^@@ -\d+(,[1-9]\d*)? ", out, re.M) else b""
     except (subprocess.CalledProcessError, OSError) as e:
         raise SystemExit(f"srcly mutate: git could not say which lines of {rel} the change touches "
@@ -1473,6 +1485,7 @@ class _Slot:
     env: dict
     cmd: list
     scratch: Path
+    stopped: bool = False  # a run in it was killed or died: see ``runners.Cold.sound``
 
 
 def _test_files(top: Path, tests: list[str]) -> list[str]:
@@ -1520,12 +1533,19 @@ class Box:
     named: dict  # the paths a venv can be named by, for a copy made later
     guard: Integrity
     secs: float
+    spare: copies.Spare | None = None  # what the copies for parallel cold runs are cloned from
+
+    @property
+    def another_s(self) -> float:
+        """About how many seconds one more copy takes."""
+        return self.spare.secs if self.spare and self.spare.ok else self.secs
 
 
-def open_copy(top: Path, run_dir: Path, cmd: list[str], life, files: dict[str, bytes], workspace_in_copy: bool = False) -> Box:
+def open_copy(top: Path, run_dir: Path, cmd: list[str], life, files: dict[str, bytes], workspace_in_copy: bool = False,
+              more: bool = False) -> Box:
     """
     Copy the checkout for one run. ``files`` (Git-root-relative path to the bytes srcly planned from) must hold those
-    bytes in the checkout and in the copy, where each is a plain file.
+    bytes in the checkout and in the copy, where each is a plain file. ``more``: the run may need further copies.
     """
     life.to("copy")
     t0 = time.perf_counter()
@@ -1537,23 +1557,22 @@ def open_copy(top: Path, run_dir: Path, cmd: list[str], life, files: dict[str, b
     guard.watch(top, linked + link_named_venvs(top, copy, named))
     life.guard = guard  # after watch: a run it stopped before anything ran has nothing to check
     for rel, src in files.items():
-        target = copy / rel
         if (top / rel).read_bytes() != src:
             raise SystemExit(f"srcly mutate: {rel} changed while srcly copied the checkout; run it again")
-        if target.is_symlink() or not target.resolve().is_relative_to(copy.resolve()) or target.read_bytes() != src:
-            raise SystemExit(f"srcly mutate: the copy of {rel} is not a plain copy of the checkout's file")
+        plain_copy(copy, rel, src)
+    spare = copies.Spare(copy, scratch / copies.SPARE) if more else None  # before anything runs in the copy
     env = runners.copy_env(top, copy)
     env["SRCLY_ROOT"] = str(copy)  # the kill evidence's project root; a parallel cold copy sets its own
     cmd = runners.copy_cmd(top, copy, cmd)
     if runners.kind_of(cmd) == "pytest":
         env = runners.pytest_temp(env, scratch)
-    return Box(scratch, copy, copy / run_dir.relative_to(top), env, cmd, named, guard, round(time.perf_counter() - t0, 2))
+    return Box(scratch, copy, copy / run_dir.relative_to(top), env, cmd, named, guard, round(time.perf_counter() - t0, 2), spare)
 
 
 def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, notes, fmt, life, jobs,
                  many: bool = False) -> int:
     given_cmd = cmd
-    box = open_copy(top, run_dir, cmd, life, {t.rel_top: t.plan.src for t in targets})
+    box = open_copy(top, run_dir, cmd, life, {t.rel_top: t.plan.src for t in targets}, more=jobs > 1)
     result["copy_s"] = box.secs
     scratch, copy, ccwd, env, cmd, named, guard = box.scratch, box.copy, box.ccwd, box.env, box.cmd, box.named, box.guard
     life.progress.copied(top, copy, env)
@@ -1565,7 +1584,7 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
     # a mutant): its receipt is the session's plus a function's, and a one-function run's rows would land in the session.
     owner = {id(m): t for t in targets for m in [*t.ms, *(c for c in t.controls.values() if c is not None)]}
     result["notes"] = notes
-    clock = Clock()
+    clock = Clock(copy)
     kind = runners.kind_of(cmd)
     flags = runners.vitest_flags(cmd) if kind == "vitest" else []
     if flags and not cold:
@@ -1670,21 +1689,25 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
         for r, data, prefix, t in kills:
             text, ran, file = texts[id(r)]
             state.append({"r": r, "data": data, "t": t, "text": text, "ran": ran, "file": file, "prefix": prefix,
-                          "pick": r["failed"][0], "answer": None, "over": []})
+                          "pick": r["failed"][0], "answer": None, "over": [], "lost": False})
 
         def alone(pairs: list[tuple[dict, str]]) -> list[dict]:
             return runner.mutants([(st["text"], [test], st["file"]) for st, test in pairs], limit) if pairs else []
 
         first = [(st, st["pick"]) for st in state if len(st["prefix"]) > 1]  # else its run was already alone
         for (st, test), a in zip(first, alone(first)):
-            if a.get("failed") != [test]:
+            if "error" in a or a.get("timeout"):
+                st["pick"], st["lost"] = None, True  # no answer is not a pass
+            elif a.get("failed") != [test]:
                 st["pick"], st["over"] = None, [test]
-        search = [(st, rest) for st in state if st["pick"] is None and (rest := st["ran"][len(st["prefix"]) :])]
+        search = [(st, rest) for st in state if st["pick"] is None and not st["lost"] and (rest := st["ran"][len(st["prefix"]) :])]
         found = runner.mutants([(st["text"], rest, st["file"]) for st, rest in search], limit, stop=False) if search else []
         tries = [(st, test) for (st, _), a in zip(search, found) for test in (a.get("failed") or [])[:ALONE]]
         for (st, test), a in zip(tries, alone(tries)):
-            if st["pick"] is None:
-                if a.get("failed") == [test]:
+            if st["pick"] is None and not st["lost"]:
+                if "error" in a or a.get("timeout"):
+                    st["lost"] = True  # the cold run says which test it is
+                elif a.get("failed") == [test]:
                     st["pick"], st["answer"] = test, a
                 else:
                     st["over"].append(test)
@@ -1713,12 +1736,19 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
                 continue
             r.pop("evidence", None)
             r.update(outcome="", runner=None, failed=[], warm="killed",
-                     went_cold="no test that fails with the mutant fails alone with it" if st["pick"] is None else
+                     went_cold="the child that checked its failing test alone gave no answer" if st["lost"] else
+                     "no test that fails with the mutant fails alone with it" if st["pick"] is None else
                      "its failing test fails without the mutant too (it leans on other tests, or on running alone)")
             later.append((r, st["data"], st["t"]))
         if moved:
             notes.append(f"{_n(len(moved), 'kill')} counted on a later failing test: the first ones pass alone with the "
                          f"mutant, so they fail only after other tests ran ({_some(sorted(set(moved)))})")
+
+    def no_room(c: runners.Cold) -> bool:
+        """Whether the check after a stopped run (``Cold.sound``) could not run because the disk was full: it ends the run."""
+        if c.lost:
+            life.progress.full = life.progress.full or c.lost
+        return bool(life.progress.full)
 
     def disk_full(r: dict) -> bool:
         """Whether the disk is too full to run ``r``'s mutant: it is then not run, and no later mutant is either."""
@@ -1762,8 +1792,14 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
             crash["cause"] = "unsteady" if "again" in crash else "mutant" if outcome == "survived" else "unclear"
         return crash
 
+    cold_limit = [None]
+    unproved = [False]  # a run was stopped in the copy and no runner has answered for it yet
+
     def use(new):
         nonlocal runner
+        unproved[0] = unproved[0] or getattr(runner, "stopped", False)  # every runner here works in the run's own copy
+        if new is not None:
+            new.stopped, unproved[0] = new.stopped or unproved[0], False
         runner = new
         set_runner(new)
 
@@ -1802,6 +1838,12 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
             r.update(outcome="", why="", secs=0.0, failed=[], went_cold=why)
             vt_later.append((r, data, t))
             return r
+        if isinstance(runner, runners.Cold):
+            limit = max(limit, cold_limit[0] or 0)  # a warm worker that stopped had a shorter one
+            if not runner.sound(limit):
+                if no_room(runner) and disk_full(r):
+                    return r
+                raise SystemExit(unsound(runner))
         clock.write(target, data)
         if isinstance(runner, runners.Cold):
             runner.focus, runner.touched_file = (target, fspan(t, m, data)), touched_file(copy, scratch)
@@ -1815,6 +1857,7 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
                 notes.append(f"{runner.name} stopped at {where(t, r)} ({' '.join(str(e).split())}); finished cold")
                 use(runners.Cold(ccwd, cmd, run_tests, scratch, env))
                 result["runner"] += " then cold"
+                limit = max(limit, cold_limit[0] or 0)
                 outcome, why, _, secs = timed(limit)
         finally:
             clock.write(target, orig)
@@ -1901,32 +1944,55 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
 
     # --- the warm pytest session: every mutant in memory, then the cold runs ------------------------------------
     slots: list[_Slot] = []
-    cold_limit = [None]
+    copies_made = itertools.count(1)
+    copying = threading.Lock()
     wide = [1]  # how many cold runs at once are proven not to collide (0: they collide, run one at a time)
     proven: set[tuple] = set()  # (target, function) whose control the warm session killed (checked): their map holds
     unproven: dict[tuple, str] = {}  # why a function's control ran cold
 
+    def another() -> _Slot:
+        """One more copy of the checkout for cold runs."""
+        n = next(copies_made)
+        other = scratch / f"repo-{n}"
+        if not (box.spare and box.spare.another(other)):
+            copy_checkout(top, other)
+            link_named_venvs(top, other, named)
+            life.progress.copied_again(other)  # a clone of the spare holds what the first copy did
+        for t in targets:
+            plain_copy(other, t.rel_top, t.plan.src)
+        made = _Slot(other, other / run_dir.relative_to(top),
+                     runners.pytest_temp(runners.copy_env(top, other) | {"SRCLY_ROOT": str(other)}, scratch),
+                     runners.copy_cmd(top, other, given_cmd), scratch / f"cold-{n}")
+        if "SRCLY_LEAVE_OUT" in env:
+            made.env["SRCLY_LEAVE_OUT"] = env["SRCLY_LEAVE_OUT"]
+        made.scratch.mkdir(exist_ok=True)
+        return made
+
     def slot(i: int) -> _Slot:
-        """The i-th copy for cold runs: the run's own first, then copies made on demand (each 1–2 s)."""
+        """The i-th copy for cold runs: the run's own first, then copies made on demand."""
         while len(slots) <= i:
-            n = len(slots)
-            if n == 0:
-                slots.append(_Slot(copy, ccwd, env, cmd, scratch / "cold-0"))
-            else:
-                other = scratch / f"repo-{n}"
-                copy_checkout(top, other)
-                link_named_venvs(top, other, named)
-                life.progress.copied_again(other)
-                for t in targets:
-                    if (other / t.rel_top).read_bytes() != t.plan.src:
-                        raise SystemExit(f"srcly mutate: {t.rel_top} changed while srcly copied the checkout; run it again")
-                slots.append(_Slot(other, other / run_dir.relative_to(top),
-                                   runners.pytest_temp(runners.copy_env(top, other) | {"SRCLY_ROOT": str(other)}, scratch),
-                                   runners.copy_cmd(top, other, given_cmd), scratch / f"cold-{n}"))
-                if "SRCLY_LEAVE_OUT" in env:
-                    slots[-1].env["SRCLY_LEAVE_OUT"] = env["SRCLY_LEAVE_OUT"]
+            slots.append(another() if slots else _Slot(copy, ccwd, env, cmd, scratch / "cold-0"))
             slots[-1].scratch.mkdir(exist_ok=True)
+        if i == 0 and getattr(runner, "stopped", False):  # the warm runs' copy is the first cold runs' too
+            slots[0].stopped, runner.stopped = True, False
         return slots[i]
+
+    def swap(s: _Slot) -> _Slot:
+        """A new copy in the place of one where the tests no longer pass with nothing changed."""
+        with copying:  # the copies' git reads and links are not thread work
+            new = another()
+            slots[slots.index(s)] = new
+        if s.copy != copy:
+            reaper.clear(str(s.copy))
+        notes.append("the tests no longer passed in a copy where a run was stopped, with nothing changed (it left something "
+                     "behind): a new copy took its place")
+        new.stopped = True  # it has to pass once, too
+        return new
+
+    def unsound(c: runners.Cold) -> str:
+        last = (c.last_output or "").strip().splitlines()
+        return ("srcly mutate: after a run that was stopped, the tests no longer pass with nothing changed"
+                f"{f' ({_one_line(last[-1], 120)})' if last else ''}, so no later mutant can be judged; stopped")
 
     def cold_runs(todo: list[tuple[dict, bytes, _Target]], run_tests: list[str]) -> None:
         """Each (row, mutated bytes, target) runs cold, up to ``jobs`` at once, each in its own copy; the row takes its outcome."""
@@ -1968,13 +2034,29 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
         errors: list[BaseException] = []
         stop: list[bool] = []
 
-        def worker(s: _Slot) -> None:
+        def start(s: _Slot) -> tuple[runners.Cold, Clock]:
             c = runners.Cold(s.ccwd, s.cmd, run_tests, s.scratch, s.env)
-            c.touched_file = touched_file(s.copy, s.scratch)
-            clock_ = Clock()
+            c.touched_file, c.stopped = touched_file(s.copy, s.scratch), s.stopped
             with lock:
                 live.append(c)
+            return c, Clock(s.copy)
+
+        def worker(s: _Slot) -> None:
+            c, clock_ = start(s)
             while True:
+                try:
+                    if (c.stopped and work and not (errors or stop or life.progress.full)
+                            and not c.sound(cold_limit[0]) and not stop and not no_room(c)):
+                        s = swap(s)
+                        c, clock_ = start(s)
+                        if not c.sound(cold_limit[0]) and not stop and not no_room(c):
+                            raise SystemExit(unsound(c))
+                except BaseException as e:  # noqa: BLE001 - raised again on the main thread
+                    with lock:
+                        errors.append(e)
+                    return
+                finally:
+                    s.stopped = c.stopped
                 with lock:
                     if not work or errors or stop:
                         return
@@ -2009,6 +2091,8 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
                     with lock:
                         errors.append(e)
                     return
+                finally:
+                    s.stopped = c.stopped
 
         threads = [threading.Thread(target=worker, args=(slots[i],), daemon=True) for i in range(width)]
         try:
@@ -2147,7 +2231,7 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
             jobs_.append((r, data, text, tests, t))
         kills: list[tuple] = []
         tt = time.perf_counter()
-        answers = (runner.mutants([(text, tests, copy / t.rel_top) for _, _, text, tests, t in jobs_], limit)
+        answers = (runner.mutants([(text, tests, copy / t.rel_top) for _, _, text, tests, t in jobs_], limit, stall=timeout is None)
                    if jobs_ else [])
         result["mutants_s"] = round(result.get("mutants_s", 0.0) + time.perf_counter() - tt, 2)
         for (r, data, text, tests, t), a in zip(jobs_, answers):
@@ -2170,7 +2254,9 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
                 r["went_cold"] = f"the warm child failed: {_one_line(a['error'], 160)}"
                 later.append((r, data, t))
             elif a.get("timeout"):
-                r.update(warm="timeout", secs=round(limit, 3))
+                r.update(warm="timeout", secs=a.get("secs", round(limit, 3)))
+                if a.get("test"):
+                    r["hung"] = a["test"]
                 later.append((r, data, t))  # a hang after fork is not a kill until a cold run agrees
             elif a.get("failed"):
                 r.update(outcome="killed", why=runners._short(a.get("why") or a["failed"][0], 200), failed=a["failed"],

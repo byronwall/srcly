@@ -14,6 +14,7 @@ import json
 import os
 import secrets
 import shutil
+import stat
 import signal
 import subprocess
 import sys
@@ -240,10 +241,14 @@ def _alive(pid: int) -> bool:
 def sweep() -> None:
     """
     Remove each scratch folder whose srcly is gone: a run killed with its reaper (a whole process group killed, a
-    reboot without a temp clean). A folder with no ``owner`` file is left alone: an older srcly may still use it.
+    reboot without a temp clean). A folder with no ``owner`` file is left alone: an older srcly may still use it. So
+    are a link and another user's folder: in a shared temp folder, anyone can make one with this name.
     """
     for folder in Path(tempfile.gettempdir()).glob("srcly-mutate-*"):
         try:
+            st = folder.lstat()
+            if not stat.S_ISDIR(st.st_mode) or hasattr(os, "getuid") and st.st_uid != os.getuid():
+                continue
             pid = int((folder / OWNER).read_text())
         except (OSError, ValueError):
             continue

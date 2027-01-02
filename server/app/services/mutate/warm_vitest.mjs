@@ -5,6 +5,7 @@
 // transform run again, as in a cold run: a module a plugin builds from a mutated file is built again too), clears the
 // last run's results and errors, and runs the test files again. The report names only this run's test files; a
 // listed file the baseline ran but this run did not report is in `missing`.
+import { createHash } from "node:crypto";
 import { createInterface } from "node:readline";
 import { resolve } from "node:path";
 import { createRequire } from "node:module";
@@ -58,6 +59,38 @@ function invalidateAll() {
 // the worker started, where each cold run computes it again.
 const ONCE = ["buildStart", "configureServer", "watchChange", "handleHotUpdate", "hotUpdate"];
 
+// Once-per-server hooks that were read, and that compute nothing from a source file while no test loads a stylesheet.
+// Tailwind 4's `configureServer` keeps the server in a list, in a plugin that handles no module (until 4.0.8 it also read
+// the class names out of every one). Its `hotUpdate` looks at the stylesheets it has built; it is known by a digest of
+// its text, with the names its build shortened taken out: 4.2.0, 4.2.2 and 4.3.3 each changed it.
+const KEEPS_SERVER = /^configureServer\(([\w$]+)\)\s*\{\s*[\w$]+\.push\(\1\);?\s*\}$/;
+const HOT_UPDATES = ["536c1b98efea12c2", "93679850438d9428", "e6c07905faad97de"];
+const shape = (fn) =>
+  createHash("sha256").update(String(fn).replace(/(?<![\w$])[\w$]{1,2}(?![\w$])/g, "_")).digest("hex").slice(0, 16);
+const READ = {
+  "@tailwindcss/vite:scan": (pl, hook) =>
+    hook === "configureServer" && !pl.transform && !pl.load && !pl.resolveId && KEEPS_SERVER.test(String(pl[hook])),
+  "@tailwindcss/vite:generate:serve": (pl, hook) => hook === "hotUpdate" && HOT_UPDATES.includes(shape(pl[hook])),
+};
+const once = (pl) => ONCE.some((h) => pl[h] && !READ[pl.name]?.(pl, h));
+const plugins = (p) => (p.vite ?? p.server)?.config?.plugins ?? [];
+
+// The stylesheet a test loads through Tailwind, if any: Tailwind builds it from the class names in every source file,
+// and adds those of each mutant to the ones it has, so it would not be what a cold run builds.
+function styles() {
+  for (const p of projects()) {
+    if (!plugins(p).some((pl) => pl.name?.startsWith("@tailwindcss/vite"))) continue;
+    for (const server of [p.vite ?? p.server, p.browser?.vite].filter(Boolean)) {
+      for (const graph of [...Object.values(server.environments ?? {}).map((e) => e.moduleGraph), server.moduleGraph]) {
+        for (const id of graph?.idToModuleMap?.keys() ?? []) {
+          if (/\.css(?:$|\?)|&lang\.css|[?&]index=\d+\.css$/.test(id)) return id;
+        }
+      }
+    }
+  }
+  return "";
+}
+
 // What makes a warm run differ from a cold one, for srcly to refuse: a pool that keeps modules between test files
 // (isolate false, also per pool in Vitest 2 and 3; vm pools; one process for every file; a custom pool), a global
 // setup that runs once, browser mode, the files the config itself imports (they load once, with the config), and
@@ -75,11 +108,12 @@ function setup() {
       pool: typeof p.config?.pool === "string" ? p.config.pool : "a custom pool",
       poolIsolate: p.config?.poolOptions?.[p.config?.pool]?.isolate,
       single: !!(p.config?.poolOptions?.[p.config?.pool]?.singleFork || p.config?.poolOptions?.[p.config?.pool]?.singleThread),
-      once: ((p.vite ?? p.server)?.config?.plugins ?? []).filter((pl) => ONCE.some((h) => pl[h])).map((pl) => pl.name),
+      once: plugins(p).filter(once).map((pl) => pl.name),
       globalSetup: [p.config?.globalSetup ?? []].flat().length,
       browser: !!p.config?.browser?.enabled,
     })),
     configDeps: [...deps].map((d) => resolve(d)),
+    styles: styles(),
   };
 }
 
@@ -126,7 +160,7 @@ function report() {
   const unhandledError = unhandled.length ? String(unhandled[0]?.message ?? unhandled[0]) : "";
   const missing = [...everReported].filter((f) => !seen.has(f));
   return { numFailedTests: failed, numPassedTests: passed, numTotalTests: total, testResults, unhandledErrors: unhandled.length,
-           unhandledError, missing };
+           unhandledError, missing, styles: styles() };
 }
 
 // The first run warms the pool and the transform cache; it is the warm baseline.

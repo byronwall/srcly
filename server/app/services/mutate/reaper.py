@@ -23,6 +23,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import threading
 import time
 
 
@@ -169,7 +170,9 @@ LINK = "temp-link"  # the scratch folder's file that names a link to it, outside
 
 
 def remove(folder: str) -> None:
-    """A run's scratch folder and its short link go."""
+    """A run's scratch folder and its short link go. A link in its place is not one that srcly made: it stays."""
+    if os.path.islink(folder):
+        return
     try:
         with open(os.path.join(folder, LINK)) as f:
             link = f.read()
@@ -177,19 +180,41 @@ def remove(folder: str) -> None:
             os.unlink(link)
     except OSError:
         pass
+    _clear_inside(folder)
     clear(folder)
 
 
+def _clear_inside(folder: str) -> None:
+    """The folders in it (a copy for each parallel cold run) go side by side, in half the time."""
+    try:
+        inside = [e.path for e in os.scandir(folder) if e.is_dir(follow_symlinks=False)]
+    except OSError:
+        inside = []
+    todo = [threading.Thread(target=shutil.rmtree, args=(p,), kwargs={"ignore_errors": True}) for p in inside]
+    for at in range(0, len(todo), 8):
+        for th in todo[at : at + 8]:
+            th.start()
+        for th in todo[at : at + 8]:
+            th.join()
+
+
 def clear(folder: str) -> None:
-    """Remove a folder, also one in which a test made folders read-only."""
+    """Remove a folder, also one in which a test made folders read-only or closed them. Nothing behind a link changes."""
     shutil.rmtree(folder, ignore_errors=True)
-    if os.path.isdir(folder):
-        for at, _, _ in os.walk(folder):
-            try:
-                os.chmod(at, 0o700)
-            except OSError:
-                pass
+    if os.path.isdir(folder) and not os.path.islink(folder):
+        _open(folder)
+        for at, folders, _ in os.walk(folder):
+            for name in folders:
+                _open(os.path.join(at, name))  # before the walk goes into it
         shutil.rmtree(folder, ignore_errors=True)
+
+
+def _open(folder: str) -> None:
+    try:
+        if not os.path.islink(folder):
+            os.chmod(folder, 0o700)
+    except OSError:
+        pass
 
 
 def main() -> None:
