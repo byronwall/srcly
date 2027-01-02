@@ -504,7 +504,7 @@ def test_a_short_run_goes_one_at_a_time_and_tries_nothing_beside_it(library, cap
         res = _run(capsys, "library.py:fine", cold=True, jobs=jobs, limit=FEW)
         assert "cold_jobs" not in res and res["notes"] == []
         unchanged.append(sum(not mutated for _, mutated in beside.seen))
-    assert unchanged == [2, 2]  # the baseline, and the check that the control's kill stands
+    assert unchanged == [3, 3]  # the baseline, the check that the control's kill stands, and the one after the last mutant
 
 
 def test_the_controls_run_side_by_side_when_the_mutants_after_them_will(library, capsys, monkeypatch):

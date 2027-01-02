@@ -1526,6 +1526,7 @@ class _Slot:
     scratch: Path
     clock: Clock  # one for the copy's whole life: a second one could give a file the same second and size again
     stopped: bool = False  # a run in it was killed or died: see ``runners.Cold.sound``
+    kills: list = field(default_factory=list)  # the mutants that died in it cold, until ``leftovers`` has looked at it
 
 
 def _test_files(top: Path, tests: list[str]) -> list[str]:
@@ -1684,8 +1685,8 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
             r.pop("no_answer", None)
         if r["outcome"] != "killed" or not r.get("failed") or not c.runs_alone:
             return
-        if c.kind == "pytest" and len(r["failed"]) == 1 and c.passed == 0:
-            r["alone"] = "fails"  # no other test ran
+        if c.kind == "pytest" and len(r["failed"]) == 1 and runners.only_one_ran(c.last_output):
+            r["alone"] = "fails"
             return
         over: list[str] = []
         lost: dict[str, str] = {}  # test -> how its run alone ended with no answer
@@ -1838,6 +1839,17 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
         r.pop("passed_over", None)
         return True
 
+    whole = [None]  # how many tests pass in a cold run with nothing changed, when srcly knows
+
+    def answered(c: runners.Cold, outcome: str, why: str) -> tuple[str, str]:
+        """A run that passed, unless the mutant kept tests from running: nobody knows what those would have said."""
+        if outcome == "survived" and c.ran == []:
+            return "not-a-kill", "no test ran"  # every listed test skipped or was left out
+        if outcome == "survived" and whole[0] is not None and c.passed < whole[0]:
+            return "not-a-kill", (f"{_n(whole[0] - c.passed, 'test')} of the {whole[0]} that pass with nothing changed did not run to the end "
+                                  "with the mutant (skipped, say), and no other test failed")
+        return outcome, why
+
     clean_crashes: list[bool] = []  # the tests also crashed with nothing changed: later crashes need no check
 
     def cause_of(r: dict, c, cap: float, write, data: bytes, orig: bytes) -> dict:
@@ -1949,8 +1961,10 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
         finally:
             clock.write(target, orig)
         failed = list(getattr(runner, "failed", []) or []) if outcome == "killed" else []
-        if outcome == "survived" and getattr(runner, "ran", None) == []:
-            outcome, why = "not-a-kill", "no test ran"  # every listed test skipped or was left out
+        if isinstance(runner, runners.Cold):
+            outcome, why = answered(runner, outcome, why)
+        elif outcome == "survived" and getattr(runner, "ran", None) == []:
+            outcome, why = "not-a-kill", "no test ran"
         restart = None
         if outcome == "timeout":
             try:
@@ -2122,7 +2136,7 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
                 got[i] = c.run(cold_limit[0])
             except Exception as e:  # noqa: BLE001 - a probe that cannot run counts as a clash
                 got[i] = ("not-a-kill", " ".join(str(e).split()), 0)
-            s.stopped = c.stopped and (got[i][0] != "survived" or c.ran == [])
+            s.stopped = got[i][0] != "survived" or c.ran == []  # a clash, or something a test left behind: ``fit`` asks
 
         def once() -> tuple[str, float]:
             got[:] = [None] * width
@@ -2198,9 +2212,10 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
                 c.close()
 
         def worker(s: _Slot) -> None:
-            c = start(s)
+            c = None
             while True:
                 try:
+                    c = c or start(s)
                     if work and not (errors or stop or life.progress.full):
                         c, s = fit(c, s, start, most)
                 except BaseException as e:  # noqa: BLE001
@@ -2225,8 +2240,7 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
                     finally:
                         s.clock.write(target, orig)
                     secs = time.perf_counter() - tt
-                    if outcome == "survived" and c.ran == []:
-                        outcome, why = "not-a-kill", "no test ran"
+                    outcome, why = answered(c, outcome, why)
                     r["cold"] = {"outcome": outcome, "why": why, "secs": round(secs, 3)}
                     r["secs"] = round(r.get("secs", 0.0) + secs, 3)
                     r.update(outcome=outcome, why=why, failed=list(c.failed) if outcome == "killed" else [], runner="cold")
@@ -2238,6 +2252,8 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
                     stand_cold(r, c, most, lambda d: s.clock.write(target, d), data, orig)
                     r["cold"]["outcome"] = r["outcome"]
                     ended(r, c)
+                    if r["outcome"] == "killed" and r["kind"] != "control":
+                        s.kills.append((r, data, t))
                 except BaseException as e:  # noqa: BLE001
                     return failed(e)
                 finally:
@@ -2464,10 +2480,6 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
             if merge_base:
                 result["touched_tests"] = sorted(runner.touched)
         _judge(rows, covering, bool(merge_base))
-        if _broken(result):
-            for r in rows:
-                if r["kind"] != "control" and r["outcome"] in ("survived", confirm.UNCONFIRMED):
-                    r["finished"] = False  # it never met the tests that are left out of every run
         _rank(rows, t.by_id)
 
     def na_all(na: str) -> int:
@@ -2494,11 +2506,41 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
     def alone(todo: list[tuple[dict, bytes, _Target]]) -> None:
         """Cold runs with nothing beside them, in the run's own copy."""
         was, wide[0] = wide[0], 0
+        ours = {id(r) for r, _, _ in todo}
+        for s in slots:
+            s.kills = [k for k in s.kills if id(k[0]) not in ours]
         for r, _, _ in todo:
             for k in ("crash", "cold", "alone", "passed_over", "no_answer", "evidence"):
                 r.pop(k, None)
         cold_runs(todo, run_tests)
         wide[0] = was
+
+    def leftovers() -> list[tuple]:
+        """
+        After the last mutant: the tests once more, with nothing changed, in each copy where a mutant died cold. When
+        they fail, a test left something behind there that may have made the kills after it. Each of those mutants
+        runs again, in a copy where the tests pass first. The (target, row) of each.
+        """
+        again = []
+        for s in slots:
+            if not s.kills:
+                continue
+            c = runners.Cold(s.ccwd, s.cmd, run_tests, s.scratch, s.env)
+            c.stopped = True
+            if not c.sound(cold_limit[0] or limit) and not c.closed:
+                no_room(c)  # then nobody knows, and ``alone`` leaves them as not run
+                again += s.kills
+                s.stopped = True
+            s.kills = []
+        for x in again:
+            slot(0).stopped = True
+            alone([x])
+        for s in slots:
+            s.kills = []
+        if again and not life.progress.full:
+            notes.append(f"after the mutants, the tests failed in a copy with nothing changed (a test left something behind): "
+                         f"{_n(len(again), 'mutant')} that died there ran again")
+        return [(t, r) for r, _, t in again]
 
     def one_by_one() -> bool:
         """Whether cold runs with no warm runner go one after the other: they collide, or copies cost more than they save."""
@@ -2546,12 +2588,23 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
                                  "alone, and the rest one at a time")
                     wide[0] = 0
                     again += rest
+                elif rest and not life.progress.full:
+                    for s in slots[: wide[0]]:
+                        s.kills = []  # the tests just passed there
                 alone(again)
         result["confirm_s"] = round(result.get("confirm_s", 0.0) + time.perf_counter() - tt, 2)
         return rows
 
     def some(part: list[tuple]) -> list[dict]:
-        """A part of the mutants, each (mutant, target), to their final rows."""
+        """A part of the mutants, each (mutant, target), to their final rows, as the run's record keeps them."""
+        rows = tried_out(part)
+        if _broken(result):
+            for r in rows:
+                if r["kind"] != "control" and r["outcome"] in ("survived", confirm.UNCONFIRMED):
+                    r["finished"] = False  # it never met the tests that are left out of every run
+        return rows
+
+    def tried_out(part: list[tuple]) -> list[dict]:
         if isinstance(runner, runners.WarmSession):
             return batch([(m, None) for m, _ in part], limit, run_tests)
         if isinstance(runner, runners.Cold) and not (life.progress.put_off and part[0][0].kind != "control"):
@@ -2634,6 +2687,8 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
             return na_all(f"the tests fail before any mutant ({outcome}: {_one_line(why, 160)}); fix them or narrow "
                           f"--tests{detail}")
         life.to("mutate")
+        cold_baseline = getattr(runner, "cold_baseline", None)
+        whole[0] = passed if isinstance(runner, runners.Cold) else cold_baseline[2] if cold_baseline else None
         limit = timeout if timeout is not None else max(MIN_LIMIT, 10 * secs)
         result["timeout_s"] = round(limit, 2)
         if isinstance(runner, runners.WarmSession):
@@ -2673,7 +2728,7 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
     result["tried"] = tried
     life.progress.ready([os.path.relpath(cwd / x, top) for x in result["tests"]], env, kind, result.get("left_out", []))
     if many:
-        return _run_many_in_session(targets, result, fmt, jobs, one_by_one, some, judge, life.progress)
+        return _run_many_in_session(targets, result, fmt, jobs, one_by_one, some, judge, life.progress, leftovers)
     t = targets[0]
     ms, row, controls = t.ms, t.row, t.controls
     result["control"] = control
@@ -2702,7 +2757,7 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
     for r in rows:
         life.progress.keep(t, r)
     todo = [m for m in rest if row(m)["function"] not in dead]
-    done = iter(life.progress.run([(m, t) for m in todo], some, jobs, one_by_one))
+    done = iter(life.progress.run([(m, t) for m in todo], some, jobs, one_by_one, leftovers))
     for m in rest:
         r = row(m)
         if r["function"] in dead:
@@ -2734,6 +2789,13 @@ def _reach(outcome: str) -> str:
     return "no-failure" if outcome == "survived" else "unknown"
 
 
+def _control_line(control: dict) -> str:
+    if control["outcome"] == "killed":
+        return f"Control: killed ({_one_line(control['why'], 100)}); the tests run this function."
+    return (f"Control: {OUTCOME_TEXT.get(control['outcome'], control['outcome'])} ({_one_line(control['why'], 100)}); "
+            "nobody knows yet whether the tests run this function.")
+
+
 def _control_na(plan, tried: list[dict]) -> str:
     """Why a function is N/A when its control was killed by no test list tried. Only a survivor says the tests passed."""
     hint = (" If the project is installed in its .venv as editable, the tests may import the checkout's copy."
@@ -2752,7 +2814,7 @@ def _control_na(plan, tried: list[dict]) -> str:
             f"Pass --tests with a test that fails when it throws.{hint}")
 
 
-def _run_many_in_session(targets, result, fmt, jobs, serial, some, judge, prog) -> int:
+def _run_many_in_session(targets, result, fmt, jobs, serial, some, judge, prog, last) -> int:
     """
     Every function of a whole-diff run, after the one baseline: each function's control, then the mutants of every
     function whose control died (``some`` runs a part of either in one warm batch, so the session's children span
@@ -2778,7 +2840,7 @@ def _run_many_in_session(targets, result, fmt, jobs, serial, some, judge, prog) 
         alive.append(t)
     rest = [(m, t) for t in alive for m in (t.ms[1:] if control_of.get(id(t)) is not None else t.ms)]
     rows_of: dict[int, list[dict]] = {id(t): [] for t in alive}
-    for (m, t), r in zip(rest, prog.run(rest, some, jobs, serial)):
+    for (m, t), r in zip(rest, prog.run(rest, some, jobs, serial, last)):
         rows_of[id(t)].append(r)
     for t in alive:
         c = control_of.get(id(t))
@@ -3054,7 +3116,7 @@ def _format(res: dict) -> str:
         return "\n".join(out)
     control = res.get("control")
     if control:
-        out.append(f"Control: killed ({_one_line(control['why'], 100)}); the tests run this function.")
+        out.append(_control_line(control))
     for c in res.get("controls", []):
         ran = ("the tests run it" if c["outcome"] == "killed" else
                f"{'no test fails when it throws' if c['outcome'] == 'survived' else 'whether the tests run it is unknown'}: its mutants are not a kill")

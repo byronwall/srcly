@@ -240,6 +240,8 @@ While tests run, the folder around that unused clone is closed, and srcly checks
 
 A test process that is killed, because it ran past a limit, or that dies cleans up nothing. A lock file or half a database that it leaves in its copy could fail the tests of the next mutant, which would then count as killed. So before srcly judges another mutant in that copy with a cold run, the tests must pass there with nothing changed. When they don't, a new copy takes its place, and the tests must pass there too; a note says so. When they fail in the new copy as well, what the stopped run left is outside the copies (a shared database, a fixed port), and the run ends with the results it has. A control that runs with no warm session has no other copy to go to, so there the run ends at once. Each check costs one run of the tests, and only after a run that was stopped or a kill by a test that [cannot be judged alone](#a-kill-holds-up-alone).
 
+A test that fails cleans up nothing either, when it has no `finally` or fixture for it. So after the last mutant the tests run once more with nothing changed, in each copy where a mutant died cold. When they fail there, each mutant that died in that copy runs again, after the tests have passed, and a note says so. What a test leaves that makes a later mutant survive, and fails nothing by itself, stays unseen.
+
 ### Disk space
 
 A test process that srcly kills, and a forked child, clean up nothing. So each test run gets a temp folder of its own (`TMPDIR`, and the root of pytest's `tmp_path` unless you set `PYTEST_DEBUG_TEMPROOT`), and srcly removes it when the run ends. A `--basetemp` in the command applies to cold runs only. The folders are in srcly's scratch folder. Where that path is too long for a socket (macOS allows 104 bytes, and multiprocessing binds one in the temp folder), the tests get it through a short link, `/tmp/srcly-<id>`, which goes with the run. A warm worker process has one such folder for its whole life.
@@ -300,7 +302,7 @@ A forked child can crash because of the fork alone (some system libraries are no
 
 With Vitest, a worker process that died is a crash. With `node --test`, srcly reads node's abort report or the signal in the TAP output; the spec reporter does not name a segmentation fault, which then reads as a file that did not load. pytest-xdist reports a worker that died as a failed test, so there it is a kill.
 
-For every runner, a mutant whose run passes with no test run (each listed test skipped) is not a kill.
+For every runner, a mutant whose run passes with no test run (each listed test skipped) is not a kill. Nor is it a survivor when some tests skipped or were never collected because of the mutant: fewer passed than with nothing changed, and nobody knows what the others would have said. The reason has both counts.
 
 ## Leave the cold runs out (`--no-confirm`)
 
@@ -367,7 +369,9 @@ The record holds hashes only, made with a random key in srcly's cache folder (`m
 
 srcly also keeps no result of a run whose inputs moved under it: a package installed while it started, or a file edited between its copy and a later copy for parallel runs. Python results need the pytest plugin that srcly loads; when it did not load (`python -I`), srcly cannot tell which packages the tests import and keeps nothing.
 
-It cannot see what is not in this list: a service, a database, the network, the clock, a file the tests open outside the checkout, a tool they start from `PATH`, a package that `npx` or `bunx` fetches, or a flaky test. After a change there, start a new run.
+With pytest, srcly also watches what else the tests read while nothing is changed: a file outside the checkout, the imports and the system's folders, a database file, a connection, a program that they start. It has no hash of those, so it keeps no result of such a run, and the `Resumed` line names the first one.
+
+It cannot see the clock, a flaky test, something that a test reads only with a mutant in place, or, with the other runners, any of the things above. After a change there, start a new run.
 
 ## Are the new tests good, or do they fit the list? (`--hold-out`)
 
