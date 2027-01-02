@@ -357,12 +357,22 @@ def _is_guard(node, py: bool) -> bool:
     return bool(stmts) and stmts[-1].type in GUARD_ENDS
 
 
+PY_CONTROL = 'raise RuntimeError("srcly mutate control")'
+# The same throw, only while pytest runs a test: an expression, so that it fits wherever the statement does.
+IN_A_TEST = f'"PYTEST_CURRENT_TEST" in __import__("os").environ and exec({PY_CONTROL!r})'
+
+
+def control_in_tests(data: bytes) -> bytes:
+    """A Python file that holds a control, with that control throwing only while a test runs, not while a module loads."""
+    return data.replace(PY_CONTROL.encode(), IN_A_TEST.encode(), 1)
+
+
 def _control(fn, src: bytes, py: bool):
     """A throw before the function's first statement (after a docstring); for an expression body, in its place."""
     body = fn.child_by_field_name("body")
     if body is None:
         return None
-    stmt = 'raise RuntimeError("srcly mutate control")' if py else 'throw new Error("srcly mutate control");'
+    stmt = PY_CONTROL if py else 'throw new Error("srcly mutate control");'
     if body.type not in ("statement_block", "block"):
         # An arrow function's expression body.
         new = f'(() => {{ {stmt} }})()'

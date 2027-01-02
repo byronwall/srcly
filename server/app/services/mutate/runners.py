@@ -164,6 +164,8 @@ def _env(cwd: Path, base: dict[str, str]) -> dict[str, str]:
     paths.append(str(PLUGIN))
     # SRCLY_MAX_ANALYSIS_WORKERS: srcly's own scan pool is cpu-1 processes; with `--jobs` test runs at once that
     # was jobs x (cpu-1) Python processes and swapped an 18 GB Mac. One worker per job; an explicit value stays.
+    # PYTEST_CURRENT_TEST: only the tests' own pytest may say that a test runs (``mutants.control_in_tests``).
+    base = {k: v for k, v in base.items() if k != "PYTEST_CURRENT_TEST"}
     return {"SRCLY_MAX_ANALYSIS_WORKERS": "1", **base, "CI": "1", "PYTHONDONTWRITEBYTECODE": "1",
             "PYTHONPATH": os.pathsep.join(paths), **NO_INSTALL}
 
