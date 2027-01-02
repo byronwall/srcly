@@ -28,7 +28,7 @@ import time
 from pathlib import Path
 from typing import Callable
 
-from app.services.mutate import caller, holdout, inputs
+from app.services.mutate import caller, confirm, holdout, inputs
 
 KEEP = 50  # run records; a mutant's own --replay record is not one of them
 PART_SECS = 20.0  # what one part of the mutants should take: what an interrupt can lose, and a budget overrun
@@ -55,10 +55,14 @@ def newest() -> list[Path]:
 class Progress:
     """One run's finished rows and its time budget. ``asked`` is None for a run that keeps no record (``--replay``)."""
 
-    def __init__(self, asked: dict | None, budget: float | None = None, started: float | None = None, old=None, hold=None):
+    def __init__(self, asked: dict | None, budget: float | None = None, started: float | None = None, old=None, hold=None,
+                 put_off: bool = False):
         self.asked, self.budget = asked, budget
         self.hold = hold or holdout.Holdout()
         self.old = old  # the record a resumed run carries on (resume.Old)
+        self.put_off = put_off  # --no-confirm: the mutants' cold runs are left out (confirm.py)
+        if old is not None:
+            old.put_off = put_off
         self.started = started or time.time()
         self.id = old.folder.name if old else (
             time.strftime("r%Y%m%d-%H%M%S-", time.localtime(self.started)) + secrets.token_hex(2))
@@ -129,16 +133,16 @@ class Progress:
         self.state = inputs.state(self.hash, self.files, out, self.asked["asked"]["cmd"], tests, self.asked["asked"]["timeout"],
                                   left_out)
 
-    def run(self, todo: list[tuple], some: Callable[[list[tuple]], list[dict]], jobs: int, serial: bool) -> list[dict]:
+    def run(self, todo: list[tuple], some: Callable[[list[tuple]], list[dict]], jobs: int, serial: Callable[[], bool]) -> list[dict]:
         """
         The row of each (mutant, target) of ``todo``. ``some`` runs a part of them to their final rows.
-        ``serial``: nothing is shared between two mutants, so each is a part of its own.
+        While ``serial()``, nothing is shared between two mutants, so each is a part of its own.
         """
         rows: list[dict | None] = [None] * len(todo)
         self.total += len(todo)
         if self.old is not None:
             for k, (m, t) in enumerate(todo):
-                if m.kind != "control":
+                if m.kind != "control" and not isinstance(self.hold, confirm.Chosen):
                     rows[k] = self.old.take(t.row(m), t.plan.symbol, self.state)
             self.done += sum(r is not None for r in rows)
         left = [k for k, r in enumerate(rows) if r is None]
@@ -148,7 +152,7 @@ class Progress:
                 if self.budget is not None and time.time() - self.started >= self.budget:
                     self.over = True
                     break
-                n = 1 if serial else self._part(jobs)
+                n = 1 if serial() else self._part(jobs)
                 part = share.next(n) if share else left[:n]
                 t0 = time.time()
                 for k, r in zip(part, some([todo[k] for k in part])):
@@ -186,8 +190,12 @@ class Progress:
             if self._file is None:
                 self._open()
             line = {"file": target.rel_top, "symbol": target.plan.symbol, "session": self.session, **row}
+            if isinstance(self.hold, confirm.Chosen) and (moved := self.old.moved(row["id"], target.plan.symbol, self.state)):
+                line["since"] = moved  # a verdict of other tests or other code than the rest of this run's
             self._file.write(json.dumps(line) + "\n")
             self._file.flush()
+            if isinstance(self.hold, confirm.Chosen):
+                self.hold.kept.add((row["id"], target.plan.symbol))
         except OSError:
             pass
 
@@ -225,8 +233,15 @@ class Progress:
     def end(self, result: dict) -> None:
         """The receipt's fields: the run's ID, and what did not run."""
         self.close()
+        confirming = isinstance(self.hold, confirm.Chosen)
+        if confirming and self.state:
+            self.old.since(self.state)
         self.hold.end(result)
-        if self.old is not None and self.state:
+        if self.asked is not None and not confirming:
+            self.asked["finished"] = self.cut is None and confirm.finished(result)
+            if left := confirm.order(result):
+                self.asked["order"] = left
+        if self.old is not None and self.state and not confirming:
             result["resumed"] = {"run": self.id, **self.old.counts}
         if self._file is not None or (self.old is not None and self.state):
             try:

@@ -12,6 +12,9 @@ Crashes: the file ``$SRCLY_NOW`` names holds the node id of the test that runs n
 ``$SRCLY_DONE`` names appears when pytest's session ends. A process that left the first and not the second died before
 it gave a result, in the test the first one names.
 
+The cache: pytest keeps its own (``.pytest_cache``) in the empty folder ``$SRCLY_PYTEST_CACHE`` names, so ``--lf`` in
+the project's ``addopts`` cannot pick the tests from what another mutant's run failed.
+
 Which tests run: when ``$SRCLY_ONLY`` holds a node id, pytest collects as it would and runs only that test. The JSON
 file ``$SRCLY_LEAVE_OUT`` names maps the node ids it leaves out to why.
 
@@ -210,7 +213,11 @@ def pytest_collection_modifyitems(config, items):
         config.hook.pytest_deselected(items=out)
 
 
+@pytest.hookimpl(tryfirst=True)  # before the cache plugin reads the folder in its own: a later plugin's goes first
 def pytest_configure(config):
+    cache = os.environ.get("SRCLY_PYTEST_CACHE")
+    if cache and config.pluginmanager.hasplugin("cacheprovider") and hasattr(config, "_inicache"):
+        config._inicache["cache_dir"] = cache
     for name in ("SRCLY_RAN", "SRCLY_FAILED"):
         if out := os.environ.get(name):
             open(out, "a").close()  # the plugin loaded: an empty file means no test ran, or none failed

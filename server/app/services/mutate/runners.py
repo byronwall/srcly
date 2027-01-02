@@ -754,6 +754,7 @@ class Cold:
         self.last_report: dict | None = None  # the last Vitest report
         self.stuck = ""  # the test that ran past the stall limit in the last run
         self.took = 0.0  # the last run's seconds
+        self.closed = False  # srcly is stopping: no run starts any more
         self.left_out: dict[str, str] = {}  # tests ``steady`` leaves out of this and every later run -> why
         self.stopped = False  # a run here was killed or died, so it cleaned up nothing: see ``sound``
         self.lost = ""  # why the check of ``sound`` gave no answer
@@ -842,6 +843,8 @@ class Cold:
             self.took = time.perf_counter() - t0
 
     def _run(self, timeout: float, only: str | None, stall: float | None) -> tuple[str, str, int]:
+        if self.closed:
+            return "not-run", "srcly stopped", 0
         tests = [only.split(" > ")[0]] if only and self.kind == "bun" else self.tests
         full = self.cmd + (bun_paths(tests) if self.kind == "bun" else tests) + self.plugin
         self.ran, self.failed, self.evidence, self.crash, self.stuck, self.last_output = None, [], [], None, "", ""
@@ -863,11 +866,15 @@ class Cold:
         if self.kind == "bun":
             self.junit.unlink(missing_ok=True)
             full += ["--reporter=junit", f"--reporter-outfile={self.junit}"]
+        if self.kind == "pytest" and not self.plugin:
+            self._clear_cache()
         # A temp folder of its own, emptied after the run: a killed test cleans up nothing.
         own = temp / f"c{next(_temps)}" if temp is not None else None
         if own is not None:
             own.mkdir()
             extra["TMPDIR"] = str(own)
+            if self.plugin:
+                extra["SRCLY_PYTEST_CACHE"] = str(own / "pytest-cache")
             if self.env.get("PYTEST_DEBUG_TEMPROOT") == str(scratch / "pt"):  # srcly's own, not the caller's
                 extra["PYTEST_DEBUG_TEMPROOT"] = str(own)
         try:
@@ -875,6 +882,14 @@ class Cold:
         finally:
             if own is not None:
                 clear(str(own))
+
+    def _clear_cache(self) -> None:
+        """Pytest's cache in the copy, when srcly's plugin cannot give the run one of its own: ``--lf`` reads it."""
+        root = Path(self.env.get("SRCLY_ROOT") or self.cwd)
+        for folder in (self.cwd, *self.cwd.parents):
+            if not folder.is_relative_to(root):
+                return
+            clear(str(folder / ".pytest_cache"))
 
     def _start(self, full: list[str], extra: dict[str, str], timeout: float, stall: float | None) -> tuple[str, str, int]:
         # The output goes to a file, not a pipe: a child that keeps the pipe open would hold the run until its timeout,
@@ -889,6 +904,8 @@ class Cold:
             except OSError as e:
                 return "not-a-kill", f"the command did not start: {e}", 0
             try:
+                if self.closed:  # since this run began
+                    return "not-run", "srcly stopped", 0
                 if why := self._wait(timeout, stall):
                     self.stopped = True
                     return "not-run" if why == disk_why() else "timeout", why, 0
@@ -940,6 +957,7 @@ class Cold:
         pass
 
     def close(self) -> None:
+        self.closed = True
         _kill(self.proc)
 
 
