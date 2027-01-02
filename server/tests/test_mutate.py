@@ -83,6 +83,11 @@ def test_python_operators_in_run_order():
         ("negate", 4, "a < 0", "not (a < 0)"),
         ("negate", 6, "a >= b and flag", "not (a >= b and flag)"),
         ("negate", 10, "b > a", "not (b > a)"),
+        ("drop-clause", 6, "a >= b and ", ""),
+        ("drop-clause", 6, " and flag", ""),
+        ("drop-clause", 20, "flag or ", ""),
+        ("drop-clause", 20, " or a == b", ""),
+        ("drop-operand", 20, "(flag or a == b) + nested()", "(flag or a == b)"),
     ]
     assert plan.skipped == {"for": 1}
     assert plan.nested_functions == 1
@@ -2194,8 +2199,11 @@ def test_low_signal_tags_mark_logs_messages_fallbacks_and_cycle_guards(tmp_path)
         ("string-literal", "name", ""): ((), False),
         ("swap-logic", "or", "and"): ((), False),
         ("delete-call", 'notify(x, message="done")', "pass"): ((), False),
+        ("drop-clause", 'x.get("name") or ', ""): ((), False),
+        ("drop-raise", 'raise ValueError("empty input")', "return"): ((), False),
         # Low signal: ranked below every lead, never dropped.
         ("string-literal", "unknown", ""): (("fallback",), False),
+        ("drop-clause", ' or "unknown"', ""): (("fallback",), False),
         ("string-literal", "done", ""): (("message", "observability"), False),
         ("drop-kwarg", ', message="done"', ""): (("message", "observability"), False),
         ("delete-call", "seen.add(id(x))", "pass"): (("cycle-guard",), False),
@@ -2339,7 +2347,7 @@ def test_the_change_picks_the_mutants_by_statement_and_an_unmutable_change_is_na
     assert all(m["on_change"] for m in got if m["kind"] != "control") and fns["both"]["scope"]["left_out"] == 2
     assert (fns["quiet"]["na_reason"], fns["gone"]["na_reason"]) == ("change-not-mutable", "no-changed-line")
     # A line deleted from inside a statement changes it, and `empty-except` belongs to the header that names the exception.
-    assert {m["kind"] for m in fns["fewer"]["planned"]} == {"control", "drop-guard", "swap-logic", "negate"}
+    assert {m["kind"] for m in fns["fewer"]["planned"]} == {"control", "drop-guard", "swap-logic", "negate", "drop-clause"}
     assert [m["kind"] for m in fns["caught"]["planned"]] == ["control", "empty-except"]
     assert [m["kind"] for m in fns["told"]["planned"]] == ["control", "delete-call"]
     assert {m["old"] for m in fns["other"]["planned"][1:]} == {"a"}
