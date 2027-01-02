@@ -340,7 +340,7 @@ def test_run_outcomes_and_the_checkout_is_untouched(repo, capsys, cold):
     assert rows[("off-by-one", "<", "<=")] == "survived"
     assert rows[("off-by-one", ">", ">=")] == "survived"
     assert rows[("return-value", "lo", "None")] == "killed"
-    assert res["counts"] == {"killed": 7, "survived": 2, "timeout": 0, "not-a-kill": 0}
+    assert res["counts"] == {"killed": 7, "survived": 2, "timeout": 0, "crashed": 0, "not-a-kill": 0, "not-run": 0}
     assert (repo / "mod.py").read_text() == MOD
 
 
@@ -379,7 +379,7 @@ def test_na_when_the_tests_do_not_run_the_function(repo, capsys):
     code, res = _run(capsys, "mod.py:unused", cold=True)
     assert code == command.NA_EXIT
     assert "control mutant survived" in res["na"]
-    assert res["counts"] == {"killed": 0, "survived": 0, "timeout": 0, "not-a-kill": 0}
+    assert res["counts"] == {"killed": 0, "survived": 0, "timeout": 0, "crashed": 0, "not-a-kill": 0, "not-run": 0}
     assert [r["kind"] for r in res["rows"]] == ["control"]
 
 
@@ -424,7 +424,7 @@ def test_na_when_no_test_is_listed_or_the_baseline_fails(repo, capsys):
     (repo / "other.py").write_text("def f(x):\n    if x:\n        return 1\n    return 0\n")
     code, res = _run(capsys, "other.py:f", cold=True)
     assert code == command.NA_EXIT and "no test file imports other.py" in res["na"]
-    (repo / "test_mod.py").write_text(TEST + "\n\ndef test_broken():\n    assert False\n")
+    (repo / "test_mod.py").write_text("import mod, missing\n" + TEST)
     code, res = _run(capsys, "mod.py:clamp", cold=True)
     assert code == command.NA_EXIT and "the tests fail before any mutant" in res["na"]
     assert "rows" not in res
@@ -458,7 +458,7 @@ def test_every_exit_writes_its_receipt_and_the_planned_records(repo, tmp_path, c
     monkeypatch.setattr(tempfile, "tempdir", str(tmp))
     command.run("mod.py:clamp", [], fmt="json", list_only=True)
     mid = next(m["id"] for m in json.loads(capsys.readouterr().out)["planned"] if m["kind"] != "control")
-    (repo / "test_mod.py").write_text(TEST + "\n\ndef test_broken():\n    assert False\n")
+    (repo / "test_mod.py").write_text("import mod, missing\n" + TEST)
     receipt = tmp_path / "r.json"
     code, res = _run(capsys, "mod.py:clamp", cold=True, receipt=str(receipt))
     assert code == command.NA_EXIT
@@ -472,7 +472,7 @@ def test_every_exit_writes_its_receipt_and_the_planned_records(repo, tmp_path, c
     assert (end["reason"], end["state"]) == ("stopped", "plan") and "nope.py not found" in end["why"]
     assert command.caller.load(mid, repo)["tests"] == ["test_mod.py"]  # a stop while planning keeps the record
 
-    def boom(self, timeout):
+    def boom(self, timeout, **kw):
         raise ValueError("boom")
 
     monkeypatch.setattr(runners.Cold, "run", boom)
@@ -1227,7 +1227,7 @@ def test_pytest_config_that_skips_a_listed_test_is_reported(repo, capsys, cold):
     assert res["tests"] == ["test_mod.py", "test_inherit.py", "test_xfail.py"]
     assert any("ran no test in 2 listed test files" in n and "test_other.py, test_skip.py" in n
                for n in res["notes"]), res["notes"]
-    assert res["counts"] == {"killed": 7, "survived": 2, "timeout": 0, "not-a-kill": 0}
+    assert res["counts"] == {"killed": 7, "survived": 2, "timeout": 0, "crashed": 0, "not-a-kill": 0, "not-run": 0}
 
 
 @pytest.mark.parametrize("cold", [True, False], ids=["cold", "warm"])
@@ -1244,7 +1244,7 @@ def test_pytest_rootdir_that_does_not_hold_the_listed_tests(repo, capsys, cold):
     res = json.loads(capsys.readouterr().out)
     assert code == 0, res
     assert res["tests"] == ["test_mod.py", "test_inherit.py"]
-    assert res["counts"] == {"killed": 7, "survived": 2, "timeout": 0, "not-a-kill": 0}
+    assert res["counts"] == {"killed": 7, "survived": 2, "timeout": 0, "crashed": 0, "not-a-kill": 0, "not-run": 0}
 
 
 # Every run of the test leaves a shell loop in the test's process group and one in its own session, both with no parent
@@ -1607,7 +1607,7 @@ def test_a_mutant_in_a_function_the_tests_do_not_run_is_not_a_kill(repo, capsys)
     assert [(c["function"], c["outcome"]) for c in res["controls"]] == [("unused@17", "survived")]
     unused = next(r for r in res["rows"] if r["kind"] == "replace" and r["function"] == "unused@17")
     assert unused["outcome"] == "not-a-kill" and "control of unused@17 survived" in unused["why"]
-    assert res["counts"] == {"killed": 1, "survived": 0, "timeout": 0, "not-a-kill": 1}
+    assert res["counts"] == {"killed": 1, "survived": 0, "timeout": 0, "crashed": 0, "not-a-kill": 1, "not-run": 0}
 
 
 def test_a_mutant_that_does_not_load_is_not_a_kill(repo, capsys):
@@ -1763,7 +1763,7 @@ BUN = {  # (JUnit file or None, the summary Bun prints)
     ("empty", 0, ("not-a-kill", "no test ran", [], 0)),
     ("between", 1, ("killed", "bun failed the run with every test passing: error: late", [], 1)),
     ("no-match", 1, ("not-a-kill", 'Test filter "./zz.test.ts" had no matches in --cwd="/r"', [], 0)),
-    ("exited", 2, ("not-a-kill", "bun stopped before its summary (exit 2): fatal: config file not found", [], 0)),
+    ("exited", 2, ("crashed", "bun stopped before its summary (exit 2): fatal: config file not found", [], 0)),
 ])
 def test_bun_test_report_and_summary_decide_the_outcome(tmp_path, case, code, want):
     xml, out = BUN[case]

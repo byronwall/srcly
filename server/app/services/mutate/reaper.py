@@ -165,6 +165,33 @@ def _signal(groups: set[int], pids: set[int], sig: int) -> None:
             pass
 
 
+LINK = "temp-link"  # the scratch folder's file that names a link to it, outside it: see ``lifecycle.temp_root``
+
+
+def remove(folder: str) -> None:
+    """A run's scratch folder and its short link go."""
+    try:
+        with open(os.path.join(folder, LINK)) as f:
+            link = f.read()
+        if os.path.islink(link):
+            os.unlink(link)
+    except OSError:
+        pass
+    clear(folder)
+
+
+def clear(folder: str) -> None:
+    """Remove a folder, also one in which a test made folders read-only."""
+    shutil.rmtree(folder, ignore_errors=True)
+    if os.path.isdir(folder):
+        for at, _, _ in os.walk(folder):
+            try:
+                os.chmod(at, 0o700)
+            except OSError:
+                pass
+        shutil.rmtree(folder, ignore_errors=True)
+
+
 def main() -> None:
     scratch = sys.argv[1]
     signal.signal(signal.SIGINT, signal.SIG_IGN)  # a Ctrl+C is srcly's to handle; it says done
@@ -181,7 +208,7 @@ def main() -> None:
     time.sleep(2 if groups else 0)
     _signal(groups, pids, signal.SIGKILL)
     kill_strays(scratch, 0)  # srcly is dead: nothing is below it
-    shutil.rmtree(scratch, ignore_errors=True)
+    remove(scratch)
 
 
 if __name__ == "__main__":

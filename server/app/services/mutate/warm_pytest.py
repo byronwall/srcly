@@ -7,7 +7,8 @@ plugin that takes over pytest's run loop once the tests are collected, so the pr
 (``conftest.py``, plugins, the test modules), once. Then each stdin line is a job, answered by one ``@@<json>`` line
 with the job's ``id``, in the order the jobs finish:
 
-- ``{"id", "op": "baseline", "timeout"}`` runs every collected test in a forked child: a row per test (outcome and
+- ``{"id", "op": "baseline", "timeout", "leave", "stall"}`` runs every collected test but the node ids in ``leave`` in
+  a forked child: a row per test (outcome and
   seconds), the test files that ran, and which tests ran each line of each target file (coverage.py, when the
   interpreter has it; no data file is written).
 - ``{"id", "op": "mutant", "file", "src", "tests", "stop", "timeout"}`` forks a child that swaps the code object of
@@ -19,18 +20,28 @@ with the job's ``id``, in the order the jobs finish:
   the target file was not imported before the tests ran. Each failing test's ``evidence`` (what kind of failure it
   was: see ``pytest_plugin/srcly_ran.py``) comes back with it.
 
-At most ``jobs`` children run at once, each in its own process group, killed at its timeout (``{"timeout": true}``).
+A child that dies before it answers comes back as ``{"error", "crash": {"exit", "test", "output"}}``: its exit code
+(negative for a signal), the test that was running and the last lines of Python's fault handler.
+
+At most ``jobs`` children run at once, each in its own process group, killed at its timeout (``{"timeout": true,
+"test"}``, with the test that was running), or when one test runs longer than ``stall`` seconds (``"stalled": true``).
+Each child has a temp folder of its own (``TMPDIR`` and pytest's ``tmp_path``) in the config's ``temp``, removed when it
+ends. A job with a ``floor`` does not start, or is killed, while the disk has fewer free bytes: ``{"disk": true}``.
 Prints ``{ready}`` or ``{error}`` once, after collection. This file imports nothing from srcly.
 """
 
 import ast
 import collections
+import faulthandler
 import gc
 import json
 import os
+import pathlib
 import select
+import shutil
 import signal
 import sys
+import tempfile
 import time
 import types
 
@@ -172,6 +183,32 @@ def _outline(src):
     return ast.dump(_Strip().visit(ast.parse(src)))
 
 
+def _keep_closures(src, filename, old, new):
+    """
+    ``new`` (the mutant's code objects), compiled again when a function lost a name of its closure: Python refuses a
+    code object whose free variables are not the live function's. Deleting a method's only ``super()`` call does this
+    (``super()`` reads ``__class__``), as does deleting a nested function's only use of an outer name. An ``if False:``
+    that names them at the end of the body puts them back in the closure and adds no instruction that runs.
+    """
+    lost = {}
+    for key, was in old.items():
+        now = new.get(key)
+        if now is not None and set(now.co_freevars) < set(was.co_freevars):
+            lost[now.co_name, now.co_firstlineno] = sorted(set(was.co_freevars) - set(now.co_freevars))
+    if not lost:
+        return new
+    tree = ast.parse(src)
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            first = min([node.lineno, *(d.lineno for d in node.decorator_list)])
+            for name in lost.get((node.name, first), ()):
+                keep = ast.If(ast.Constant(False), [ast.Expr(ast.Name(name, ast.Load()))], [])
+                for n in ast.walk(ast.copy_location(keep, node.body[-1])):
+                    ast.copy_location(n, keep)
+                node.body.append(keep)
+    return _codes(compile(tree, filename, "exec", dont_inherit=True))
+
+
 class Swap:
     """One target file's code as compiled from disk, and the live functions that run it."""
 
@@ -205,7 +242,8 @@ class Swap:
         try:
             if _outline(src) != self.outline:
                 return None, "the mutant changes module-level or class-level code, which ran at import"
-            new = _codes(compile(src, self.filename, "exec", dont_inherit=True))
+            new = _keep_closures(src, self.filename, self.code,
+                                 _codes(compile(src, self.filename, "exec", dont_inherit=True)))
         except (SyntaxError, ValueError) as e:
             return None, f"the mutant does not compile: {e}"
         swaps = []
@@ -262,6 +300,10 @@ class Probe:
         r["s"] += report.duration
         if report.when == "call" and (not report.skipped or hasattr(report, "wasxfail")):
             r["ran"] = True
+        # What pytest's own summary counts as passed, xpassed or xfailed: an expected failure can also come from the
+        # setup (`xfail(run=False)`, a fixture that fails) or the teardown, and each phase counts once.
+        if (report.passed and report.when == "call") or (report.skipped and hasattr(report, "wasxfail")):
+            r.setdefault("ok", set()).add(report.when)
         if report.failed and r["o"] != "failed":
             r["o"] = "failed"
             crash = getattr(report.longrepr, "reprcrash", None)
@@ -271,7 +313,35 @@ class Probe:
             r["o"] = "skipped"
 
 
+    @pytest.hookimpl(tryfirst=True)
+    def pytest_runtest_logstart(self, nodeid):
+        _say_now(nodeid)
+
+    @pytest.hookimpl(trylast=True)
+    def pytest_runtest_logfinish(self, nodeid):
+        _say_now("")
+
+
 PROBE = Probe()
+NOW = None  # in a child: the file that holds the node id of the test that runs now
+
+
+def _say_now(nodeid):
+    if NOW is not None:
+        os.ftruncate(NOW, 0)
+        os.pwrite(NOW, nodeid.encode(errors="replace"), 0)
+
+
+def _take(name):
+    """The text of one of a child's files in ``DIR``, '' when it has none; the file goes."""
+    path = os.path.join(DIR, name)
+    try:
+        with open(path, errors="replace") as f:
+            text = f.read()
+        os.unlink(path)
+    except OSError:
+        return ""
+    return text
 
 
 def _run_items(session, items, stop):
@@ -317,8 +387,9 @@ def _coverage():
 def child(session, job):
     PROBE.rows.clear()
     by_id = {it.nodeid: it for it in session.items}
+    leave = set(job.get("leave") or ())
     if job["op"] == "baseline":
-        items = list(session.items)
+        items = [it for it in session.items if it.nodeid not in leave]
         cov, why = _coverage()
         if cov is None:
             _run_items(session, items, False)
@@ -343,6 +414,8 @@ def child(session, job):
         return _answer(items) | {
             "coverage": covmap,
             "secs_by_test": {k: round(v["s"], 4) for k, v in PROBE.rows.items()},
+            "ok_by_test": {k: len(v.get("ok", ())) for k, v in PROBE.rows.items()},
+            "whys": {k: v["m"] for k, v in PROBE.rows.items() if v["o"] == "failed" and "m" in v},
             "files": sorted({str(by_id[k].path) for k, v in PROBE.rows.items() if v["ran"] and k in by_id}),
         }
     if job.get("src") is not None:  # no source: the same tests, unmutated (a check of a kill, or a parallel probe)
@@ -357,7 +430,7 @@ def child(session, job):
                 CHANGED.update([code, *_codes(code).values()])
         for fn, code in swaps:
             fn.__code__ = code
-    items = list(session.items) if job.get("tests") is None else [by_id[t] for t in job["tests"] if t in by_id]
+    items = [it for it in session.items if it.nodeid not in leave] if job.get("tests") is None else [by_id[t] for t in job["tests"] if t in by_id]
     _run_items(session, items, job.get("stop", True))
     return _answer(items)
 
@@ -366,7 +439,7 @@ def _answer(items):
     rows = PROBE.rows
     failed = [k for k, v in rows.items() if v["o"] == "failed"]
     out = {"failed": failed, "why": rows[failed[0]].get("m", failed[0]) if failed else "",
-           "passed": sum(1 for v in rows.values() if v["o"] == "passed" and v["ran"]),
+           "passed": sum(len(v.get("ok", ())) for v in rows.values()),
            "ran": sum(1 for v in rows.values() if v["ran"]), "tests_run": len(rows), "listed": len(items)}
     if CHANGED and failed:
         out["evidence"] = [rows[k]["e"] for k in failed if "e" in rows[k]]
@@ -425,8 +498,58 @@ def _kill_children(signum=None, frame=None):
         os._exit(128 + signum)
 
 
+def _temp(job):
+    return os.path.join(CONFIG["temp"], f"w{job['id']}") if CONFIG.get("temp") else None
+
+
+def _own_temp(session, path):
+    """In a child: its own temp folder, unless the project set ``tempfile.tempdir`` itself."""
+    if tempfile.tempdir in (None, os.path.abspath(os.environ.get("TMPDIR") or "/")):
+        tempfile.tempdir = None
+    os.environ["TMPDIR"] = path
+    factory = getattr(session.config, "_tmp_path_factory", None)
+    if factory is not None and hasattr(factory, "_given_basetemp"):
+        factory._given_basetemp, factory._basetemp = pathlib.Path(path, "pt"), None
+
+
+def _clear(path):
+    shutil.rmtree(path, ignore_errors=True)
+    if os.path.isdir(path):  # a test made a folder read-only
+        for at, _, _ in os.walk(path):
+            try:
+                os.chmod(at, 0o700)
+            except OSError:
+                pass
+        shutil.rmtree(path, ignore_errors=True)
+
+
+def _size(path):
+    total = 0
+    for at, _, names in os.walk(path):
+        for name in names:
+            try:
+                total += os.lstat(os.path.join(at, name)).st_blocks * 512
+            except OSError:
+                pass
+    return total
+
+
+def _low(job):
+    if not job.get("floor"):
+        return False
+    st = os.statvfs(DIR)
+    return st.f_bavail * st.f_frsize < job["floor"]
+
+
+def _full(job, wrote=0):
+    say({"id": job["id"], "disk": True, "wrote": wrote, "error": "the disk is almost full"})
+
+
 def _launch(session, job):
+    global NOW
     path = os.path.join(DIR, f"{job['id']}.json")
+    if _temp(job):
+        os.makedirs(_temp(job), exist_ok=True)
     pid = os.fork()
     if pid == 0:
         try:
@@ -437,6 +560,11 @@ def _launch(session, job):
                 os.dup2(null, fd)
             os.close(IN)
             os.close(OUT)
+            NOW = os.open(os.path.join(DIR, f"{job['id']}.now"), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            if faulthandler.is_enabled():  # as pytest sets it; its stack goes to this child's own file
+                faulthandler.enable(open(os.path.join(DIR, f"{job['id']}.fault"), "w"))  # noqa: SIM115 - open until exit
+            if _temp(job):
+                _own_temp(session, _temp(job))
             t = time.perf_counter()
             res = child(session, job)
             res["secs"] = round(time.perf_counter() - t, 3)
@@ -466,6 +594,24 @@ def _end_group(pid):
             pass
 
 
+def _stalled(job, now):
+    """Whether the job's child has been in one test longer than ``stall``: it writes each test's start and end."""
+    try:
+        st = os.stat(os.path.join(DIR, f"{job['id']}.now"))
+    except OSError:
+        return False
+    if st.st_mtime_ns != job.get("_seen"):
+        job["_seen"], job["_since"] = st.st_mtime_ns, now
+    return st.st_size > 0 and now - job["_since"] > float(job["stall"])
+
+
+def _forget(job):
+    for name in ("now", "fault"):
+        _take(f"{job['id']}.{name}")
+    if _temp(job):
+        _clear(_temp(job))
+
+
 def _reap(pid, status):
     _end_group(pid)
     job, _ = running.pop(pid)
@@ -475,7 +621,10 @@ def _reap(pid, status):
             res = json.load(f)
         os.unlink(path)
     except (OSError, ValueError):
-        res = {"error": f"the pytest child died before it reported (exit {os.waitstatus_to_exitcode(status)})"}
+        code = os.waitstatus_to_exitcode(status)
+        res = {"error": f"the pytest child died before it reported (exit {code})",
+               "crash": {"exit": code, "test": _take(f"{job['id']}.now"), "output": _take(f"{job['id']}.fault")[-4000:]}}
+    _forget(job)
     say({"id": job["id"], **res})
 
 
@@ -483,8 +632,14 @@ def serve(session):
     global JOBS
     signal.signal(signal.SIGTERM, _kill_children)
     pending, buf, open_in = collections.deque(), b"", True
+    looked = 0.0
     while open_in or running:
         while pending and len(running) < JOBS:
+            if _low(pending[0]):
+                if running:
+                    break  # what ends soon gives its temp folder back
+                _full(pending.popleft())
+                continue
             _launch(session, pending.popleft())
         wait = 0.02 if running else None
         if open_in:
@@ -515,12 +670,27 @@ def serve(session):
             if pid in running:
                 _reap(pid, status)
         now = time.monotonic()
+        if now - looked > 0.2:
+            looked = now
+            watched = [pid for pid, (job, _) in running.items() if job.get("floor")]
+            if watched and _low(running[watched[0]][0]):
+                # Stop the child that wrote the most: the others can go on when that frees enough.
+                wrote = {pid: _size(_temp(running[pid][0]) or "") for pid in watched}
+                pid = max(wrote, key=wrote.get)
+                _kill([pid])
+                os.waitpid(pid, 0)
+                job, _ = running.pop(pid)
+                _forget(job)
+                _full(job, wrote[pid])
         for pid, (job, deadline) in list(running.items()):
-            if now > deadline:
+            stalled = bool(job.get("stall")) and _stalled(job, now)
+            if stalled or now > deadline:
                 _kill([pid])
                 os.waitpid(pid, 0)
                 running.pop(pid)
-                say({"id": job["id"], "timeout": True})
+                test = _take(f"{job['id']}.now")
+                _forget(job)
+                say({"id": job["id"], "timeout": True, "stalled": stalled, "test": test})
 
 
 class Session:

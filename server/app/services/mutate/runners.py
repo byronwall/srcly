@@ -10,7 +10,8 @@ Runners: run the listed tests once against what is on disk in the copy, and name
 - ``WarmSession`` is one collected pytest session (``warm_pytest.py``) that forks a child per mutant and swaps
   the mutated functions' code objects in memory: only the tests that ran the mutated lines, up to ``jobs`` at once.
 
-A run returns ``(outcome, why, passed)``: outcome is killed, survived, timeout or not-a-kill. Each runner's
+A run returns ``(outcome, why, passed)``: outcome is killed, survived, timeout, crashed (the test process died from a
+signal, or ended with no result: the runner's ``crash`` says how), not-run (the disk filled up) or not-a-kill. Each runner's
 ``failed`` then names the tests that failed, for every runner: a kill names its tests.
 A warm runner that times out is killed; it starts again on the next run, which comes after the
 mutant is off the disk.
@@ -35,7 +36,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Callable
 
-from app.services.mutate.reaper import kill_strays, left_group, tree
+from app.services.mutate.reaper import clear, kill_strays, left_group, tree
 
 HERE = Path(__file__).resolve().parent
 PLUGIN = HERE / "pytest_plugin"  # srcly_ran: the test files pytest selected
@@ -168,6 +169,18 @@ def _env(cwd: Path, base: dict[str, str]) -> dict[str, str]:
 on_group: Callable[[int, bool], None] | None = None
 # The run's scratch folder, set by its lifecycle. Each copy of the checkout is a folder in it.
 scratch: Path | None = None
+# The folder for the test processes' temp folders, and the free bytes under which the run stops, set with it.
+temp: Path | None = None
+floor = 0
+_temps = itertools.count(1)
+
+
+def low_disk() -> bool:
+    return bool(scratch and floor) and shutil.disk_usage(scratch).free < floor
+
+
+def disk_why() -> str:
+    return f"the disk had less than {floor / 1e6:,.0f} MB free"
 
 
 def _sweep(cwd: Path) -> None:
@@ -436,9 +449,37 @@ def vitest_ran(report: dict | None) -> list[Path] | None:
 # --- outcomes ---------------------------------------------------------------------------------
 
 
-def vitest_outcome(report: dict | None, code: int) -> tuple[str, str, int]:
+def signal_of(code: int) -> str | None:
+    """The signal an exit code names: ``-N`` for the process itself, ``128 + N`` through a wrapper (``uv run``, a shell)."""
+    try:
+        return signal.Signals(-code if code < 0 else code - 128).name if code < 0 or code > 128 else None
+    except ValueError:
+        return None
+
+
+def crash_of(code: int, test: str, out: str) -> dict:
+    """
+    How a test process ended with no result: its exit code, the signal that names, the test it was in, and its last
+    lines. Python's fault handler prints the deepest frame first, so its report is read from the top.
+    """
+    lines = [ln.rstrip()[:300] for ln in ANSI.sub("", out).splitlines() if ln.strip()]
+    fatal = max((i for i, ln in enumerate(lines) if "Fatal Python error: " in ln), default=None)
+    return {"signal": signal_of(code), "exit": code, "test": test or None,
+            "output": lines[-8:] if fatal is None else lines[fatal : fatal + 8]}
+
+
+def crash_text(crash: dict) -> str:
+    how = f"died from {crash['signal']}" if crash["signal"] else f"ended with no result (exit {crash['exit']})"
+    return f"the test process {how}" + (f" in {crash['test']}" if crash["test"] else "")
+
+
+# Vitest's words for a worker process that died under it: it goes on, and fails the run with no failing test.
+VITEST_DIED = re.compile(r"Worker exited unexpectedly|Worker (?:forks|threads) emitted error|Worker terminated due to")
+
+
+def vitest_outcome(report: dict | None, code: int, out: str = "") -> tuple[str, str, int]:
     if report is None:
-        return "not-a-kill", f"no Vitest report (exit {code})", 0
+        return "crashed", f"no Vitest report (exit {code})", 0
     passed = report.get("numPassedTests", 0)
     if report.get("numFailedTests", 0):
         first = next(
@@ -448,6 +489,8 @@ def vitest_outcome(report: dict | None, code: int) -> tuple[str, str, int]:
         msg = (first.get("failureMessages") or [""])[0].strip().splitlines()
         name = first.get("fullName") or first.get("title", "")
         return "killed", f"{name}: {_short(msg[0]) if msg else ''}".strip(": "), passed
+    if m := VITEST_DIED.search(f"{report.get('unhandledError') or ''}\n{out if code else ''}"):
+        return "crashed", f"a Vitest worker died: {m.group(0)}", passed
     broken = [r for r in report.get("testResults", []) if r.get("status") == "failed"]
     if broken:
         return "not-a-kill", "a test file failed to load: " + _short(broken[0].get("message") or ""), passed
@@ -460,10 +503,23 @@ def vitest_outcome(report: dict | None, code: int) -> tuple[str, str, int]:
     return "survived", f"{passed} tests passed", passed
 
 
+# pytest's last line, such as ``1 failed, 2 passed, 1 xfailed in 0.05s``: a plugin can print after it.
+PYTEST_SUMMARY = re.compile(r"^[= ]*(?=\d).*\b\d+ (?:passed|failed|xfailed|xpassed|skipped|errors?)\b.* in [\d.]+s\b")
+ANSI = re.compile(r"\x1b\[[0-9;]*m")
+
+
 def pytest_outcome(code: int, out: str) -> tuple[str, str, int]:
-    m = re.search(r"(\d+) passed", out)
-    passed = int(m.group(1)) if m else 0
-    tail = next((ln for ln in reversed(out.strip().splitlines()) if ln.strip()), "")
+    """
+    ``(outcome, why, passed)``. ``passed`` counts what the warm session counts as passed: also the expected failures
+    (``xfail``) and the unexpected passes a non-strict ``xfail`` allows, which pytest's summary lists apart (#1331).
+    """
+    lines = [ln for ln in out.strip().splitlines() if ln.strip()]
+    tail = lines[-1] if lines else ""
+    summary = next((ln for ln in map(lambda ln: ANSI.sub("", ln), reversed(lines)) if PYTEST_SUMMARY.match(ln)), None)
+    if summary is None:  # a reporter plugin with its own ending (pytest-sugar): its first "N passed"
+        m = re.search(r"\d+ passed", out)
+        summary = m.group(0) if m else ""
+    passed = sum(int(n) for n in re.findall(r"(\d+) (?:passed|xfailed|xpassed)\b", summary))
     if code == 0:
         return "survived", _short(tail.strip("= ")), passed
     if code == 1:
@@ -487,6 +543,11 @@ NODE_SPEC_ROW = re.compile(r"^(\s*)(✔|✖|﹣)\s+(.*?)(?:\s+\([\d.]+m?s\))?(\s
 NODE_TAP_ROW = re.compile(r"^(\s*)(ok|not ok)\s+\d+\s+-\s+(.*?)(\s+#\s.*)?\s*$")
 # Every summary line: tests, suites, pass, fail, cancelled, skipped, todo, duration_ms.
 NODE_SUMMARY = re.compile(r"^(?:ℹ|#) ([a-z_]+) ([\d.]+)\s*$")
+
+
+# A test file's process died: node's own report of an abort, or the signal its TAP reporter gives. The spec reporter
+# names no signal, so a segmentation fault there reads as a file that did not load.
+NODE_DIED = re.compile(r"^(?:# )?-+ Native stack trace -+$|^(?:# )?FATAL ERROR: |^\s+signal: 'SIG[A-Z]+'$", re.M)
 
 
 def node_rows(out: str) -> tuple[list[tuple[int, str, str]], dict[str, int]]:
@@ -583,16 +644,16 @@ def bun_outcome(code: int, out: str, report: dict | None, tests: list[str],
     no report at all when it is the only file: srcly reads such a run as not a kill, as for the other runners.
     A failing test is a kill; an error with every test file loaded and every test passing (an error between
     tests) fails the run, so the suite caught it, as with Vitest. A run with no report and no summary (the process
-    exited while loading) is not a kill, as a Vitest run with no report is not.
+    exited while loading) crashed, as a Vitest run with no report did.
     """
     counts = {k: int(n) for n, k in BUN_SUMMARY.findall(out)}
     if m := BUN_NO_MATCH.search(out):
         return "not-a-kill", _short(m.group(0)), 0, [], []
     if report is None and not counts:
-        # Bun stopped before its summary: the process exited while loading (code that calls process.exit). As
-        # with no Vitest report, nothing shows that a test failed.
+        # Bun stopped before its summary: the process died, or the code called process.exit. Nothing shows that a
+        # test failed.
         tail = next((ln.strip() for ln in reversed(out.strip().splitlines()) if ln.strip()), "")
-        return "not-a-kill", f"bun stopped before its summary (exit {code}): {_short(tail)}".rstrip(": "), 0, [], None
+        return "crashed", f"bun stopped before its summary (exit {code}): {_short(tail)}".rstrip(": "), 0, [], None
     cases = report["cases"] if report else []
     files = report["files"] if report else {}
     ran = [f for f, states in files.items() if states & {"passed", "failed"}]
@@ -624,6 +685,8 @@ def vitest_failed(report: dict | None, cwd: Path) -> list[str]:
     return out
 
 
+ROUNDS = 10  # unmutated runs srcly makes to find the tests to leave out
+PYTEST_WHY = re.compile(r"^(?:FAILED|ERROR) (.+?) - (.*)$", re.M)
 PYTEST_FAILED = re.compile(r"^(?:FAILED|ERROR) (.+?)(?: - .*)?$", re.M)
 
 
@@ -676,18 +739,96 @@ class Cold:
         self.evidence: list[dict] = []  # each failing test's evidence from the last run (pytest with the plugin)
         self.plugin = ran_plugin(cmd)
         self.proc: subprocess.Popen | None = None
+        self.now_file = scratch / "pytest-now.txt"
+        self.done_file = scratch / "pytest-done.txt"
+        self.crash: dict | None = None  # how the last run's process ended, when it ended with no result
         # The test files the last run ran, or None when srcly cannot tell (node --test, or no report).
         self.ran: list[Path] | None = None
         self.failed: list[str] = []  # the tests the last run failed
+        self.passed = 0
         self.last_report: dict | None = None  # the last Vitest report
+        self.stuck = ""  # the test that ran past the stall limit in the last run
+        self.took = 0.0  # the last run's seconds
+        self.left_out: dict[str, str] = {}  # tests ``steady`` leaves out of this and every later run -> why
 
-    def run(self, timeout: float) -> tuple[str, str, int]:
-        full = self.cmd + (bun_paths(self.tests) if self.kind == "bun" else self.tests) + self.plugin
-        self.ran, self.failed, self.evidence = None, [], []
-        self.ran_file.unlink(missing_ok=True)
-        self.failed_file.unlink(missing_ok=True)
-        self.evidence_file.unlink(missing_ok=True)
-        extra = {"SRCLY_RAN": str(self.ran_file), "SRCLY_FAILED": str(self.failed_file)}
+    @property
+    def runs_alone(self) -> bool:
+        """
+        Whether ``run`` can run one failing test by itself: a pytest test, and with Bun, which runs every test file in
+        one process, the test's file. Vitest and ``node --test`` already give each file a process of its own.
+        """
+        return bool(self.plugin) or (self.kind == "bun" and len(self.tests) > 1)
+
+    def steady(self, timeout: float, stall: float) -> tuple[str, str, int]:
+        """
+        The tests with nothing changed, until they pass: each pytest test that fails, crashes the process or runs past
+        ``stall`` seconds is left out by name, here and, through the environment that the run's cold runners share, in
+        every cold run after it. Without srcly's plugin nothing can be left out, so the first answer stands.
+        """
+        file = Path(self.env.get("SRCLY_LEAVE_OUT") or self.ran_file.with_name("left-out.json"))
+        self.left_out = json.loads(file.read_text()) if "SRCLY_LEAVE_OUT" in self.env else {}
+        for _ in range(ROUNDS):
+            got = self.run(timeout, stall=stall)
+            if got[0] == "survived" or self.kind != "pytest" or not self.plugin:
+                break
+            whys = {k: m for k, m in PYTEST_WHY.findall(ANSI.sub("", self.last_output or ""))}
+            bad = {t: f"fails ({_short(whys[t], 120)})" if whys.get(t) else "fails" for t in self.failed}
+            if self.stuck:
+                bad = {self.stuck: f"runs past {stall:.0f} s"}
+            elif self.crash and self.crash["test"]:
+                bad = {self.crash["test"]: f"crashes ({self.crash['signal'] or 'exit ' + str(self.crash['exit'])})"}
+            if not bad.keys() - self.left_out.keys():
+                break
+            self.left_out.update(bad)
+            file.write_text(json.dumps(self.left_out))
+            self.env["SRCLY_LEAVE_OUT"] = str(file)
+        return got
+
+    def _wait(self, timeout: float, stall: float | None) -> str:
+        """Wait for the process: '' when it ended, else why it must be killed."""
+        end, seen, since = time.monotonic() + timeout, None, time.monotonic()
+        while True:
+            left = end - time.monotonic()
+            try:
+                self.proc.wait(timeout=max(0.0, min(left, 0.25) if stall or floor else left))
+                return ""
+            except subprocess.TimeoutExpired:
+                pass
+            if time.monotonic() >= end:
+                return f"ran past {timeout:.0f} s"
+            if low_disk():
+                return disk_why()
+            try:
+                st = self.now_file.stat()
+            except OSError:
+                continue
+            if st.st_mtime_ns != seen:
+                seen, since = st.st_mtime_ns, time.monotonic()
+            elif stall and st.st_size and time.monotonic() - since > stall:
+                self.stuck = self.now_file.read_text()
+                return f"{self.stuck} ran past {stall:.0f} s"
+
+    def run(self, timeout: float, only: str | None = None, stall: float | None = None) -> tuple[str, str, int]:
+        """
+        Run the tests, or only the failing test ``only`` (as ``failed`` names it), when the runner ``runs_alone``. With
+        ``stall``, one pytest test that runs longer than that many seconds ends the run as a timeout (``stuck``).
+        """
+        t0 = time.perf_counter()
+        try:
+            return self._run(timeout, only, stall)
+        finally:
+            self.took = time.perf_counter() - t0
+
+    def _run(self, timeout: float, only: str | None, stall: float | None) -> tuple[str, str, int]:
+        tests = [only.split(" > ")[0]] if only and self.kind == "bun" else self.tests
+        full = self.cmd + (bun_paths(tests) if self.kind == "bun" else tests) + self.plugin
+        self.ran, self.failed, self.evidence, self.crash, self.stuck, self.last_output = None, [], [], None, "", ""
+        for file in (self.ran_file, self.failed_file, self.evidence_file, self.now_file, self.done_file):
+            file.unlink(missing_ok=True)
+        extra = {"SRCLY_RAN": str(self.ran_file), "SRCLY_FAILED": str(self.failed_file),
+                 "SRCLY_NOW": str(self.now_file), "SRCLY_DONE": str(self.done_file)}
+        if only and self.kind == "pytest":
+            extra["SRCLY_ONLY"] = only
         if self.plugin and self.focus is not None:
             extra.update(SRCLY_EVIDENCE=str(self.evidence_file), SRCLY_TARGET=str(self.focus[0]),
                          SRCLY_SPAN=f"{self.focus[1][0]}-{self.focus[1][1]}")
@@ -700,6 +841,20 @@ class Cold:
         if self.kind == "bun":
             self.junit.unlink(missing_ok=True)
             full += ["--reporter=junit", f"--reporter-outfile={self.junit}"]
+        # A temp folder of its own, emptied after the run: a killed test cleans up nothing.
+        own = temp / f"c{next(_temps)}" if temp is not None else None
+        if own is not None:
+            own.mkdir()
+            extra["TMPDIR"] = str(own)
+            if self.env.get("PYTEST_DEBUG_TEMPROOT") == str(scratch / "pt"):  # srcly's own, not the caller's
+                extra["PYTEST_DEBUG_TEMPROOT"] = str(own)
+        try:
+            return self._start(full, extra, timeout, stall)
+        finally:
+            if own is not None:
+                clear(str(own))
+
+    def _start(self, full: list[str], extra: dict[str, str], timeout: float, stall: float | None) -> tuple[str, str, int]:
         # The output goes to a file, not a pipe: a child that keeps the pipe open would hold the run until its timeout,
         # though the test process had ended.
         with tempfile.TemporaryFile("w+", errors="replace") as log:
@@ -712,23 +867,37 @@ class Cold:
             except OSError as e:
                 return "not-a-kill", f"the command did not start: {e}", 0
             try:
-                self.proc.wait(timeout=timeout)
-            except subprocess.TimeoutExpired:
-                return "timeout", f"ran past {timeout:.0f} s", 0
+                if why := self._wait(timeout, stall):
+                    return "not-run" if why == disk_why() else "timeout", why, 0
             finally:
                 _kill(self.proc)
             log.seek(0)
             out = log.read()
-        code = self.proc.returncode
         self.last_output = out
+        outcome, why, passed = self._outcome(self.proc.returncode, out)
+        self.passed = passed
+        if outcome == "crashed":
+            test = self.now_file.read_text() if self.now_file.exists() else ""
+            self.crash = crash_of(self.proc.returncode, test, out)
+            if self.kind == "pytest" or self.crash["signal"]:
+                why = crash_text(self.crash)
+        return outcome, why, passed
+
+    def _outcome(self, code: int, out: str) -> tuple[str, str, int]:
         if self.kind == "vitest":
             report = json.loads(self.report.read_text()) if self.report.exists() else None
             self.last_report = report
             self.ran, self.failed = vitest_ran(report), vitest_failed(report, self.cwd)
-            return vitest_outcome(report, code)
+            return vitest_outcome(report, code, out)
         if self.kind == "pytest":
             self.ran = pytest_ran(self.ran_file) if self.plugin else None
             outcome = pytest_outcome(code, out)
+            if signal_of(code) or self.now_file.exists() and not self.done_file.exists():
+                # The process ended without pytest's own end: `os._exit(0)` in the code is no pass. A test that had
+                # failed by then is still a result.
+                failed = pytest_failed(self.failed_file if self.plugin else None, out)
+                outcome = (("killed", f"FAILED {failed[0]} (the test process then ended early, exit {code})", 0) if failed
+                           else ("crashed", "", 0))
             if outcome[0] == "killed":
                 self.failed = pytest_failed(self.failed_file if self.plugin else None, out)
                 self.evidence = read_evidence(self.evidence_file) if self.plugin and self.focus is not None else []
@@ -738,6 +907,9 @@ class Cold:
                 code, out, bun_report(self.junit, self.cwd), self.tests, self.cwd)
             return outcome, why, passed
         outcome, why, passed, self.failed = node_outcome(code, out, self.tests, self.cwd)
+        # node --test runs each file in its own process, and a file whose process died is one failing row.
+        if not self.failed and outcome != "survived" and (signal_of(code) or NODE_DIED.search(out)):
+            return "crashed", "a test file's process died", passed
         return outcome, why, passed
 
     def restored(self) -> None:
@@ -763,9 +935,13 @@ class _Worker:
         self.restarts = 0
 
     def start(self) -> dict:
+        own = {}
+        if temp is not None:
+            own["TMPDIR"] = str(temp / f"s{next(_temps)}")  # the worker's own; it goes with the scratch folder
+            os.mkdir(own["TMPDIR"])
         self.proc = _started(subprocess.Popen(
             self.argv, cwd=self.cwd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-            text=True, errors="replace", env=_env(self.cwd, self.env), start_new_session=True,
+            text=True, errors="replace", env=_env(self.cwd, {**self.env, **own}), start_new_session=True,
         ), self.cwd)
         self.q: queue.Queue = queue.Queue()
         self.err: collections.deque[str] = collections.deque(maxlen=40)
@@ -1060,10 +1236,11 @@ class WarmSession:
     """
 
     name = "warm pytest"
+    kind = "pytest"
 
     def __init__(self, cwd: Path, cmd: list[str], tests: list[str], target: Path | list[Path], scratch: Path,
                  env: dict[str, str], jobs: int, cold: Cold | None = None,
-                 touched: dict[str, list[int]] | None = None):
+                 touched: dict[str, list[int]] | None = None, stall: float | None = None):
         # One file, or every file a whole-diff run mutates: one session collects once and measures them all.
         self.targets = [Path(t) for t in target] if isinstance(target, list) else [Path(target)]
         parts = pytest_parts(cmd, cwd)
@@ -1076,7 +1253,7 @@ class WarmSession:
         self.log = scratch / "session.log"
         config = scratch / "session.json"
         config.write_text(json.dumps({"args": [*args, *tests], "targets": [str(t) for t in self.targets], "jobs": jobs,
-                                      "dir": str(self.dir), "log": str(self.log), "coverage_lib": _coverage_lib(scratch),
+                                      "dir": str(self.dir), "temp": str(temp or ""), "log": str(self.log), "coverage_lib": _coverage_lib(scratch),
                                       "touched": touched or {}}))
         self.ran: list[Path] | None = None
         self.failed: list[str] = []
@@ -1090,12 +1267,15 @@ class WarmSession:
         if cold is not None:
             def baseline() -> None:
                 t = time.perf_counter()
-                self.cold_baseline = cold.run(600.0)
+                self.cold_baseline = cold.run(600.0, stall=stall)
                 self.cold_secs = time.perf_counter() - t
 
             self._cold_thread = threading.Thread(target=baseline, daemon=True)
             self._cold_thread.start()
         self.serial = ""  # why the tests must run one at a time, when they must
+        self.left_out: dict[str, str] = {}  # tests that fail, hang or crash with nothing changed -> why
+        self.cold_only: set[str] = set()  # those of them that pass cold
+        self.took = 0.0  # the seconds of the baseline that passed
         self.ids = itertools.count(1)
         self.worker = _Worker([*interp, str(HERE / "warm_pytest.py"), str(config)], cwd, start_timeout=600,
                               env=pytest_temp(env, scratch))
@@ -1130,29 +1310,59 @@ class WarmSession:
         # running fails both, and the mutant then runs cold). Cold runs and the run's end stop such a helper.
         return [got[j["id"]] for j in jobs]
 
-    def run(self, timeout: float) -> tuple[str, str, int]:
+    def _fork(self, timeout: float, stall: float | None) -> dict:
+        """
+        The warm baseline, from forked children with nothing changed, as the mutants run. The tests that fail, hang or
+        crash there by themselves go to ``left_out``, and it runs again without them until it passes.
+        """
+        bad = lambda a: bool(a.get("failed") or a.get("timeout") or "error" in a)  # noqa: E731
+        for turn in range(ROUNDS):
+            job = {"timeout": timeout, "leave": list(self.left_out), "stall": stall}
+            probes = [{"op": "mutant", "src": None, "tests": None, "stop": True, **job} for _ in range(self.jobs - 1)]
+            t = time.perf_counter()
+            answer, *others = self._ask_all([{"op": "baseline", **job}, *probes], timeout + 60)
+            self.took = time.perf_counter() - t
+            clash = next((a for a in [*others, answer] if bad(a)), None)
+            if clash is None or "error" in answer and "crash" not in answer:
+                return answer
+            if others or turn == 0:
+                # Another child, or the cold baseline beside it, may be the cause: once more with nothing beside it.
+                if self._cold_thread is not None:
+                    self._cold_thread.join()
+                if stall and self.cold_secs and self.cold_baseline and self.cold_baseline[0] == "survived":
+                    job["stall"] = min(stall, max(20.0, 5 * self.cold_secs))  # every test together took cold_secs
+                t = time.perf_counter()
+                answer = self._ask_all([{"op": "baseline", **job}], timeout + 60)[0]
+                self.took = time.perf_counter() - t
+                if not bad(answer):
+                    if others:
+                        what = clash.get("why") or ("a timeout" if clash.get("timeout") else clash.get("error", ""))
+                        self.serial = f"the tests fail when {self.jobs} copies run at once ({_short(what, 160)})"
+                        self._ask_all([{"op": "jobs", "n": 1}], 60)
+                        self.jobs = 1
+                    return answer
+            new = {t: f"fails ({_short(why.split(' - ', 1)[-1].split(chr(10))[0], 120)})" for t, why in (answer.get("whys") or {}).items()}
+            if answer.get("stalled"):
+                new = {answer["test"]: f"runs past {job['stall']:.0f} s"}
+            elif (answer.get("crash") or {}).get("test"):
+                new = {answer["crash"]["test"]: f"crashes ({signal_of(answer['crash']['exit']) or 'the process ended'})"}
+            if not new.keys() - self.left_out.keys():
+                return answer
+            self.left_out.update(new)
+            if sum(w.startswith("runs past") for w in self.left_out.values()) > 3:
+                raise WarmError(f"{len(self.left_out)} tests hang or fail when forked, such as {next(iter(new))}")
+        return answer
+
+    def run(self, timeout: float, stall: float | None = None) -> tuple[str, str, int]:
         """
         The baseline: every test, with per-test coverage of the target file; then the cold baseline must agree. Beside
         it, ``jobs - 1`` children run every test unmutated at the same time: when one fails and the baseline passes,
         the tests collide when they run side by side (a fixed port, a file, a database), so the session runs one
-        child at a time and the cold runs go one at a time too (``serial``).
+        child at a time and the cold runs go one at a time too (``serial``). ``left_out`` names the tests that fail,
+        hang or crash with nothing changed. One that passes cold stays in the cold runs (``cold_only``).
         """
         self.ran, self.failed = None, []
-        probes = [{"op": "mutant", "src": None, "tests": None, "stop": True, "timeout": timeout}
-                  for _ in range(self.jobs - 1)]
-        answer, *others = self._ask_all([{"op": "baseline", "timeout": timeout}, *probes], timeout + 60)
-        bad = lambda a: a.get("failed") or a.get("timeout") or "error" in a  # noqa: E731
-        clash = next((a for a in others if bad(a)), None)
-        if others and bad(answer) and "error" not in answer:
-            clash = answer  # the baseline may have lost the clash: run it once more alone
-            if self._cold_thread is not None:
-                self._cold_thread.join()
-            answer = self._ask_all([{"op": "baseline", "timeout": timeout}], timeout + 60)[0]
-        if clash is not None and not bad(answer):
-            what = clash.get("why") or ("a timeout" if clash.get("timeout") else clash.get("error", ""))
-            self.serial = f"the tests fail when {self.jobs} copies run at once ({_short(what, 160)})"
-            self._ask_all([{"op": "jobs", "n": 1}], 60)
-            self.jobs = 1
+        answer = self._fork(timeout, stall)
         if self._cold_thread is not None:
             self._cold_thread.join()
         if answer.get("timeout"):
@@ -1160,34 +1370,43 @@ class WarmSession:
         if "error" in answer:
             raise WarmError(answer["error"])
         passed = answer.get("passed", 0)
+        if self.cold_baseline is not None and self.cold_baseline[0] != "survived":
+            # It ran beside the warm start: run it once more alone, and leave out what still fails.
+            self.cold_baseline = self.cold.steady(timeout, stall or timeout)
+            self.cold_secs = self.cold.took
+            # A test that fails only cold cannot judge a warm survivor: it leaves the warm runs too.
+            for test, why in self.cold.left_out.items():
+                if test not in self.left_out:
+                    self.left_out[test] = why
+                    passed -= answer.get("ok_by_test", {}).get(test, 0)
+        if self.cold is not None:
+            self.cold_only = self.left_out.keys() - self.cold.left_out.keys()
         if answer.get("failed"):
             self.failed = answer["failed"]
             return "killed", _short(answer.get("why") or answer["failed"][0], 200), passed
         if not answer.get("ran"):
             return "not-a-kill", "no test ran", 0
         self.ran = [Path(f) for f in answer.get("files", [])]
-        self.secs = answer.get("secs_by_test", {})
+        self.secs = {t: s for t, s in answer.get("secs_by_test", {}).items() if t not in self.left_out}
+        if len(self.cold_only) > len(self.secs):
+            return "not-a-kill", (f"{len(self.cold_only)} tests fail or hang when forked and pass cold, such as "
+                                  f"{min(self.cold_only)}"), passed
         self.all = list(self.secs)  # every test, in the order the baseline ran them: collection order
         cov = answer.get("coverage") or {}
         if "files" in cov or "lines" in cov:
             tests = cov["tests"]
             self.order = {t: i for i, t in enumerate(tests)}
             files = cov.get("files") or {os.path.realpath(self.targets[0]): cov["lines"]}
-            self.covmaps = {f: {int(line): {tests[i] for i in idx} for line, idx in lines.items()}
+            self.covmaps = {f: {int(line): {tests[i] for i in idx} - self.left_out.keys() for line, idx in lines.items()}
                             for f, lines in files.items()}
             self.coverage_why = ""
         else:
             self.coverage_why = cov.get("none", "no coverage map")
-        if self.cold_baseline is not None and self.cold_baseline[0] != "survived":
-            # It ran beside the warm start: run it once more alone before calling the two different.
-            t = time.perf_counter()
-            self.cold_baseline = self.cold.run(600.0)
-            self.cold_secs = time.perf_counter() - t
         if self.cold_baseline is not None:
             outcome, why, cold_passed = self.cold_baseline
             if outcome != "survived":
                 return "not-a-kill", f"the cold baseline beside it did not pass ({outcome}: {_short(why)})", passed
-            if cold_passed and cold_passed != passed:
+            if cold_passed and cold_passed != passed + len(self.cold_only):
                 return "not-a-kill", f"the warm baseline passed {passed} tests and the cold one {cold_passed}", passed
         return "survived", f"{passed} passed", passed
 
@@ -1212,21 +1431,25 @@ class WarmSession:
             return None
         return sorted(hit, key=lambda t: self.order.get(t, 0))
 
-    def mutants(self, jobs: list[tuple], timeout: float) -> list[dict]:
+    def mutants(self, jobs: list[tuple], timeout: float, stop: bool = True) -> list[dict]:
         """
         One answer per (mutated source, tests) or (mutated source, tests, file): failed/why/passed/ran/tests_run and the
         first failure's evidence, or refused, timeout or error. ``file`` is the target the source replaces (the first when left out).
+        Each child stops at its first failing test unless ``stop`` is false.
         """
-        return self._ask_all([{"op": "mutant", "src": j[0], "tests": j[1], "stop": True, "timeout": timeout,
+        return self._ask_all([{"op": "mutant", "src": j[0], "tests": self._listed(j[1]), "stop": stop, "timeout": timeout, "floor": floor,
                                **({"file": str(j[2])} if len(j) > 2 and j[2] is not None else {})}
                               for j in jobs], timeout + 60)
+
+    def _listed(self, tests: list[str] | None) -> list[str] | None:
+        return self.all if tests is None and self.left_out else tests
 
     def all_tests(self) -> list[str]:
         return self.all
 
     def checks(self, tests: list[list[str]], timeout: float) -> list[dict]:
         """The same tests, unmutated and in the same order: a kill whose failing test fails here too is not the mutant's."""
-        return self._ask_all([{"op": "mutant", "src": None, "tests": t, "stop": True, "timeout": timeout} for t in tests],
+        return self._ask_all([{"op": "mutant", "src": None, "tests": self._listed(t), "stop": True, "timeout": timeout} for t in tests],
                              timeout + 60)
 
     def restored(self) -> None:

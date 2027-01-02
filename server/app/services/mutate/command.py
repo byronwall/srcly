@@ -43,6 +43,7 @@ from app.services.mutate import mutants as gen
 from app.services.mutate import runners
 
 LINKED = {"node_modules", ".venv", "venv"}
+STALL = 120.0  # seconds one test may run with nothing changed, without --timeout
 BASELINE_LIMIT = 600.0  # seconds for the unmutated run
 MIN_LIMIT = 5.0
 NA_EXIT = 3
@@ -1311,9 +1312,12 @@ def _run_many(result: dict, ats: list[str], changed: bool, base: str | None, max
 
 
 # Why the functions of a whole-diff run have no result. None of these says that the tests do not run the function.
+OUTCOMES = ("killed", "survived", "timeout", "crashed", "not-a-kill", "not-run")
 NA_TEXT = {
     "control-survived": "{n}: the tests pass with a throw at its first line, so none fails when it throws; pass --tests with one that does",
     "control-timeout": "{n}: the control timed out, so srcly cannot tell whether the tests reach it",
+    "control-crashed": "{n}: the control crashed the test process, so srcly cannot tell whether the tests reach it",
+    "control-not-run": "{n}: the run stopped before its control, so nothing was tested",
     "control-not-a-kill": "{n}: the control run did not count, so srcly cannot tell whether the tests reach it",
     "no-mutation-sites": "{n}: no code to mutate, so nothing was tested",
     "change-not-mutable": "{n}: no operator can change the lines the change touches, so nothing was tested",
@@ -1329,7 +1333,7 @@ def _finish_many(result: dict, targets: list[_Target], na: str | None = None) ->
                 t.result[k] = result[k]
         if na and "na" not in t.result:
             _finish(t.result, "json", na=na)
-        t.result.setdefault("counts", {o: 0 for o in ("killed", "survived", "timeout", "not-a-kill")})
+        t.result.setdefault("counts", {o: 0 for o in OUTCOMES})
     result.pop("rows", None)
     result.pop("control", None)
     reasons = collections.Counter(t.result["na_reason"] for t in targets if "na_reason" in t.result)
@@ -1338,7 +1342,7 @@ def _finish_many(result: dict, targets: list[_Target], na: str | None = None) ->
     if na:
         parts = [text.format(n=_n(reasons[key], "function")) for key, text in NA_TEXT.items() if reasons[key]]
         result["na"] = f"{na} ({'; '.join(parts)})" if parts else na
-    result["counts"] = {o: sum(t.result["counts"][o] for t in targets) for o in ("killed", "survived", "timeout", "not-a-kill")}
+    result["counts"] = {o: sum(t.result["counts"][o] for t in targets) for o in OUTCOMES}
     for k in ("leads", "weak_kills"):
         if any(k in t.result for t in targets):
             result[k] = sum(t.result.get(k, 0) for t in targets)
@@ -1524,6 +1528,161 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
         else:
             r.pop("evidence", None)
 
+    alone_clean: dict[str, bool] = {}  # test -> whether it passes alone, cold, with nothing changed
+
+    def stand_cold(r: dict, c, cap: float, write, data: bytes, orig: bytes) -> None:
+        """
+        A cold kill counts on a test that also fails alone with the mutant: one that fails only after others ran in the
+        same process can be their doing. The failing tests are tried in order, ``ALONE`` of them; when none fails
+        alone, the run is not a kill. A test that fails alone without the mutant too needs the tests before it: it
+        cannot be judged alone, and the baseline passed it in this order, so the kill stands.
+        """
+        if r["outcome"] == "not-run":
+            r.pop("passed_over", None)
+        if r["outcome"] != "killed" or not r.get("failed") or not c.runs_alone:
+            return
+        if c.kind == "pytest" and len(r["failed"]) == 1 and c.passed == 0:
+            r["alone"] = "fails"  # no other test ran
+            return
+        over = []
+        for test in r["failed"][:ALONE]:
+            write(data)
+            try:
+                outcome, why, _ = c.run(cap, only=test)
+            finally:
+                write(orig)
+            if outcome == "not-run":
+                r.update(outcome=outcome, why=why, failed=[])
+                r.pop("evidence", None)
+                return
+            if outcome == "killed" and test in c.failed:
+                evidence = c.evidence
+                if test not in alone_clean:
+                    c.focus = None
+                    alone_clean[test] = c.run(cap, only=test)[0] == "survived"
+                r["alone"] = "fails" if alone_clean[test] else "needs others"
+                if over:
+                    r.update(why=why, passed_over=over, failed=[t for t in r["failed"] if t not in over])
+                    if "evidence" in r:
+                        r["evidence"] = [*evidence, *(e for e in r["evidence"] if e["test"] not in (test, *over))]
+                return
+            over.append(test)
+        not_alone(r, over)
+
+    def not_alone(r: dict, over: list[str]) -> None:
+        said = (f"{over[0]} failed with the mutant" if len(over) == 1 else
+                f"{len(over)} tests failed with the mutant, {over[0]} first")
+        r.update(outcome="not-a-kill", failed=[], passed_over=over,
+                 why=f"{said}, but only after other tests ran: alone with the mutant {'it does' if len(over) == 1 else 'they do'} not fail")
+        r.pop("evidence", None)
+
+    def stand_warm(kills: list[tuple], texts: dict, limit: float, later: list) -> None:
+        """
+        A warm kill counts on a test that fails alone with the mutant and passes alone without it, each in a fresh
+        child. A test that passes alone with the mutant is passed over: one child runs the covering tests after it to
+        the end, and the first failing one that holds up alone carries the kill. A test that fails alone without the
+        mutant too leans on the tests before it: the kill stands when those tests and it pass unmutated, in the same
+        order. Anything else runs cold. The unmutated runs come after the mutants', so a helper that a mutant left
+        running fails them too.
+        """
+        state = []
+        for r, data, prefix, t in kills:
+            text, ran, file = texts[id(r)]
+            state.append({"r": r, "data": data, "t": t, "text": text, "ran": ran, "file": file, "prefix": prefix,
+                          "pick": r["failed"][0], "answer": None, "over": []})
+
+        def alone(pairs: list[tuple[dict, str]]) -> list[dict]:
+            return runner.mutants([(st["text"], [test], st["file"]) for st, test in pairs], limit) if pairs else []
+
+        first = [(st, st["pick"]) for st in state if len(st["prefix"]) > 1]  # else its run was already alone
+        for (st, test), a in zip(first, alone(first)):
+            if a.get("failed") != [test]:
+                st["pick"], st["over"] = None, [test]
+        search = [(st, rest) for st in state if st["pick"] is None and (rest := st["ran"][len(st["prefix"]) :])]
+        found = runner.mutants([(st["text"], rest, st["file"]) for st, rest in search], limit, stop=False) if search else []
+        tries = [(st, test) for (st, _), a in zip(search, found) for test in (a.get("failed") or [])[:ALONE]]
+        for (st, test), a in zip(tries, alone(tries)):
+            if st["pick"] is None:
+                if a.get("failed") == [test]:
+                    st["pick"], st["answer"] = test, a
+                else:
+                    st["over"].append(test)
+
+        def passes(lists: list[list[str]]) -> list[bool]:
+            return [not (a.get("failed") or a.get("timeout") or "error" in a or "refused" in a)
+                    for a in runner.checks(lists, limit)] if lists else []
+
+        picks = list(dict.fromkeys(st["pick"] for st in state if st["pick"] is not None))
+        clean = dict(zip(picks, passes([[p] for p in picks])))
+        lean = [st for st in state if st["pick"] is not None and not clean[st["pick"]] and not st["over"]
+                and len(st["prefix"]) > 1]
+        backed = {id(st) for st, ok in zip(lean, passes([st["prefix"] for st in lean])) if ok}
+        moved: list[str] = []
+        for st in state:
+            r, a = st["r"], st["answer"]
+            if st["over"]:
+                r["passed_over"] = st["over"]
+            if st["pick"] is not None and (clean[st["pick"]] or id(st) in backed):
+                r["alone"] = "fails" if clean[st["pick"]] else "needs others"
+                if a is not None:
+                    moved += st["over"][:1]
+                    r.update(failed=[st["pick"]], why=runners._short(a.get("why") or st["pick"], 200))
+                    if "evidence" in a:
+                        r["evidence"] = a["evidence"]
+                continue
+            r.pop("evidence", None)
+            r.update(outcome="", runner=None, failed=[], warm="killed",
+                     went_cold="no test that fails with the mutant fails alone with it" if st["pick"] is None else
+                     "its failing test fails without the mutant too (it leans on other tests, or on running alone)")
+            later.append((r, st["data"], st["t"]))
+        if moved:
+            notes.append(f"{_n(len(moved), 'kill')} counted on a later failing test: the first ones pass alone with the "
+                         f"mutant, so they fail only after other tests ran ({_some(sorted(set(moved)))})")
+
+    def disk_full(r: dict) -> bool:
+        """Whether the disk is too full to run ``r``'s mutant: it is then not run, and no later mutant is either."""
+        if "stopped" not in result and runners.low_disk():
+            result["stopped"] = {"reason": "disk", "why": runners.disk_why(), "floor_mb": round(runners.floor / 1e6)}
+            notes.append(f"stopped early: {runners.disk_why()}. The mutants that did not run are listed as not run; "
+                         "SRCLY_MUTATE_MIN_FREE_MB sets the floor")
+        if "stopped" not in result:
+            return False
+        r.update(outcome="not-run", why=result["stopped"]["why"], failed=[], secs=r.get("secs", 0.0))
+        r.pop("passed_over", None)
+        return True
+
+    clean_crashes: list[bool] = []  # the tests also crashed with nothing changed: later crashes need no check
+
+    def cause_of(r: dict, c, cap: float, write, data: bytes, orig: bytes) -> dict:
+        """
+        A cold run that crashed, and its cause: ``mutant`` (it crashes each time with the mutant, and the same tests
+        pass without it), ``unmutated`` (the tests crash without the mutant too), ``unsteady`` (a second run with the
+        mutant finished) or ``unclear`` (without the mutant they fail some other way). A mutant that crashed its warm
+        child too has crashed twice already.
+        """
+        crash = dict(c.crash, cause="unmutated")
+        if clean_crashes:
+            return crash
+        c.focus = None
+        if r.get("warm") != "crashed":
+            write(data)
+            try:
+                outcome, why, _ = c.run(cap)
+            finally:
+                write(orig)
+            if outcome == "not-run":
+                return crash | {"cause": "unchecked"}
+            if outcome != "crashed":
+                crash["again"] = f"{outcome}: {why}"
+        outcome, _, _ = c.run(cap)
+        if outcome == "not-run":
+            crash["cause"] = "unchecked"
+        elif outcome == "crashed":
+            clean_crashes.append(True)
+        else:
+            crash["cause"] = "unsteady" if "again" in crash else "mutant" if outcome == "survived" else "unclear"
+        return crash
+
     def use(new):
         nonlocal runner
         runner = new
@@ -1557,6 +1716,8 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
         if m.kind != "control" and (broken := gen.still_parses(t.path, orig, data)):
             # A mutant that does not load can only fail every test: it says nothing about them.
             return r | {"outcome": "not-a-kill", "why": broken, "failed": []}
+        if disk_full(r):
+            return r
         warm_vt = isinstance(runner, runners.WarmVitest)
         if warm_vt and (why := vt_cold.get((id(t), r["function"]))):
             r.update(outcome="", why="", secs=0.0, failed=[], went_cold=why)
@@ -1599,6 +1760,9 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
             return r
         if isinstance(runner, runners.Cold):
             cold_evidence(r, runner)
+            if outcome == "crashed":
+                r["crash"] = cause_of(r, runner, limit, lambda d: clock.write(target, d), data, orig)
+            stand_cold(r, runner, limit, lambda d: clock.write(target, d), data, orig)
             runner.focus = None
         if warm_vt and isinstance(runner, runners.WarmVitest):
             r["runner"] = "warm"
@@ -1647,8 +1811,8 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
         if vt_later:
             result["confirm_s"] = round(result.get("confirm_s", 0.0) + time.perf_counter() - tt, 2)
         for r, _, t in vt_later:
-            if r.get("warm") == "survived" and r["outcome"] != "survived":
-                notes.append(f"{where(t, r)} {r['kind']}: warm survived, cold {r['outcome']} "
+            if r.get("warm") in ("survived", "crashed") and r["outcome"] != r["warm"]:
+                notes.append(f"{where(t, r)} {r['kind']}: warm {r['warm']}, cold {r['outcome']} "
                              f"({_one_line(r['why'], 80)}); the cold verdict stands")
         refused = collections.Counter(r["went_cold"] for r, _, _ in vt_later if r.get("went_cold"))
         for why, n in refused.items():
@@ -1679,6 +1843,8 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
                 slots.append(_Slot(other, other / run_dir.relative_to(top),
                                    runners.pytest_temp(runners.copy_env(top, other) | {"SRCLY_ROOT": str(other)}, scratch),
                                    runners.copy_cmd(top, other, given_cmd), scratch / f"cold-{n}"))
+                if "SRCLY_LEAVE_OUT" in env:
+                    slots[-1].env["SRCLY_LEAVE_OUT"] = env["SRCLY_LEAVE_OUT"]
             slots[-1].scratch.mkdir(exist_ok=True)
         return slots[i]
 
@@ -1733,6 +1899,8 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
                     if not work or errors or stop:
                         return
                     r, data, t = work.pop(0)
+                    if disk_full(r):
+                        continue
                 target, orig = s.copy / t.rel_top, t.plan.src
                 try:
                     if target.read_bytes() != orig or t.path.read_bytes() != orig:
@@ -1753,6 +1921,10 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
                     r["secs"] = round(r.get("secs", 0.0) + secs, 3)
                     r.update(outcome=outcome, why=why, failed=list(c.failed) if outcome == "killed" else [], runner="cold")
                     cold_evidence(r, c)
+                    if outcome == "crashed":
+                        r["crash"] = cause_of(r, c, cold_limit[0], lambda d: clock_.write(target, d), data, orig)
+                    stand_cold(r, c, cold_limit[0], lambda d: clock_.write(target, d), data, orig)
+                    r["cold"]["outcome"] = r["outcome"]
                 except BaseException as e:  # noqa: BLE001 - raised again on the main thread
                     with lock:
                         errors.append(e)
@@ -1869,10 +2041,15 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
                 continue
             span = t.spans.get(id(m))
             tests = runner.select(span, control=m.kind == "control", file=copy / t.rel_top)
+            if tests == [] and runner.cold_only:
+                r["went_cold"] = "no test of the warm session ran its lines, and the cold runs have more tests"
+                later.append((r, data, t))
+                continue
             if tests == []:
                 a, b = span
                 lines = f"line {a}" if a == b else f"lines {a}–{b}"
-                r.update(outcome="survived", why=f"no coverage: no test ran {lines} in the baseline", secs=0.0, failed=[],
+                r.update(outcome="survived", why=f"no coverage: no test ran {lines} in the baseline"
+                         + (f" ({_n(len(runner.left_out), 'test')} left out)" if runner.left_out else ""), secs=0.0, failed=[],
                          runner="warm", tests_run=0, coverage="none")
                 continue
             try:
@@ -1889,8 +2066,19 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
         result["mutants_s"] = round(result.get("mutants_s", 0.0) + time.perf_counter() - tt, 2)
         for (r, data, text, tests, t), a in zip(jobs_, answers):
             r["tests_run"] = a.get("tests_run")
-            if "refused" in a:
+            if "disk" in a:
+                if not disk_full(r):  # stopping it gave the space back: the run goes on
+                    r.update(outcome="not-run", failed=[], why=f"{runners.disk_why()} while it ran, with "
+                             f"{a['wrote'] / 1e6:,.0f} MB of its own temporary files")
+            elif "refused" in a:
                 r["went_cold"] = a["refused"]
+                later.append((r, data, t))
+            elif "crash" in a:
+                # A forked child can crash on its own (a library that is not safe after fork), so a cold run decides.
+                crash = runners.crash_of(a["crash"]["exit"], a["crash"]["test"], a["crash"]["output"])
+                r.update(warm="crashed", warm_crash=crash,
+                         went_cold="the warm child " + ("died from " + crash["signal"] if crash["signal"] else
+                                                        f"ended with no result (exit {crash['exit']})"))
                 later.append((r, data, t))
             elif "error" in a:
                 r["went_cold"] = f"the warm child failed: {_one_line(a['error'], 160)}"
@@ -1913,8 +2101,6 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
             else:
                 r.update(warm="survived", secs=a.get("secs", 0.0))
                 later.append((r, data, t))  # a survivor is a lead: confirm it cold
-        # A kill counts only when its failing test passes unmutated with the same tests before it, in the same order:
-        # else it leans on a test that did not run, or on running alone.
         checked = [(r, data, prefix, t) for r, data, prefix, t in kills if prefix]
         for r, data, _, t in kills:
             if not any(r is c[0] for c in checked):
@@ -1922,13 +2108,7 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
                 later.append((r, data, t))
         if checked:
             tt = time.perf_counter()
-            for (r, data, _, t), a in zip(checked, runner.checks([p for _, _, p, _ in checked], limit)):
-                if a.get("failed") or a.get("timeout") or "error" in a or "refused" in a:
-                    r.pop("evidence", None)
-                    r.update(outcome="", runner=None, failed=[], warm="killed",
-                             went_cold="its failing test fails without the mutant too (it leans on other tests, or on "
-                                       "running alone)")
-                    later.append((r, data, t))
+            stand_warm(checked, texts, limit, later)
             result["checks_s"] = round(result.get("checks_s", 0.0) + time.perf_counter() - tt, 2)
         tt = time.perf_counter()
         probed = evidence_rounds([(r, *texts[id(r)]) for r, _, _, _ in kills
@@ -1947,8 +2127,8 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
         if later:
             result["confirm_s"] = round(result.get("confirm_s", 0.0) + time.perf_counter() - tt, 2)
         for r, _, t in later:
-            if r.get("warm") == "survived" and r["outcome"] != "survived":
-                notes.append(f"{where(t, r)} {r['kind']}: warm survived, cold {r['outcome']} "
+            if r.get("warm") in ("survived", "crashed") and r["outcome"] != r["warm"]:
+                notes.append(f"{where(t, r)} {r['kind']}: warm {r['warm']}, cold {r['outcome']} "
                              f"({_one_line(r['why'], 80)}); the cold verdict stands")
         refused = collections.Counter(r["went_cold"] for r, _, _ in later if r.get("went_cold"))
         for why, n in refused.items():
@@ -1968,7 +2148,7 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
                     return None
                 if any(not span[0] <= e["line"] <= span[1] for e in r.get("edits") or []):
                     return None  # an edit outside the function: its tests are not this function's
-                return set(runner.select(span, file=copy / t.rel_top) or [])
+                return set(runner.select(span, file=copy / t.rel_top) or []) | runner.cold_only
             result["stop"] = "first failure; evidence children for weak or unclaimed kills"
             if merge_base:
                 result["touched_tests"] = sorted(runner.touched)
@@ -1981,6 +2161,20 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
             if t.result is not result:
                 _finish(t.result, fmt, na=na)
         return _finish(result, fmt, na=na)
+
+    stall = timeout if timeout is not None else STALL
+
+    def baseline() -> tuple[str, str, int, float]:
+        """
+        The tests with nothing changed. A pytest test that fails or hangs there would seem to catch every mutant, so
+        the runner leaves it out by name; the seconds are then those of the run that passed without it.
+        """
+        if isinstance(runner, runners.WarmVitest) or runner.kind != "pytest":
+            return timed(BASELINE_LIMIT)
+        t = time.perf_counter()
+        first = runner.run if isinstance(runner, runners.WarmSession) else runner.steady
+        got = first(BASELINE_LIMIT, stall)
+        return *got, runner.took if runner.left_out else time.perf_counter() - t
 
     tried: list[dict] = []
     control = None
@@ -1996,6 +2190,8 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
                     touched[t] = sorted(lines)
         if cand.callers:
             result["callers"] = cand.callers
+        env.pop("SRCLY_LEAVE_OUT", None)
+        result.pop("left_out", None)
         t0 = time.perf_counter()
         use(None)
         if not cold and kind in ("vitest", "pytest"):
@@ -2012,7 +2208,8 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
                     (scratch / "cold-baseline").mkdir(exist_ok=True)
                     use(runners.WarmSession(ccwd, cmd, run_tests, py, scratch, env, jobs,
                                             runners.Cold(ccwd, cmd, run_tests, scratch / "cold-baseline", env),
-                                            touched={os.path.realpath(copy / t): v for t, v in touched.items()}))
+                                            touched={os.path.realpath(copy / t): v for t, v in touched.items()},
+                                            stall=stall))
             except (runners.WarmError, OSError) as e:
                 notes.append(f"warm {kind} did not start ({' '.join(str(e).split())}); ran cold")
         if runner is None:
@@ -2021,13 +2218,20 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
 
         # Baseline: the unmutated tests must pass. A warm runner that fails it gets one cold try.
         try:
-            outcome, why, passed, secs = timed(BASELINE_LIMIT)
+            outcome, why, passed, secs = baseline()
         except runners.WarmError as e:
             outcome, why, passed, secs = "not-a-kill", " ".join(str(e).split()), 0, 0.0
         if outcome != "survived" and runner.name != "cold":
             notes.append(f"{runner.name} failed the baseline ({' '.join(why.split())}); ran cold")
             use(runners.Cold(ccwd, cmd, run_tests, scratch, env))
-            outcome, why, passed, secs = timed(BASELINE_LIMIT)
+            outcome, why, passed, secs = baseline()
+        if left := getattr(runner, "left_out", None):
+            only_cold = getattr(runner, "cold_only", set())
+            result["left_out"] = [{"test": t, "why": w, "runs": "cold only" if t in only_cold else "none"} for t, w in left.items()]
+            for tests, what in ((sorted(left.keys() - only_cold), "left out {n}, no use as a judge of mutants: with nothing changed"),
+                                (sorted(only_cold), "only the cold runs have {n}: in a forked child with nothing changed")):
+                if tests:
+                    notes.append(f"{what.format(n=_n(len(tests), 'test'))}, {_some([f'{t} {left[t]}' for t in tests], FULL)}")
         result.update(runner=runner.name, baseline_s=round(secs, 2), baseline=why)
         guard.check()  # the baseline ran every runner's start: stop before the mutants if it installed
         if outcome == "survived" and runner.ran is not None:
@@ -2038,6 +2242,11 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
             tail = getattr(runner, "last_output", "")
             detail = f"\n{tail.strip()[-1500:]}" if tail and fmt == "md" else ""
             result["tried"] = tried
+            if outcome == "not-run":
+                return na_all(f"{why} while the tests ran with nothing changed, so no mutant ran")
+            if left and outcome == "not-a-kill":
+                return na_all(f"no test is left to judge a mutant: with nothing changed, "
+                              f"{_some([f'{t} {w}' for t, w in left.items()])}{detail}")
             return na_all(f"the tests fail before any mutant ({outcome}: {_one_line(why, 160)}); fix them or narrow "
                           f"--tests{detail}")
         life.to("mutate")
@@ -2122,7 +2331,8 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
     return _finish(result, fmt)
 
 
-OUTCOME_TEXT = {"timeout": "timed out", "not-a-kill": "gave no result"}
+ALONE = 5  # failing tests srcly tries alone before it says none of them carries the kill
+OUTCOME_TEXT = {"timeout": "timed out", "crashed": "crashed", "not-run": "did not run", "not-a-kill": "gave no result"}
 
 
 def _reach(outcome: str) -> str:
@@ -2279,7 +2489,7 @@ def _finish(result: dict, fmt: str, na: str | None = None) -> int:
     if na:
         result["na"] = na
     rows = [r for r in result.get("rows", []) if r["kind"] != "control"]
-    result["counts"] = {o: sum(1 for r in rows if r["outcome"] == o) for o in ("killed", "survived", "timeout", "not-a-kill")}
+    result["counts"] = {o: sum(1 for r in rows if r["outcome"] == o) for o in OUTCOMES}
     if rows and not na:
         result["leads"] = sum(1 for r in rows if r["outcome"] == "survived" and r.get("lead", True))
         result["weak_kills"] = sum(1 for r in rows if r.get("strength") == "weak")
@@ -2445,6 +2655,15 @@ def _format(res: dict) -> str:
 FULL = 15  # statements whose survivors the report prints in full; each other statement gets one line
 
 
+CRASH_TEXT = {
+    "mutant": "each time with the mutant and never without it, so look at what it breaks",
+    "unmutated": "and the tests crash without the mutant too, so it says nothing about the mutant",
+    "unsteady": "once, and a second run with the mutant finished, so it says nothing certain about the mutant",
+    "unchecked": "and srcly could not run it again to find the cause (the disk is almost full)",
+    "unclear": "and the tests fail some other way without the mutant, so it says nothing certain about the mutant",
+}
+
+
 def _outcomes(fns: list[dict], res: dict) -> list[str]:
     """
     What the mutants of a run did, for the reader who has to act on it: the counts, then each statement with a survivor,
@@ -2453,7 +2672,8 @@ def _outcomes(fns: list[dict], res: dict) -> list[str]:
     """
     c = res["counts"]
     out = [f"{_n(sum(c.values()), 'mutant')}: {c['killed']} killed, {c['survived']} survived, {c['timeout']} timed out, "
-           f"{c['not-a-kill']} not a kill."]
+           + (f"{c['crashed']} crashed, " if c.get("crashed") else "") + f"{c['not-a-kill']} not a kill"
+           + (f", {c['not-run']} not run." if c.get("not-run") else ".")]
     rows = [(f, r) for f in fns for r in f.get("rows", []) if r["kind"] != "control"]
     asked = [(f, r) for f, r in rows if r["outcome"] == "killed" and (r["source"] != "srcly" or res.get("replay"))]
     if asked:
@@ -2492,11 +2712,23 @@ def _outcomes(fns: list[dict], res: dict) -> list[str]:
             if r.get("tags"):
                 marks.append(f"low signal: {', '.join(r['tags'])}")
             out.append(f"  {_edit(r)}" + (f" ({'; '.join(marks)})" if marks else ""))
+    crashes: dict[tuple, list[tuple]] = {}
+    for f, r in rows:
+        if r["outcome"] == "crashed":
+            crash = r.get("crash") or {"cause": "unclear", "signal": None, "exit": None, "output": []}
+            crashes.setdefault((crash["cause"], crash["signal"] or f"exit {crash['exit']}"), []).append((f, r, crash))
+    for (cause, how), hits in crashes.items():
+        out += ["", f"{len(hits)} crashed ({how}), {CRASH_TEXT[cause]}: "
+                    f"{_some([f'{f["file"]}:{r["line"]} [{r["id"]}]' for f, r, _ in hits], FULL)}"]
+        _, r, crash = hits[0]
+        out.append(f"  {'the first' if len(hits) > 1 else 'it'} died in {crash.get('test') or 'no test srcly can name'}; its last output:")
+        out += [f"  | {_one_line(line, 160)}" for line in crash["output"]] or ["  | (none)"]
     weak = [(f, r) for f, r in rows if r.get("strength") == "weak" and (f, r) not in asked]
     for title, hits, why in (
         ("weak kill", weak, _weak),
         ("timed out", [(f, r) for f, r in rows if r["outcome"] == "timeout"], lambda r: ""),
         ("not a kill", [(f, r) for f, r in rows if r["outcome"] == "not-a-kill"], lambda r: _one_line(r["why"], 100)),
+        ("not run", [(f, r) for f, r in rows if r["outcome"] == "not-run"], lambda r: _one_line(r["why"], 140)),
     ):
         by: dict[str, list[str]] = {}
         for f, r in hits:

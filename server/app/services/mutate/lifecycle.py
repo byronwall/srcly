@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import os
+import secrets
 import shutil
 import signal
 import subprocess
@@ -90,12 +91,13 @@ class Lifecycle:
 
             runners.on_group = track
             self.own("reaper", done)  # closed last: the folder and the tests go first
-        runners.scratch = path
+        runners.scratch, runners.temp, runners.floor = path, temp_root(path), disk_floor(path)
 
         def remove() -> None:
-            runners.scratch = None
+            runners.scratch = runners.temp = None
+            runners.floor = 0
             reaper_file.kill_strays(str(path), os.getpid())  # before the folder goes: it is how they are known
-            shutil.rmtree(path, ignore_errors=True)
+            reaper_file.remove(str(path))
 
         self.own("scratch", remove)
         return path
@@ -180,6 +182,40 @@ def terminate_as_exit():
         signal.signal(signal.SIGTERM, old)
 
 
+SOCKET_ROOM = 45  # the longest temp folder that leaves room for a socket's name: macOS allows 104 bytes in all
+
+
+def temp_root(scratch: Path) -> Path:
+    """
+    The folder that holds each test process's own temp folder (``TMPDIR``), in the scratch folder, so it goes with the
+    run. On macOS that path is so long that a socket in it (multiprocessing makes one) cannot be bound: the tests then
+    get a short link to it in ``/tmp``.
+    """
+    root = scratch / "t"
+    root.mkdir()
+    if len(str(root)) <= SOCKET_ROOM or not os.path.isdir("/tmp"):
+        return root
+    link = Path("/tmp", f"srcly-{secrets.token_hex(4)}")
+    (scratch / reaper_file.LINK).write_text(str(link))
+    try:
+        link.symlink_to(root)
+    except OSError:
+        return root
+    return link
+
+
+def disk_floor(scratch: Path) -> int:
+    """
+    The free bytes under which a run stops: 1 GB, or ``SRCLY_MUTATE_MIN_FREE_MB`` (0 for no floor), and never more than
+    half of what is free as the run starts, so a small disk can still run.
+    """
+    try:
+        floor = int(os.environ.get("SRCLY_MUTATE_MIN_FREE_MB", "1024")) * 1_000_000
+    except ValueError:
+        raise SystemExit("srcly mutate: SRCLY_MUTATE_MIN_FREE_MB is not a whole number of megabytes") from None
+    return min(floor, shutil.disk_usage(scratch).free // 2)
+
+
 OWNER = "owner"  # the scratch folder's file that names the srcly process that made it
 
 
@@ -213,11 +249,13 @@ def sweep() -> None:
             continue
         if not _alive(pid):
             reaper_file.kill_strays(str(folder.resolve()), pid)
-            shutil.rmtree(folder, ignore_errors=True)
+            reaper_file.remove(str(folder))
 
 
 def end_of(exc: BaseException | None, result: dict, state: str) -> dict:
     """Why the run ended, and the state it was in: ``finished``, ``na``, ``planned``, ``stopped``, ``interrupted``, ``error``."""
+    if exc is None and "stopped" in result:
+        return {"reason": "stopped", "state": state, "why": result["stopped"]["why"]}
     if exc is None:
         reason = "planned" if result.get("_list") else "na" if "na" in result else "finished"
         return {"reason": reason, "state": state}
