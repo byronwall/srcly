@@ -1,5 +1,33 @@
 # Changelog
 
+## [1.33.0](https://github.com/byronwall/srcly/compare/v1.32.0...v1.33.0) (2027-01-02)
+
+
+### Features
+
+* **findings:** find property-test targets in Python ([#1355](https://github.com/byronwall/srcly/issues/1355)) ([b8cdf7f](https://github.com/byronwall/srcly/commit/b8cdf7f3abcc8e51553381f29465c7d2158e8157))
+* **mutate:** find the untested clause, table entry, error and argument ([#1361](https://github.com/byronwall/srcly/issues/1361)) ([543e675](https://github.com/byronwall/srcly/commit/543e6756741ccc72443421fca51cb75ab490891b))
+* **mutate:** mutate a whole file, stop when you like and carry on later ([#1354](https://github.com/byronwall/srcly/issues/1354)) ([9fefdd8](https://github.com/byronwall/srcly/commit/9fefdd8fe09fc21a8b47e78a4719b1e70eeacbb0))
+* **mutate:** see the gaps now and confirm the ones that matter later ([#1357](https://github.com/byronwall/srcly/issues/1357)) ([c1281ba](https://github.com/byronwall/srcly/commit/c1281ba657c87784f6a9d608ae25e915c0594b8e))
+* **mutate:** show which survivors matter, remember decisions and compare after new tests ([#1359](https://github.com/byronwall/srcly/issues/1359)) ([240c2ab](https://github.com/byronwall/srcly/commit/240c2ab0d95bb8bc0742b6a81daa72b25c326757))
+* **mutate:** verdicts you can trust on a broken, flaky or crashing test suite ([#1353](https://github.com/byronwall/srcly/issues/1353)) ([fa04f8f](https://github.com/byronwall/srcly/commit/fa04f8f23cd62cbfff95a120f44cccb1a546f13f))
+
+
+### Bug Fixes
+
+* **findings:** say when a comment hides type errors ([#1318](https://github.com/byronwall/srcly/issues/1318)) ([38bfc04](https://github.com/byronwall/srcly/commit/38bfc0441fe03f8284ff88eb62b62481a405a95d))
+* **mutate:** check functions that also run while a module loads ([#1364](https://github.com/byronwall/srcly/issues/1364)) ([ea4f0e8](https://github.com/byronwall/srcly/commit/ea4f0e88b3147f59adbab7aeecc3a26c1b0a3027))
+* **mutate:** four small faults in --resume, Ctrl+C and the pytest command ([#1365](https://github.com/byronwall/srcly/issues/1365)) ([bafaae9](https://github.com/byronwall/srcly/commit/bafaae9b71dbd80566d1199f174f58caad7e3b15))
+* **mutate:** give no verdict that the tests did not give ([#1358](https://github.com/byronwall/srcly/issues/1358)) ([35b703f](https://github.com/byronwall/srcly/commit/35b703f05a7443e37ddae66ba736c58393468716))
+* **mutate:** keep a failure that the tests gave before they hung ([#1362](https://github.com/byronwall/srcly/issues/1362)) ([4933c53](https://github.com/byronwall/srcly/commit/4933c53d068741ee79d225a4cad4346bc58a8273))
+* **mutate:** no slow start when the tests use worker processes ([#1360](https://github.com/byronwall/srcly/issues/1360)) ([5e9519b](https://github.com/byronwall/srcly/commit/5e9519bfe6e2bf66ef408f4cce509195255e9935))
+
+
+### Performance Improvements
+
+* **mutate:** read only the imports of the language you mutate ([#1363](https://github.com/byronwall/srcly/issues/1363)) ([2e91a7d](https://github.com/byronwall/srcly/commit/2e91a7d779196744b7915f5ad658183dac825f42))
+* **mutate:** the same verdicts with less waiting around each test run ([#1356](https://github.com/byronwall/srcly/issues/1356)) ([9644f19](https://github.com/byronwall/srcly/commit/9644f19c28f0df82b4bda9890bfcfe9ed62528a0))
+
 ## [1.32.0](https://github.com/byronwall/srcly/compare/v1.31.0...v1.32.0) (2026-12-30)
 
 
