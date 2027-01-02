@@ -253,9 +253,9 @@ def sweep() -> None:
 
 
 def end_of(exc: BaseException | None, result: dict, state: str) -> dict:
-    """Why the run ended, and the state it was in: ``finished``, ``na``, ``planned``, ``stopped``, ``interrupted``, ``error``."""
-    if exc is None and "stopped" in result:
-        return {"reason": "stopped", "state": state, "why": result["stopped"]["why"]}
+    """Why the run ended, and the state it was in: ``finished``, ``na``, ``planned``, ``budget``, ``disk``, ``stopped``, ``interrupted``, ``error``."""
+    if exc is None and "unfinished" in result:
+        return {"reason": result["unfinished"]["reason"], "state": state, "why": result["unfinished"]["why"]}
     if exc is None:
         reason = "planned" if result.get("_list") else "na" if "na" in result else "finished"
         return {"reason": reason, "state": state}

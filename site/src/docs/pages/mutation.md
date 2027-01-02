@@ -90,6 +90,17 @@ Use `--undo` at the end of a change. Use `--changed` to look for gaps in the log
 
 `--budget <seconds>` limits the time for the wider tests that check each survivor. The default is 300, and 0 runs none.
 
+## Check a whole file
+
+```bash
+uvx srcly mutate --in app/cart.py --budget 1800 -- uv run pytest -q
+uvx srcly mutate --resume
+```
+
+`--in` mutates every function of a file or folder. Use it on a module whose tests you don't trust yet. A file can have thousands of mutants, so look at them first with `--list`, and set `--budget` to the seconds you can spare: srcly shares the time between the functions and says which mutants did not run.
+
+Ctrl+C prints the report for what finished. `--resume` goes on with the newest run: it keeps the finished results and runs the rest. If the code, the tests, a package or an environment variable changed since then, every mutant runs again and the report names the change.
+
 ## Close a survivor
 
 Each survivor has an ID in brackets. Write a test, then run that mutant again:
@@ -99,6 +110,8 @@ uvx srcly mutate --replay mcbb7069ef12 --tests tests/test_cart.py
 ```
 
 `--replay` uses the recorded folder and command. The survivor is closed when the outcome is killed.
+
+To see whether your new tests are good or only fit the list, start with `--hold-out 20`: srcly sets a fifth of the mutants aside and tells you only how many. When the listed survivors are closed, `uvx srcly mutate --held-out` runs the others.
 
 ## Write your own mutant
 

@@ -33,6 +33,7 @@ an exception's message, a docstring, a type, JSX, an f-string or a template stri
 
 from __future__ import annotations
 
+import functools
 import re
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -181,6 +182,54 @@ def _parse(path: Path, src: bytes, lang: str):
 
         grammar = ts.TYPESCRIPT_LANGUAGE if str(path).endswith("ts") else ts.TSX_LANGUAGE
     return Parser(grammar).parse(src).root_node
+
+
+@functools.lru_cache(maxsize=1)
+def _planned(path: Path, src: bytes, lang: str):
+    """The tree and the markers that ``plan`` reads, once per file: a whole-file run plans every function of it."""
+    return _parse(path, src, lang), _analyze(path, src, lang)
+
+
+def _outside(root):
+    """A Python file's branching statements outside any function, but ``if __name__ ...`` and ``if TYPE_CHECKING``."""
+    stack = [root]
+    while stack:
+        n = stack.pop()
+        if n.type in ("if_statement", "while_statement", "for_statement"):
+            test = n.child_by_field_name("condition")
+            if test is None or not re.match(r"__name__\b|(typing\.)?TYPE_CHECKING$", _text(test)):
+                yield n
+        if n.type not in FN:
+            stack.extend(n.children)
+
+
+def functions(path: Path, src: bytes) -> tuple[list[tuple[str, int]], list[tuple[str, int, str]]]:
+    """
+    Every named function of ``src`` as ``enclosing`` gives it (``Outer.name@line`` and its first byte), and the code with
+    decision points that belongs to none: ``(@line, decision points, no-name | module-level)``.
+    """
+    root, markers = _planned(path, src, language(path))
+    named, stack = [], [root]
+    while stack:
+        n = stack.pop()
+        if n.type in FN and n.type != "lambda" and _qual(n)[-1] != "<anonymous>":
+            named.append((f"{'.'.join(_qual(n))}@{n.start_point.row + 1}", n.start_byte))
+        stack.extend(n.children)
+    rest: dict[tuple[int, str], int] = {}
+    if path.suffix == ".py":
+        # The Python analyzer counts branches in functions only.
+        for n in _outside(root):
+            rest[n.start_point.row + 1, "module-level"] = 1
+    for _, node in markers:
+        owner = _owner(node)
+        if owner is None:
+            key = (node.start_point.row + 1, "module-level")
+        elif owner.type == "lambda" or _qual(owner)[-1] == "<anonymous>":
+            key = (owner.start_point.row + 1, "no-name")
+        else:
+            continue
+        rest[key] = rest.get(key, 0) + 1
+    return sorted(named, key=lambda f: f[1]), [(f"@{line}", n, why) for (line, why), n in sorted(rest.items())]
 
 
 def _text(node) -> str:
@@ -785,11 +834,10 @@ def plan(path: Path, symbol: str, shown: str | None = None, start: int | None = 
         raise SymbolError(f"--at {shown}: srcly mutate reads TypeScript, JavaScript and Python files only")
     src = path.read_bytes()
     py = lang == "python"
-    root = _parse(path, src, lang)
+    root, markers = _planned(path, src, lang)
     fn = _at_byte(root, start) if start is not None else find_function(root, symbol, shown)
     if fn is None:
         raise SymbolError(f"{shown}: no function starts at byte {start}")
-    markers = _analyze(path, src, lang)
     in_fn = [(note, n) for note, n in markers if fn.start_byte <= n.start_byte < fn.end_byte]
     own = [(note, n) for note, n in in_fn if _same(_owner(n), fn)]
     nested = {(o.start_byte, o.end_byte) for _, n in in_fn if not _same(o := _owner(n), fn) and o is not None}
@@ -1356,6 +1404,19 @@ def module_plan(path: Path, src: bytes, shown: str) -> Plan:
     """A plan with no function: for caller-written mutants outside any function, which get no control."""
     return Plan(path=shown, symbol="<module>", language=language(path) or "", lines=(1, src.count(b"\n") + 1),
                 decision_points=0, nested_functions=0, mutants=[], src=src)
+
+
+def span(src: bytes, start: int, end: int) -> dict:
+    """
+    Where bytes ``start`` to ``end`` (exclusive) of ``src`` are: the offsets, and the line and column of each end as an
+    editor counts them (from 1, in characters). Two equal operators on one line differ here and in their IDs.
+    """
+    def place(at: int) -> tuple[int, int]:
+        line_start = src.rfind(b"\n", 0, at) + 1
+        return src.count(b"\n", 0, at) + 1, len(src[line_start:at].decode("utf-8", errors="replace")) + 1
+
+    (line, col), (end_line, end_col) = place(start), place(end)
+    return {"start": start, "end": end, "line": line, "col": col, "end_line": end_line, "end_col": end_col}
 
 
 def still_parses(path: Path, before: bytes, after: bytes) -> str | None:

@@ -276,11 +276,16 @@ def _record_file(mid: str, top: str) -> Path:
     return cache_dir() / mid / (hashlib.sha256(top.encode()).hexdigest()[:12] + ".json")
 
 
-def save(records: list[dict]) -> None:
-    """One small JSON file per mutant ID and checkout; a failure to write never fails the run."""
+def save(records: list[dict], replace: bool = True) -> None:
+    """
+    One small JSON file per mutant ID and checkout; a failure to write never fails the run. ``replace=False`` (a
+    listing) keeps a record that is there: it holds the command and tests a run used.
+    """
     try:
         for r in records:
             f = _record_file(r["id"], r["top"])
+            if not replace and f.exists():
+                continue
             f.parent.mkdir(parents=True, exist_ok=True)
             f.write_text(json.dumps(r, indent=1))
     except OSError:
@@ -298,8 +303,8 @@ def load(mid: str, cwd: Path) -> dict:
         except (OSError, ValueError):
             continue
     if not recs:
-        raise SystemExit(f"srcly mutate: --replay {mid}: no record of that mutant in {cache_dir()}; a run records each "
-                         "mutant it ran, so run srcly mutate with --at, --patch or --replace first")
+        raise SystemExit(f"srcly mutate: --replay {mid}: no record of that mutant in {cache_dir()}; a run or a --list "
+                         "records each mutant it planned, so run srcly mutate with --at, --patch or --replace first")
     here = [r for r in recs if cwd == Path(r["top"]) or cwd.is_relative_to(r["top"])]
     if len(here) == 1 or len(recs) == 1:
         return (here or recs)[0]
