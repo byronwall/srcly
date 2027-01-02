@@ -1,6 +1,6 @@
 [project]
 name = "srcly"
-version = "1.32.0"
+version = "1.33.0"
 description = "Interactive codebase treemap and metrics viewer."
 readme = "README.md"
 license = "MIT"
