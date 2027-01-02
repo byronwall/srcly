@@ -578,6 +578,12 @@ def _headless_parser() -> argparse.ArgumentParser:
         "Text default: 20, or every finding with --rule. JSON default: every finding.",
     )
     findings_parser.add_argument("--all", action="store_true", dest="every", help="Every finding, in rank order.")
+    findings_parser.add_argument(
+        "--starter", metavar="FILE:LINE", default=None,
+        help="Print a property test to start from for one untested-property-target finding (file:line or file::name): "
+        "Hypothesis for Python, fast-check for TypeScript and JavaScript. It runs the function only when srcly can account for "
+        "every call; otherwise it is commented out, with the reason. Nothing is written.",
+    )
 
     rules_parser = subparsers.add_parser(
         "rules", help="List srcly's rules and what each one finds; turn one off or on for this project (srcly.toml)."
@@ -920,6 +926,11 @@ def _dispatch(args) -> None:
 
         print(fixes.run(_resolve_target_path(args.path), set(args.rule or ()), apply=args.write,
                         verify=args.write if args.verify is None else args.verify))
+        return
+    if args.command == "findings" and args.starter:
+        from app.services.findings import property_starter
+
+        print(property_starter.run(_resolve_target_path(args.path), args.starter))
         return
     if args.command == "findings":
         from app.services.findings import listing

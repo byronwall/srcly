@@ -33,7 +33,17 @@ export const formatPrice = (cents: number) => `$${cents / 100}`;
 
 ### untested-property-target
 
-A pure function with a shape that a property test can check, with 3 or more decision points, and no test that names it. The shapes are a string parser, a pair such as encode and decode, a sort comparator, and a cleanup that gives the same answer twice. It needs Node.js 18 or newer. Only `srcly findings` runs this rule, not the app or `report`.
+A pure function with a shape that a property test can check, with 3 or more decision points, and no test that names it. The shapes are a string parser, a pair such as encode and decode, a sort comparator, a Python sort key, and a cleanup that gives the same answer twice. Only `srcly findings` runs this rule, not the app or `report`.
+
+It reads JavaScript, TypeScript and Python:
+
+- JavaScript and TypeScript use inferred and declared types, and need Node.js 18 or newer.
+- Python needs no Node.js and never imports your code. It reads shapes from annotations, so it does not look for one in a function with no annotation on its result or first parameter, and says how many those are. It counts a function as pure only when it can follow every call in it; anything it cannot follow leaves the function out.
+- Python methods are read too, including static and class methods. A method may read its object, not change it. One that only looks up an entry in its own tables is not a parser.
+- Python parsers also take `bytes` or a list of lines. A scanner from a position, `(text: str, at: int) -> int`, counts, and so does text-to-text code that walks its input character by character.
+- A Python function is named only by a Python test file, and a method by a test file that names its class and the method.
+
+With no such file to read, the count is `N/A` and the line names these languages; that does not mean there is nothing to test. When it reads only some files, the line counts the others by reason.
 
 ```ts
 // src/duration.ts
@@ -48,6 +58,35 @@ export function parseDuration(text: string): number { // finding
 // src/main.ts
 import { parseDuration } from "./duration";
 console.log(parseDuration("5s"));
+```
+
+The same shape in Python:
+
+```python
+# shop/duration.py
+def parse_duration(text: str) -> int:
+    text = text.strip()
+    if text.endswith("ms"):
+        return int(text[:-2])
+    parts = text.split(":")
+    if len(parts) == 2 and parts[0] and parts[1]:
+        return int(parts[0]) * 60000 + int(parts[1]) * 1000
+    return 0
+```
+
+To start on a finding, give its place to `--starter`. srcly prints a property test, Hypothesis for Python or fast-check for TypeScript and JavaScript, with the inputs drawn from the annotations. It writes nothing. The property comes from the function's shape, so read the checks at the top of the test before you keep it.
+
+A test that calls your function with made-up inputs can do harm if the function does more than it seems to, so srcly prints one that runs only when it can account for everything:
+
+- Every call in the function, and in the functions it calls, is on a short list: harmless builtins, methods of text, numbers, lists, dicts and sets, and listed parts of `re`, `math`, `itertools`, `collections`, `json` and a few more.
+- The drawn inputs are plain data, and no object of your project has to be built.
+- Importing the module, and the project modules it imports, runs nothing outside that list and the usual module set-up. Installed packages are imported as they are.
+- Every import can be placed. Tests can be set to import from folders srcly does not know of, so a name that some other code in the repository could answer to means no.
+
+Otherwise, and for TypeScript and JavaScript, every line is printed as a comment with the reason at the top, and the calls are left for you to write. Expect this often: a module that imports something srcly cannot account for gets no runnable test. This is a reading of the code and not a sandbox, so read the function before you run the test. It can still hang or use much memory on a large input.
+
+```bash
+uvx srcly findings . --starter shop/duration.py:1
 ```
 
 ### settled-result-ignored

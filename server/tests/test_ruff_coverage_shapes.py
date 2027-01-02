@@ -2,8 +2,8 @@
 
 Where ruff reports a rule, its coverage must say measured; where ruff stays silent, off. Shapes: ``**`` inside a
 path, ``?``, a class ``[0-9]``, a negated class ``[!ab]``, and a nested config that ruff applies to its own folder.
-A pattern srcly cannot translate (nested alternatives, a class that opens with ``]``) leaves its rules unknown
-under that config, never measured.
+A class may open with ``]``, which is how a glob names a bracket in a path (``[[]id[]]``). A pattern srcly cannot
+translate (nested alternatives) leaves its rules unknown under that config, never measured.
 """
 
 import json
@@ -22,6 +22,9 @@ select = ["F"]
 "mod?.py" = ["F401"]
 "num[0-9].py" = ["F401"]
 "[!ab]*/keep.py" = ["F841"]
+"app/[[]id[]]/page.py" = ["F401"]
+"app/[]x]1.py" = ["F841"]
+"app/[!]x]2.py" = ["F401"]
 """
 SUB = """
 [tool.ruff.lint]
@@ -31,14 +34,15 @@ select = ["F"]
 "inner/*.py" = ["F841"]
 """
 FILES = ["lib/gen_a.py", "lib/deep/gen_b.py", "lib/other.py", "mod1.py", "mod.py", "mod12.py", "num3.py", "num[.py", "numx.py",
-         "a1/keep.py", "c1/keep.py", "cx/deep/keep.py", "sub/x.py", "sub/inner/y.py"]
+         "a1/keep.py", "c1/keep.py", "cx/deep/keep.py", "sub/x.py", "sub/inner/y.py",
+         "app/[id]/page.py", "app/i/page.py", "app/x1.py", "app/]1.py", "app/y1.py", "app/x2.py", "app/y2.py"]
 UNREAD = """
 [tool.ruff.lint]
 select = ["F"]
 
 [tool.ruff.lint.per-file-ignores]
 "{a,{b,c}}/x.py" = ["F401"]
-"[]abc].py" = ["F841"]
+"{d,{b,c}}/x.py" = ["F841"]
 """
 CODE = "import os\n\n\ndef f():\n    unused = 1\n"
 
@@ -79,7 +83,7 @@ def test_ruff_coverage_matches_ruff_on_more_shapes_and_a_nested_config(tmp_path,
 def test_a_pattern_srcly_cannot_read_leaves_its_rules_unknown(tmp_path):
     root = tmp_path.resolve()
     result, _ = _repo(root, {"pyproject.toml": UNREAD}, ["a/x.py", "b/x.py", "d/x.py", "abc.py"])
-    for name in ("a/x.py", "b/x.py", "d/x.py", "abc.py"):
+    for name in ("a/x.py", "b/x.py", "d/x.py", "abc.py"):  # under one config, an unread pattern may name any file
         at = result.scope_index(str(root / name))
         assert [result.coverage(at, rule)[0] for rule in ("F401", "F841", "F811")] == ["unknown", "unknown", "measured"], name
         assert "per-file-ignores" in result.coverage(at, "F401")[1]
@@ -113,3 +117,18 @@ def test_a_python_file_ruff_cannot_parse_is_unread(tmp_path):
     (root / "newer.py").write_text("match 1:\n    case 1:\n        pass\n")  # too new for py39, but it parses
     result, _ = run(ruff.RuffTool(root, binary, ruff.project_configs(root, root)))
     assert result.unread == {str(root / "broken.py"): "parse error at line 2"}
+
+
+@pytest.mark.parametrize("pattern, takes, leaves", [
+    ("[]]", "]", "["), ("[!]]", "a", "]"), ("[[]id[]]", "[id]", "i"), ("[]-a]", "_", "b"), (r"[\]", "\\", "a"), ("[a^]", "^", "b"), ("[&&]", "&", "a"),
+])
+def test_a_class_is_read_as_globset_reads_it(pattern, takes, leaves, recwarn):
+    matcher = ruff._glob(pattern)
+    assert matcher.match(takes) and not matcher.match(leaves)
+    assert not recwarn.list  # no warning about the class reaches the terminal
+
+
+@pytest.mark.parametrize("pattern", ["[]", "[!]", "[", "a[z-a]"])
+def test_a_class_ruff_rejects_is_a_value_error(pattern):
+    with pytest.raises(ValueError):
+        ruff._translate(pattern)

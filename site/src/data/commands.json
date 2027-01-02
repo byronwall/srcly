@@ -800,6 +800,13 @@
     "positional": false,
     "required": false,
     "takes_value": false
+   },
+   {
+    "name": "--starter",
+    "help": "Print a property test to start from for one untested-property-target finding (file:line or file::name): Hypothesis for Python, fast-check for TypeScript and JavaScript. It runs the function only when srcly can account for every call; otherwise it is commented out, with the reason. Nothing is written.",
+    "positional": false,
+    "required": false,
+    "takes_value": true
    }
   ]
  },

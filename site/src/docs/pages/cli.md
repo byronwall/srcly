@@ -143,6 +143,7 @@ Lists what the lint, type and srcly checks found, bugs first. See [Work through 
 uvx srcly findings .
 uvx srcly findings . --rule duplicate-type --rule await-in-loop --all
 uvx srcly findings . --summary           # only the count of each rule
+uvx srcly findings . --starter shop/duration.py:1   # a starter test
 ```
 
 A count is `N/A` when a check that could report the rule did not run. The exit code is 0 either way, so read the count. A Ruff or ESLint rule with no finding is also `N/A`, because srcly cannot tell whether your project has that rule on.

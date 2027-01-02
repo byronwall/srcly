@@ -7,7 +7,7 @@
  {
   "rule": "untested-property-target",
   "stakes": "bug",
-  "finds": "a pure function such as a parser that no test runs"
+  "finds": "a pure JavaScript, TypeScript or Python function, such as a parser, that no test names"
  },
  {
   "rule": "settled-result-ignored",
