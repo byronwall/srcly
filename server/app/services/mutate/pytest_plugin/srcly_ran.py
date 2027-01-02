@@ -38,21 +38,43 @@ import sys
 import pytest
 
 
-# System programs that read nothing of the project, by their full path. Python's own ``platform`` module starts ``uname``.
-HARMLESS = {folder + "/" + name for folder in ("/usr/bin", "/bin") for name in ("uname", "sw_vers", "nproc", "whoami")}
+def _python():
+    """The paths of this Python: its own, each one that its links lead to (``platform`` stops before a linked folder), the real one."""
+    at, found = sys.executable, []
+    while at and at not in found:
+        found.append(at)
+        if os.path.islink(at):
+            at = os.path.normpath(os.path.join(os.path.dirname(at), os.readlink(at)))
+    return found + [os.path.realpath(at)] if at else []
 
 
-def _harmless(exe, env):
+PYTHON = _python()  # kept from the start: a test may set another ``sys.executable``
+# System programs that read nothing of the project, by their full path, and the arguments they may have (None: any).
+# Those with a list are what Python's own ``platform``, ``uuid`` and ``ctypes.util`` start; with others they may read a file.
+HARMLESS = {
+    **{folder + "/" + name: None for folder in ("/usr/bin", "/bin") for name in ("uname", "sw_vers", "nproc", "whoami")},
+    "/usr/bin/file": [["-b", p] for p in PYTHON],
+    **{folder + "/ifconfig": [[], ["-a"], ["-av"]] for folder in ("/sbin", "/usr/sbin")},
+    **{folder + "/ip": [["link"]] for folder in ("/sbin", "/usr/sbin", "/usr/bin", "/bin")},
+    "/sbin/ldconfig": [["-p"]],
+}
+
+
+def _harmless(exe, argv, env):
     """True when ``subprocess`` starts one of them for ``exe``: a project's own ``uname`` that comes first on PATH is not one."""
-    if os.path.dirname(exe):
-        return exe in HARMLESS
-    for folder in os.get_exec_path(env):
-        if not os.path.isabs(folder):
+    if not os.path.dirname(exe):
+        for folder in os.get_exec_path(env):
+            path = os.path.join(folder, exe)
+            if not os.path.isabs(folder) or os.access(path, os.X_OK):
+                break
+        else:
             return False
-        path = os.path.join(folder, exe)
-        if os.access(path, os.X_OK):
-            return path in HARMLESS
-    return False
+        exe = path
+    name, *words = [os.fsdecode(a) for a in argv]
+    if exe not in HARMLESS or os.path.basename(name) != os.path.basename(exe):  # one file may hold many tools, and go by the name
+        return False
+    # $MAGIC names a file that ``file`` reads too.
+    return HARMLESS[exe] is None or words in HARMLESS[exe] and "MAGIC" not in map(os.fsdecode, os.environ if env is None else env)
 
 
 def _watch(paths):
@@ -85,7 +107,9 @@ def _watch(paths):
         try:
             if event in ("subprocess.Popen", "os.exec", "os.posix_spawn", "os.system"):
                 exe = os.fsdecode(args[0])
-                if event == "subprocess.Popen" and _harmless(exe, args[3]) or event == "os.posix_spawn" and exe in HARMLESS:
+                if event == "subprocess.Popen" and _harmless(exe, args[1], args[3]):
+                    return
+                if event == "os.posix_spawn" and os.path.dirname(exe) and _harmless(exe, *args[1:3]):
                     return
                 note("started", os.path.basename(exe).split()[0])
             elif event == "socket.connect":

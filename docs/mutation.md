@@ -663,9 +663,16 @@ The record holds hashes only, made with a random key in srcly's cache folder (`m
 
 srcly also keeps no result of a run whose inputs moved under it: a package installed while it started, or a file edited between its copy and a later copy for parallel runs. Python results need the pytest plugin that srcly loads; when it did not load (`python -I`), srcly cannot tell which packages the tests import and keeps nothing.
 
-With pytest, srcly also watches what else the tests read while nothing is changed: a file outside the checkout, the imports and the system's folders, a database file, a connection, a program that they start. It has no hash of those, so it keeps no result of such a run, and the `Resumed` line names the first one.
+With pytest, srcly also watches what else the tests read while nothing is changed: a file outside the checkout, the imports and the system's folders, a database file, a connection, a program that they start. It has no hash of those, so it keeps no result of such a run, and the `Resumed` line names every program, the first connection and the first file.
 
-Four programs are an exception, because they read nothing of the project: `uname` (which Python's `platform` module starts), `sw_vers`, `nproc` and `whoami`. The tests must start the one in `/usr/bin` or `/bin` directly, not through a shell.
+Some system programs are an exception, because they read nothing of the project. The tests must start the system's own one directly, not through a shell:
+
+| Program | With |
+| --- | --- |
+| `uname`, `sw_vers`, `nproc`, `whoami` | any arguments |
+| `file` (`platform.platform()` on a Mac) | only `-b` and the Python that runs the tests |
+| `ifconfig`, `ip` (`uuid.getnode()`) | only none, `-a` or `-av`; only `link` |
+| `ldconfig` (`ctypes.util.find_library()` on Linux) | only `-p` |
 
 It cannot see the clock, a flaky test, something that a test reads only with a mutant in place, or, with the other runners, any of the things above. After a change there, start a new run.
 
